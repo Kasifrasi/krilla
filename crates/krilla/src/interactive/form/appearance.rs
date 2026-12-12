@@ -6,6 +6,7 @@ use super::kind::{ChoiceOption, ComboBox, ListBox};
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
     Toggle,
+    Button(String, Box<TextWidgetStyle>),
 }
 
 use std::collections::HashMap;
@@ -101,6 +102,21 @@ impl FormField<Text> {
     }
 }
 
+impl FormField<super::kind::PushButton> {
+    /// Create a button with a centered caption on a light background.
+    /// Rollover and pressed states can still be supplied manually.
+    pub fn new_widget_auto(
+        &self,
+        rect: Rect,
+        caption: String,
+        style: TextWidgetStyle,
+    ) -> WidgetAnnotation<crate::annotation::NamedAppearanceStream> {
+        let mut widget = self.new_widget(rect, Stream::empty());
+        widget.auto_style = Some(Automatic::Button(caption, Box::new(style)));
+        widget
+    }
+}
+
 impl FormField<ComboBox> {
     /// Display the selected label while keeping its export value in the form.
     pub fn new_widget_auto(
@@ -136,6 +152,7 @@ fn label(option: &ChoiceOption) -> &str {
 enum Content<'a> {
     Text(&'a str, bool),
     List(&'a ListBox),
+    Caption(&'a str),
 }
 
 impl TextWidgetStyle {
@@ -147,7 +164,8 @@ impl TextWidgetStyle {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
-        let multiline = !matches!(content, Content::Text(_, false));
+        let multiline = matches!(content, Content::Text(_, true) | Content::List(_));
+        let button = matches!(content, Content::Caption(_));
         let TextWidgetStyle {
             font,
             font_size,
@@ -225,7 +243,7 @@ impl TextWidgetStyle {
                 }
                 lines
             }
-            Content::Text(text, false) => vec![text],
+            Content::Text(text, false) | Content::Caption(text) => vec![text],
         };
         let mut runs = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
@@ -250,7 +268,17 @@ impl TextWidgetStyle {
         }
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
         let mut surface = builder.surface_with_bbox(bbox);
-        surface.start_variable_text();
+        if button {
+            let mut background = PathBuilder::new();
+            background.push_rect(bbox);
+            surface.set_fill(Some(Fill {
+                paint: crate::color::rgb::Color::new(222, 229, 238).into(),
+                ..Fill::default()
+            }));
+            surface.draw_path(&background.finish().unwrap());
+        } else {
+            surface.start_variable_text();
+        }
         surface.push_clip_path(&path, &FillRule::NonZero);
         if !highlights.is_empty() {
             surface.set_fill(Some(Fill {
@@ -266,7 +294,9 @@ impl TextWidgetStyle {
             surface.draw_glyphs(pos, &glyphs, font.clone(), line, font_size, false);
         }
         surface.pop();
-        surface.end_variable_text();
+        if !button {
+            surface.end_variable_text();
+        }
         surface.finish();
         let mut stream = builder.finish();
         // Ink outside the clip must not expand the Form XObject and rescale the widget.
@@ -338,6 +368,7 @@ fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>)
             Node::Leaf(field) => {
                 let id = match field {
                     FieldKind::Text(f) => f.identifier,
+                    FieldKind::PushButton(f) => f.identifier,
                     FieldKind::ListBox(f) => f.identifier,
                     FieldKind::ComboBox(f) => f.identifier,
                     FieldKind::Checkbox(f) => f.identifier,
@@ -369,7 +400,7 @@ pub(crate) fn prepare_widgets(
             let (parent, style) = match widget {
                 WidgetAnnotationKind::Simple(w) => (w.parent, w.auto_style.take()),
                 WidgetAnnotationKind::DualState(w) => (w.parent, w.auto_style.take()),
-                WidgetAnnotationKind::Named(_) => continue,
+                WidgetAnnotationKind::Named(w) => (w.parent, w.auto_style.take()),
             };
             let Some(style) = style else {
                 continue;
@@ -386,6 +417,19 @@ pub(crate) fn prepare_widgets(
                 .ok_or(InvalidTextAppearance("missing field in field tree"))?;
             let rect = widget.rect();
             match (widget, style, field) {
+                (
+                    WidgetAnnotationKind::Named(w),
+                    Automatic::Button(caption, style),
+                    FieldKind::PushButton(_),
+                ) => {
+                    w.set_normal_stream(style.draw(
+                        Content::Caption(&caption),
+                        TextAlignment::Center,
+                        rect,
+                        sc,
+                        chunks,
+                    )?);
+                }
                 (
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Text(style),

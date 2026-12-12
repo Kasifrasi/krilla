@@ -744,3 +744,30 @@ fn invalid_automatic_choice() {
         Err(krilla::error::KrillaError::InvalidTextAppearance(_))
     ));
 }
+
+#[test]
+fn automatic_push_button() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut page = doc.start_page();
+    let mut field = FormField::push_button("reset".into());
+    let widget = field
+        .new_widget_auto(
+            Rect::from_xywh(10.0, 10.0, 110.0, 30.0).unwrap(),
+            "Reset".into(),
+            text_style(),
+        )
+        .with_action_mouse_press(Some(ResetFormAction::new(ActionFieldFilter::All).into()));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/N <<") && text.contains("/S /ResetForm"));
+    assert_eq!(text.matches(" Tm").count(), 1);
+    assert!(!text.contains("/Tx BMC"));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("auto_push", &pdf);
+    }
+}

@@ -408,6 +408,11 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
 
 /// Applies to widget annotations with a single named state appearance.
 impl WidgetAnnotation<NamedAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
+        self.appearance.appearance.normal = stream;
+    }
+
     pub(crate) fn named(rect: Rect, name: String, appearance: Stream) -> Self {
         Self {
             rect,
