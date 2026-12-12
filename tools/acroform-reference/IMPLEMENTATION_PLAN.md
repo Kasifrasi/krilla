@@ -42,7 +42,7 @@ STORE=1 cargo test --locked --workspace
 python3 .github/validate_pdfs.py /path/to/verapdf
 ```
 
-Local verification with veraPDF 1.30.4 covered 60 positive PDFs and two
+Local verification with veraPDF 1.30.4 covered 63 positive PDFs and two
 intentional failures. CI uses the version pinned in the workflow.
 
 - Automatic appearances passed PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u.

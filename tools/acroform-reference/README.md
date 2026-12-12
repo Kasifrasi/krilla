@@ -176,3 +176,44 @@ PDFBox inspects the original field flags, values and normal appearances
 without refreshing the form. It then renders at 144 dpi and checks which
 cells contain ink for each alignment. The password row must be blank.
 The Firefox test above also checks the password input type and initial value.
+
+### Shared field styles and per-widget settings
+
+With the default simple-text feature, use a static TrueType editing font.
+The field owns its editing appearance and alignment. Each widget can have
+different dimensions, frame, rotation, visibility and events.
+
+```rust
+use krilla::annotation::{WidgetBorder, WidgetStyle};
+use krilla::color::rgb;
+use krilla::form::{FormField, appearance::{FontSize, TextFieldStyle}};
+use krilla::form::variable_text::TextAlignment;
+
+let amount = TextFieldStyle::new(font.clone(), FontSize::Auto)?
+    .with_alignment(TextAlignment::Right);
+let frame = WidgetStyle::new()
+    .with_background(rgb::Color::new(237, 251, 245))
+    .with_border(WidgetBorder::solid(0.9, rgb::Color::new(121, 170, 161)));
+let mut field = FormField::text("amount".into())
+    .with_text_style(&amount)
+    .with_value(Some("125.31".into()));
+let widget = field.new_widget_styled(rect).with_style(frame);
+page.add_widget_annotation(&mut field, widget.into());
+tree.push(field);
+```
+
+Auto retains zero in /DA and calculates a positive drawing size for each
+widget. Multiline fitting tries whole sizes from 12 down to 4 points and
+clips overflow. Explicit appearance streams remain the caller's artwork.
+For optional Acrobat number, percentage and date format events, supply
+an initial display string too. Viewers may disable JavaScript.
+
+After generating the test store, compare two widths of one field, a
+multiline field and a fixed-size amount before and after PDFBox refresh.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyStyles.java store/snapshots/styled_auto.pdf
+```
+
+This fixture allows 0.1 pt for differences in text measurement between
+the two engines. It does not impose that tolerance on arbitrary fonts.
