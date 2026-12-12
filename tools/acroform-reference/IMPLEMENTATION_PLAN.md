@@ -6,7 +6,7 @@ Design proposal for the [preparation checklist](TODO.md). No Rust API in this do
 
 Generate a fillable PDF with a validated quantity, a read-only subtotal and a formatted read-only total. On commit of quantity 3, a supporting reader should calculate 6 and 7, then display [7]. With scripting disabled, the original document must still show the supplied initial values.
 
-Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Start with text field events and widget focus. Leave document open actions, script libraries, editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax to separate proposals.
+Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Start with automatic single-line text appearances, text field events and widget focus. Leave document open actions, script libraries, editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax to separate proposals.
 
 ## Reference behavior
 
@@ -23,13 +23,13 @@ Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f1
 
 ## Proposed call site
 
-Illustrative fragment. Page setup, appearance streams and two output widgets are omitted. Use the existing [text field test](../../tests/src/form.rs) for those. Script strings match the Java verifier.
+Illustrative fragment. Page setup, style construction and two output widgets are omitted. Use the existing [text field test](../../tests/src/form.rs) for those. Script strings match the Java verifier.
 
 ```rust
 let mut quantity = FormField::text("quantity".into()).with_value(Some("2".into()));
 quantity.set_action_keystroke(Some(js("event.rc = true;")));
 quantity.set_action_validate(Some(js(r"event.rc = /^\d+$/.test(event.value);")));
-let mut widget = quantity.new_widget(rect, appearance);
+let mut widget = quantity.new_widget_auto(rect, style);
 widget.set_action_focus(Some(js("var focused = true;")));
 page.add_widget_annotation(&mut quantity, widget.into());
 
@@ -39,8 +39,9 @@ subtotal.set_action_calculate(Some(js("event.value = Number(this.getField('quant
 let mut total = FormField::text("total".into())
     .with_value(Some("5".into())).with_read_only(true);
 total.set_action_calculate(Some(js("event.value = Number(this.getField('subtotal').value) + 1;")));
+total.set_display_value(Some("[5]".into()));
 total.set_action_format(Some(js("event.value = '[' + event.value + ']';")));
-// Add both output widgets here.
+// Add automatic widgets for both outputs here.
 page.finish();
 let mut tree = FieldTree::new();
 tree.push(quantity);
@@ -69,14 +70,47 @@ Paths below are relative to [crates/krilla/src](../../crates/krilla/src) unless 
 | PDF/A-4, 4f, 4e | No rejection from this check | Verify automatic versus user-triggered execution before claiming conformance |
 | PDF/UA-1 | No rejection from this check | Check tagged widgets, alternate names, keyboard access and equivalent information without scripting |
 
-### 2. Write scripts and separate the event owners
+### 2. Generate and verify widget appearance streams
+
+Make initial rendering a deliverable of the first release. A PDF must display and print the correct initial values without executing JavaScript or asking the reader to regenerate appearances. The application supplies calculated values. Krilla draws them.
+
+#### Reference and API
+
+In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDTextField.java) calls [PDTerminalField.applyChange](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDTerminalField.java). The text field constructs appearances through [AppearanceGeneratorHelper.setAppearanceValue](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/AppearanceGeneratorHelper.java) for each widget. PDFBox can use a scripting handler for formatting. PDAcroForm.refreshAppearances provides an explicit rebuild path. For Krilla's write-only API, generate from final field data before page serialization. See ISO 32000-1 §§12.5.5 and 12.7.3.3.
+
+- [ ] Keep new_widget(rect, stream) for custom artwork. Add an opt-in new_widget_auto(rect, style) for single-line plain text, including read-only results. A style supplies the drawing font, size, paint and insets. Use field alignment. Document the interaction with the existing VariableAppearance used for editing.
+- [ ] Add a field-level display override paired with the current value. For example, total.set_value(Some("5".into())) followed by total.set_display_value(Some("[5]".into())) writes /V (5) and draws [5]. Without an override draw /V or empty text. Clear stale overrides when the value changes. Keep /DV independent. Never infer the formatted text from /F.
+- [ ] Test setting the value after attaching two widgets. Both automatic streams must show the final text in their own geometry. A manual stream remains caller-owned, even on a field with another automatic widget.
+
+#### Serialization and layout
+
+- [ ] Today serialize_pages runs before serialize_forms. Add a pre-page pass over the final field tree using FormField.annotations and the page/annotation indices to resolve pending automatic widgets. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
+- [ ] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
+- [ ] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. The current FormFont exposes only Standard fonts and has PDF 2.0 limitations. Test supported font/version pairs and report unsupported combinations. Track fully embedded editable fonts separately.
+- [ ] Keep multiline, comb and password fields on the explicit stream path until dedicated layout and masking tests exist. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
+
+#### Acceptance tests for appearances
+
+| Case | Assertions |
+| --- | --- |
+| Empty, populated and formatted text | Resolve each /AP /N, /BBox and resource reference. Compare rendered crops against expected glyphs and alignment, including accented text and a long clipped value. Verify /V separately. |
+| Two widgets on separate pages | Use different sizes and positions. Both show the final value. Check clipping, page coordinates and absence of duplicate transformations. |
+| Checkbox and radio | Resolve /AS to a key in /AP /N and check consistency with field /V, including Off, selected, and unselected siblings. |
+| Push button and custom streams | Preserve normal, rollover and down appearances (/N, /R, /D) and existing actions. Distinguish /AP /D from /AA /D. |
+| Choice and signature | Keep existing snapshots. Confirm the selected display label and supplied signature artwork survive the new pass. |
+| Screen and print | Render with annotations enabled and scripts disabled. Inspect print preview with printable widgets. Confirm initial [5] and the financial result. Repeat after editing and saving in a supporting reader. |
+
+- [ ] Inspect original objects before any PDFBox refresh or repair. Use raw COS dictionaries for structural checks and an independent renderer for visual comparisons. Avoid byte comparisons across font subsets. A nonempty stream alone does not establish correct rendering.
+- [ ] The current Java fixture sets total to 5 before attaching /F and supplies no formatting handler. Use it for action structure only. Add a separate visual reference with an explicit [5] appearance or a controlled formatter and refresh. Check that the stored value remains 5. Reader-driven updates after edits are a separate interoperability test.
+
+### 3. Write scripts and separate the event owners
 
 - [ ] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Defer stream support if large scripts cannot be handled in this patch and return a clear error for unsupported sizes.
 - [ ] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Register ContainsAdditionalActions once per affected object with its location.
 - [ ] In WidgetAnnotation serialization open one dictionary for both existing mouse press and new focus. Preserve Action::serialize error propagation. Clearing the last action must remove /AA. Test two widgets with different focus scripts on the same field.
-- [ ] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 3. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
+- [ ] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 4. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
 
-### 3. Resolve calculation order before writing the form
+### 4. Resolve calculation order before writing the form
 
 - [ ] In page.rs, Page::add_widget_annotation already allocates or reuses FormField.identifier. Widgetless fields currently allocate a fallback in serialize_field. The existing preparation visitor only handles variable appearance resources.
 - [ ] When calculations or an explicit order exist, extend preparation to track group names and calculating leaves. Reuse each calculating leaf's identifier or allocate it once with sc.new_ref() and store it back. Preserve the existing allocation path for unaffected documents.
@@ -85,7 +119,7 @@ Paths below are relative to [crates/krilla/src](../../crates/krilla/src) unless 
 - [ ] Return a structured form error through error.rs, AcroForm preparation, SerializeContext::serialize_forms and the existing finish path in serialize.rs. Handle an order without a tree before the current field_tree.is_some() guard. Reject invalid input even without a conformance validator.
 - [ ] Write the resolved references through form.calculation_order in AcroForm::serialize. Verify identity against field objects, including a widgetless calculating field and a field appearing on two pages. Never put widget or group references in /CO.
 
-### 4. Prove interoperability
+### 5. Prove interoperability
 
 - [ ] Extend [tests/src/form.rs](../../tests/src/form.rs) with the cases above, one snapshot per trigger and the combined fixture. Run the focused form tests, then the workspace suite. Review existing snapshots for unrelated changes.
 - [ ] Generate actual.pdf with the Krilla example. Run the three [Java commands](README.md) using PDFBox 3.0.8. The verifier checks decoded scripts and ordered reference identity. Add separate checks for initial /V, /AP, read-only flags, widget ownership and absence of duplicate keys in raw output. PDFBox reload alone cannot prove execution.
@@ -102,7 +136,7 @@ Paths below are relative to [crates/krilla/src](../../crates/krilla/src) unless 
 | Synthetic funds request | Two costs 100.10 and 25.20 sum to 125.30. Subtract own funds 10.00, third-party funds 5.00 and balance 0.30. Expected stored and displayed request is 110.00. |
 | Change second cost to 25.21 | Recalculate the total first to 125.31, then the request to 110.01. All inputs blank should yield blank outputs. |
 
-The application computes in integer cents and supplies initial values and appearances. Preserve that fallback. Its document-open recalculation is a separate follow-up. This milestone alone does not establish parity with the full PDFBox workflow.
+The application computes in integer cents and supplies initial values and formatted strings for automatic rendering. Preserve that fallback. Its document-open recalculation is a separate follow-up. This milestone alone does not establish parity with the full PDFBox workflow.
 
 | Reader and version | Scripting setting | Initial display | Commit 3 / invalid input | Saved raw value / reopened display | Financial case |
 | --- | --- | --- | --- | --- | --- |
