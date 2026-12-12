@@ -493,3 +493,57 @@ function allBlank(doc, names) {
         crate::write_snapshot_to_store("funds_request", &pdf);
     }
 }
+
+// Inspect each owner before a reader can merge dictionaries or refresh /AP.
+// ISO 32000-2 §12.6.3, trigger events.
+#[test]
+fn isolated_javascript_triggers() {
+    for key in ["K", "V", "F", "C", "Fo"] {
+        let mut doc = Document::new_with(settings_1());
+        let mut page = doc.start_page();
+        let mut field = FormField::text("value".into()).with_value(Some("5".into()));
+        let mut widget = field.new_widget_auto(wh_to_rect(100.0, 24.0), text_style());
+        let action = Some(js("/* trigger */"));
+        match key {
+            "K" => field.set_action_keystroke(action),
+            "V" => field.set_action_validate(action),
+            "F" => field.set_action_format(action),
+            "C" => field.set_action_calculate(action),
+            "Fo" => widget.set_action_focus(action),
+            _ => unreachable!(),
+        }
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        if key == "C" {
+            doc.set_calculation_order(vec!["value".into()]);
+        }
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/AA ").count(), 1);
+        assert_eq!(text.matches("/S /JavaScript").count(), 1);
+        assert_eq!(text.contains("/CO "), key == "C");
+        assert!(text.contains("/V (5)"));
+        let owner = text.split("endobj").find(|s| s.contains("/AA ")).unwrap();
+        assert_eq!(owner.contains("/Subtype /Widget"), key == "Fo");
+        assert_eq!(owner.contains("/FT /Tx"), key != "Fo");
+        let expected = format!(
+            "/AA <<
+    /{key} <<
+      /Type /Action
+      /S /JavaScript
+      /JS (/* trigger */)
+    >>
+  >>"
+        );
+        assert!(
+            owner.contains(&expected),
+            "{key} action missing from {owner}"
+        );
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("trigger_{key}"), &pdf);
+        }
+    }
+}

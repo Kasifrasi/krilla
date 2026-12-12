@@ -163,3 +163,16 @@ document, open, field and widget actions in ordinary PDF and PDF/A-4.
 ```sh
 java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyScriptStreams.java store/snapshots/long_scripts*.pdf
 ```
+
+### Comb and password widgets
+
+Run after generating the workspace fixtures with STORE enabled.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyComb.java store/snapshots/auto_comb_password.pdf
+```
+
+PDFBox inspects the original field flags, values and normal appearances
+without refreshing the form. It then renders at 144 dpi and checks which
+cells contain ink for each alignment. The password row must be blank.
+The Firefox test above also checks the password input type and initial value.

@@ -16,6 +16,20 @@ The initial normal appearance uses its own drawing font. For PDF 2.0 use
 appearance. The default Helvetica editing font still fails in PDF 2.0.
 The combined tests exercise /AP with a subset and /DA with a full font in /DR.
 
+### Comb and password widgets
+
+See [the independent rendering check](README.md#comb-and-password-widgets).
+The [PDF 2.0 errata for §12.7.5.3](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)
+allow nonnegative MaxLen. Automatic comb layout requires at least one cell
+and PDF 1.5 or later. It uses whole-cell alignment like PDFBox, counts extended
+grapheme clusters for drawing and clips to each cell. Readers may count input
+differently when editing a decomposed character. Cell dividers are caller artwork.
+
+Automatic password widgets reject nonempty stored values, defaults and display
+overrides. Firefox 153 treated a mask drawn in /AP as initial input when /V
+was absent. Leave the initial stream empty. The password flag asks the reader
+to mask typing. Custom streams and values remain the caller's responsibility.
+
 ### Profile verification
 
 Run the following from the repository root. The test harness recreates the
@@ -28,7 +42,7 @@ STORE=1 cargo test --locked --workspace
 python3 .github/validate_pdfs.py /path/to/verapdf
 ```
 
-Local verification with veraPDF 1.30.4 covered 58 positive PDFs and two
+Local verification with veraPDF 1.30.4 covered 60 positive PDFs and two
 intentional failures. CI uses the version pinned in the workflow.
 
 - Automatic appearances passed PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u.
@@ -48,7 +62,7 @@ intentional failures. CI uses the version pinned in the workflow.
 
 Generate a fillable PDF with a validated quantity, a read-only subtotal and a formatted read-only total. On commit of quantity 3, a supporting reader should calculate 6 and 7, then display [7]. With scripting disabled, the original document must still show the supplied initial values.
 
-Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Automatic drawing covers single-line and multiline text, checkboxes, radio buttons, push button captions, combo boxes and list boxes. Document scripts and opening actions are now available on the fork. Editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax remain separate proposals.
+Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Automatic drawing covers single-line and multiline text, comb fields, empty password fields, checkboxes, radio buttons, push button captions, combo boxes and list boxes. Document scripts and opening actions are now available on the fork. Editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax remain separate proposals.
 
 ## Reference behavior
 
@@ -58,7 +72,7 @@ Follow PDFBox's object boundaries. See the [standards and fixture notes](README.
 | --- | --- | --- |
 | [PDFormFieldAdditionalActions](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDFormFieldAdditionalActions.java) | FormField in interactive/form.rs | Field /AA with /K form_calculate_partial, /F form_format, /V form_validate and /C form_calculate |
 | [PDAnnotationAdditionalActions](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDAnnotationAdditionalActions.java) | WidgetAnnotation in interactive/annotation.rs | Widget /AA with /Fo widget_focus alongside /D annot_mouse_press |
-| [PDActionJavaScript](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDActionJavaScript.java) | Shared script writer in interactive/action.rs | /S /JavaScript and /JS via js_string(TextStr) |
+| [PDActionJavaScript](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDActionJavaScript.java) | Shared script writer in interactive/action.rs | /S /JavaScript and /JS via js_string(TextStr) or js_stream(Ref) |
 | [PDAcroForm.setCalcOrder](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDAcroForm.java) | AcroForm in interactive/form.rs | /CO via calculation_order |
 
 Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla already uses separate objects even for one widget. Compare to generate-split and retain generate as a second check of the verifier.
@@ -103,13 +117,13 @@ Paths below are relative to [crates/krilla/src](../../crates/krilla/src) unless 
 
 - [x] Capture the existing action-free text field and mouse-press snapshots. Confirm the current field /V value and widget /AP, /Parent and page /Annots references.
 - [ ] Check the PDF 2.0 clauses and [errata](https://pdf-issues.pdfa.org/32000-2-2020/) before enabling new events in that version. Verify profile restrictions separately for scripts and additional actions. Record clause numbers in tests.
-- [ ] In configure/validate.rs, preserve the current ContainsAdditionalActions behavior below. Add a script-specific diagnostic if the profile restricts JavaScript beyond that check. Exercise strict and report-only export with otherwise conforming fixtures.
+- [x] In configure/validate.rs, preserve the current ContainsAdditionalActions behavior below. Add a script-specific diagnostic if the profile restricts JavaScript beyond that check. Exercise strict and report-only export with otherwise conforming fixtures.
 
 | Profile | Existing diagnostic for /AA | Required review |
 | --- | --- | --- |
 | Ordinary PDF | No profile rejection | Check version and string limits |
-| PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b, 3u | Rejected | Assert field-only and widget-only failures at the correct location |
-| PDF/A-4, 4f, 4e | No rejection from this check | Verify automatic versus user-triggered execution before claiming conformance |
+| PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b, 3u | Rejected | Strict and relaxed tests cover field and widget locations separately and together |
+| PDF/A-4, 4f, 4e | No rejection from this check | Supply initial values and appearances. Conforming interactive readers require explicit user invocation for JavaScript (ISO 19005-4 §6.6.2). |
 | PDF/UA-1 | No rejection from this check | Check tagged widgets, alternate names, keyboard access and equivalent information without scripting |
 
 ### 2. Generate and verify widget appearance streams
@@ -129,7 +143,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 - [x] Run a pre-page pass using widget parent references to resolve the final text fields before serialize_pages writes the annotations. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
 - [x] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
 - [x] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. Use FormFont::Embedded for a separate, fully embedded editing font.
-- [x] Wrap multiline text at Unicode line breaks with shaped cluster fallback. Keep comb and password fields on the explicit stream path. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
+- [x] Wrap multiline text at Unicode line breaks with shaped cluster fallback. Place graphemes in whole comb cells and leave password widgets empty for viewer input. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
 
 #### Acceptance tests for appearances
 
@@ -163,7 +177,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 ### 5. Prove interoperability
 
-- [ ] Extend [tests/src/form.rs](../../tests/src/form.rs) with the cases above, one snapshot per trigger and the combined fixture. Run the focused form tests, then the workspace suite. Review existing snapshots for unrelated changes.
+- [x] Extend [tests/src/form.rs](../../tests/src/form.rs) with the cases above, one snapshot per trigger and the combined fixture. Run the focused form tests, then the workspace suite. Review existing snapshots for unrelated changes.
 - [x] Generate actual.pdf with the Krilla example. Run the three [Java commands](README.md) using PDFBox 3.0.8. The verifier checks decoded scripts and ordered reference identity. Add separate checks for initial /V, /AP, read-only flags, widget ownership and absence of duplicate keys in raw output. PDFBox reload alone cannot prove execution.
 - [x] Test the anonymized financial example below. Keep application-specific data and scripts outside the upstream patch.
 - [ ] Record reader observations before claiming support. Separate unsupported events, disabled scripting and serialization defects. Include the tested PDF, versions and limitations in the PR notes.
