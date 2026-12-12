@@ -23,6 +23,9 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 /// An error in krilla.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum KrillaError {
+    /// An automatic text widget could not be drawn.
+    #[cfg(feature = "simple-text")]
+    InvalidTextAppearance(&'static str),
     /// An error while attempting to embed a font.
     Font(Font, String),
     /// A list of validation errors. Can only occur if you configure a validator in
@@ -68,6 +71,10 @@ pub enum KrillaError {
 impl Display for KrillaError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "simple-text")]
+            KrillaError::InvalidTextAppearance(reason) => {
+                write!(f, "invalid text appearance: {reason}")
+            }
             KrillaError::Font(font, message) => match font.postscript_name() {
                 Some(name) => write!(f, "failed to embed font {name}: {message}"),
                 None => write!(f, "failed to embed font: {message}"),

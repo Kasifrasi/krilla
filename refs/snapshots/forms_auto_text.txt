@@ -1,0 +1,389 @@
+%PDF-1.7
+%AAAA
+
+1 0 obj
+<<
+  /Type /Pages
+  /Count 2
+  /Kids [16 0 R 17 0 R]
+>>
+endobj
+
+2 0 obj
+<<
+  /Fields [6 0 R]
+  /DR 11 0 R
+>>
+endobj
+
+3 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 66 130 90]
+  /F 4
+  /AP <<
+    /N 23 0 R
+  >>
+  /Parent 5 0 R
+  /StructParent 0
+>>
+endobj
+
+4 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 66 78 90]
+  /F 4
+  /AP <<
+    /N 24 0 R
+  >>
+  /Parent 5 0 R
+  /StructParent 1
+>>
+endobj
+
+5 0 obj
+<<
+  /T (total)
+  /Ff 1
+  /Parent 6 0 R
+  /FT /Tx
+  /V (5)
+  /Q 2
+  /DA (/ff0 0 Tf)
+  /Kids [3 0 R 4 0 R]
+>>
+endobj
+
+6 0 obj
+<<
+  /T (costs)
+  /Kids [5 0 R]
+>>
+endobj
+
+7 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+  /Font <<
+    /f0 12 0 R
+  >>
+>>
+endobj
+
+8 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+9 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+  /Font <<
+    /f0 12 0 R
+  >>
+>>
+endobj
+
+10 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+11 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+  /Font <<
+    /ff0 15 0 R
+  >>
+>>
+endobj
+
+12 0 obj
+<<
+  /Type /Font
+  /Subtype /Type0
+  /BaseFont /TRDUFQ+LibertinusSerif-Regular-Identity-H
+  /Encoding /Identity-H
+  /DescendantFonts [13 0 R]
+  /ToUnicode 19 0 R
+>>
+endobj
+
+13 0 obj
+<<
+  /Type /Font
+  /Subtype /CIDFontType0
+  /BaseFont /TRDUFQ+LibertinusSerif-Regular
+  /CIDSystemInfo <<
+    /Registry (Adobe)
+    /Ordering (Identity)
+    /Supplement 0
+  >>
+  /FontDescriptor 14 0 R
+  /DW 0
+  /W [0 0 500 1 1 356 2 2 465 3 3 356]
+>>
+endobj
+
+14 0 obj
+<<
+  /Type /FontDescriptor
+  /FontName /TRDUFQ+LibertinusSerif-Regular
+  /Flags 131078
+  /FontBBox [0 -193 500 704]
+  /ItalicAngle 0
+  /Ascent 894
+  /Descent -246
+  /CapHeight 658
+  /StemV 95.4
+  /CIDSet 18 0 R
+  /FontFile3 20 0 R
+>>
+endobj
+
+15 0 obj
+<<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /Helvetica
+  /Encoding /WinAnsiEncoding
+>>
+endobj
+
+16 0 obj
+<<
+  /Type /Page
+  /Resources 8 0 R
+  /MediaBox [0 0 200 100]
+  /Tabs /S
+  /Parent 1 0 R
+  /Contents 21 0 R
+  /Annots [3 0 R]
+>>
+endobj
+
+17 0 obj
+<<
+  /Type /Page
+  /Resources 10 0 R
+  /MediaBox [0 0 200 100]
+  /Tabs /S
+  /Parent 1 0 R
+  /Contents 22 0 R
+  /Annots [4 0 R]
+>>
+endobj
+
+18 0 obj
+<<
+  /Length 18
+  /Filter [/ASCIIHexDecode /FlateDecode]
+>>
+stream
+789CFB000000F100F1
+endstream
+endobj
+
+19 0 obj
+<<
+  /Length 647
+  /Type /CMap
+  /WMode 0
+>>
+stream
+%!PS-Adobe-3.0 Resource-CMap
+%%DocumentNeededResources: procset CIDInit
+%%IncludeResource: procset CIDInit
+%%BeginResource: CMap Custom
+%%Title: (Custom Adobe Identity 0)
+%%Version: 1
+%%EndComments
+/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo 3 dict dup begin
+    /Registry (Adobe) def
+    /Ordering (Identity) def
+    /Supplement 0 def
+end def
+/CMapName /Custom def
+/CMapVersion 1 def
+/CMapType 0 def
+/WMode 0 def
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+3 beginbfchar
+<0001> <005B>
+<0002> <0035>
+<0003> <005D>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+%%EndResource
+%%EOF
+endstream
+endobj
+
+20 0 obj
+<<
+  /Length 1133
+  /Filter [/ASCIIHexDecode /FlateDecode]
+  /Subtype /CIDFontType0C
+>>
+stream
+789C458F5F6852511CC7CF9DDEEB72372BEF2E8CA957190B7A68B1C4B74090281CFD5F
+1A143D2CDB556FAC194EDB145B6BE91A5C9769E986357CE945465BC1DE428BE8316CB1
+97B15EC48259F4D4CBEFDA31EC5E7BF03C7CCEEFFCBE871F9F1F81D46A441044DF59C1
+C30743C26478EA321F14BC43A3BC2F3C7123A864A725836414694E32D188D322B328FE
+27AD31EEDDC3CF8C7D863F0DD284102A1D9049680FC96CB5E801A5F59B1E54AE9FF461
+A422084A77C6311EF0F023E3FC644808454E06EE448282CF1FB2742AEBF071EB9075D8
+6AB3B8FCBCA5A365B9180CDCE26F862C8E70C81F084E1D43A80B11A8EBFEB2E458595D
+86DEECFA4A314BE1F99C86D3AA722D7A9F48F76C68777B7633F47EA9CCAAE4CFF2696F
+DB9B14C5A4B280E27644C1073D522BE3CEA1344111236EB124FD281332074B2A512D2D
+36CE3717A9AF7F8D2CD82103769C219B945462950A2B2F8842A69D91CD271A7C1DDEB1
+D80E6912EA940E5FC3EE6263A7A8075471C26DA60A08BB59660BFC543A2DAE26D2DD4C
+1573B978BED62F81A6F6340FA62CC76C75323FA5B3CEADC397120C5432D37AD8FECED4
+611B2EB147AF9EBAC0CFBE2CC4B817B3D1FC5DC3CC4C74DA53153EC2C16F7BA0FFE5AC
+61F598773E1E3117E004F9E8F5DAC25B43F1D5526AD3CCEC3CFF1C4F914C3D31EA5EB8
+62F0FA961EFBCD02DE240BEFDFA4360C9FCA6398302BE2AEB6F81A4C382BB270B2E162
+DB3E8984184927BAE516379789D9FA9BA0B13D8C61D3038EA97632D9FB1FF7B5FA1D
+endstream
+endobj
+
+21 0 obj
+<<
+  /Length 0
+>>
+stream
+
+endstream
+endobj
+
+22 0 obj
+<<
+  /Length 0
+>>
+stream
+
+endstream
+endobj
+
+23 0 obj
+<<
+  /Length 156
+  /Type /XObject
+  /Subtype /Form
+  /Resources 7 0 R
+  /BBox [0 0 120 24]
+>>
+stream
+/Tx BMC
+q
+2 22 m
+118 22 l
+118 2 l
+2 2 l
+h
+W
+n
+q
+1 0 0 -1 0 24 cm
+0 g
+BT
+0 Tr
+/f0 14 Tf
+1 0 0 -1 101.522 16.536 Tm
+[(\000\001\000\002\000\003)] TJ
+ET
+Q
+Q
+EMC
+endstream
+endobj
+
+24 0 obj
+<<
+  /Length 153
+  /Type /XObject
+  /Subtype /Form
+  /Resources 9 0 R
+  /BBox [0 0 68 24]
+>>
+stream
+/Tx BMC
+q
+2 22 m
+66 22 l
+66 2 l
+2 2 l
+h
+W
+n
+q
+1 0 0 -1 0 24 cm
+0 g
+BT
+0 Tr
+/f0 14 Tf
+1 0 0 -1 49.522 16.536 Tm
+[(\000\001\000\002\000\003)] TJ
+ET
+Q
+Q
+EMC
+endstream
+endobj
+
+25 0 obj
+<<
+  /Type /Catalog
+  /Pages 1 0 R
+  /AcroForm 2 0 R
+>>
+endobj
+
+xref
+0 26
+0000000000 65535 f
+0000000016 00000 n
+0000000088 00000 n
+0000000141 00000 n
+0000000289 00000 n
+0000000436 00000 n
+0000000561 00000 n
+0000000612 00000 n
+0000000705 00000 n
+0000000767 00000 n
+0000000860 00000 n
+0000000923 00000 n
+0000001018 00000 n
+0000001200 00000 n
+0000001468 00000 n
+0000001719 00000 n
+0000001826 00000 n
+0000001972 00000 n
+0000002119 00000 n
+0000002232 00000 n
+0000002959 00000 n
+0000004215 00000 n
+0000004268 00000 n
+0000004321 00000 n
+0000004606 00000 n
+0000004887 00000 n
+trailer
+<<
+  /Size 26
+  /Root 25 0 R
+  /ID [(jdNOsWX7/x8yeq6hggU4KA==) (jdNOsWX7/x8yeq6hggU4KA==)]
+>>
+startxref
+4960
+%%EOF
