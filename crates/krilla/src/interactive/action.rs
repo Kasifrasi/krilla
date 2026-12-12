@@ -1,20 +1,47 @@
 //! PDF actions, allowing you to add interactivity to the document.
 //!
-//! PDF has the concept of "actions", which encompass things like navigating to a URL,
-//! opening some file on the system, and so on. The PDF reference defines a whole bunch
-//! of actions, but krilla does not expose nearly all of them, and never will. As of right now,
-//! the only available action is the link action, which allows you to specify a link that
-//! should be opened, when activating the action.
+//! Form scripts are stored as supplied. Krilla never executes JavaScript.
 
 use pdf_writer::types::{ActionType, FormActionFlags};
 use pdf_writer::{Finish, Name, Str, TextStr};
 
 use crate::configure::ValidationError;
-use crate::error::KrillaResult;
+use crate::error::{KrillaError, KrillaResult};
 use crate::interactive::destination::Destination;
 use crate::serialize::SerializeContext;
 use crate::surface::Location;
 use crate::util::NameExt;
+
+/// A JavaScript action for a field or widget event.
+///
+/// Only embed trusted source code. Keep user input in field values.
+/// Readers may disable scripting, so supply initial values and appearances.
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+pub struct JavaScriptAction(String);
+
+impl JavaScriptAction {
+    /// Create an inline script of at most 32,767 encoded bytes.
+    /// Longer scripts would require a stream, which is currently unsupported.
+    pub fn new(source: impl Into<String>) -> KrillaResult<Self> {
+        let source = source.into();
+        // Match pdf_writer::TextStr, including the UTF-16BE byte order mark.
+        let len = if source.bytes().all(|b| matches!(b, 32..=126)) {
+            source.len()
+        } else {
+            2 + 2 * source.encode_utf16().count()
+        };
+        if len > 32767 {
+            return Err(KrillaError::ScriptTooLong(len));
+        }
+        Ok(Self(source))
+    }
+
+    pub(crate) fn serialize(&self, mut action: pdf_writer::writers::Action) {
+        action
+            .action_type(ActionType::JavaScript)
+            .js_string(TextStr(&self.0));
+    }
+}
 
 /// A type of action.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]

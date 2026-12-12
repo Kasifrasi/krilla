@@ -14,7 +14,7 @@ use crate::color::Color;
 use crate::configure::{PdfVersion, ValidationError};
 use crate::error::KrillaResult;
 use crate::geom::{Quadrilateral, Rect};
-use crate::interactive::action::Action;
+use crate::interactive::action::{Action, JavaScriptAction};
 use crate::interactive::destination::Destination;
 use crate::page::page_root_transform;
 use crate::serialize::{Cacheable, SerializeContext};
@@ -325,11 +325,23 @@ pub struct WidgetAnnotation<T> {
     rect: Rect,
     appearance: T,
     action: Option<Action>,
+    focus: Option<JavaScriptAction>,
     pub(crate) parent: Option<Ref>,
 }
 
 /// Applies to all widget annotations regardless of appearance.
 impl<T> WidgetAnnotation<T> {
+    /// Set the script triggered when this widget receives focus.
+    pub fn set_action_focus(&mut self, action: Option<JavaScriptAction>) {
+        self.focus = action;
+    }
+
+    /// Set the script triggered when this widget receives focus.
+    pub fn with_action_focus(mut self, action: Option<JavaScriptAction>) -> Self {
+        self.set_action_focus(action);
+        self
+    }
+
     /// Set the action to trigger when the mouse button is pressed
     /// inside the annotation's area.
     pub fn set_action_mouse_press(&mut self, action: Option<Action>) {
@@ -367,6 +379,7 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             action: None,
+            focus: None,
             parent: None,
         }
     }
@@ -414,6 +427,7 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             action: None,
+            focus: None,
             parent: None,
         }
     }
@@ -479,6 +493,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             action: None,
+            focus: None,
             parent: None,
         }
     }
@@ -568,13 +583,15 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             .unwrap();
         annotation.rect(actual_rect.to_pdf_rect());
 
-        if let Some(action) = &self.action {
+        if self.action.is_some() || self.focus.is_some() {
             sc.register_validation_error(ValidationError::ContainsAdditionalActions(location));
-            action.serialize(
-                sc,
-                annotation.additional_actions().annot_mouse_press(),
-                location,
-            )?;
+            let mut actions = annotation.additional_actions();
+            if let Some(action) = &self.action {
+                action.serialize(sc, actions.annot_mouse_press(), location)?;
+            }
+            if let Some(focus) = &self.focus {
+                focus.serialize(actions.widget_focus());
+            }
         }
 
         annotation.flags(AnnotationFlags::PRINT);

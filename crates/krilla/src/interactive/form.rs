@@ -9,13 +9,16 @@
 pub mod appearance;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
+use std::collections::{BTreeMap, HashSet};
 
 use crate::{
+    action::JavaScriptAction,
     annotation::{
         DualStateAppearanceStream, NamedAppearanceStream, SimpleAppearanceStream, WidgetAnnotation,
     },
     chunk_container::ChunkContainer,
     configure::{PdfVersion, ValidationError},
+    error::{KrillaError, KrillaResult},
     form::{
         kind::{Checkbox, ChoiceOption, Radio},
         variable_text::{TextAlignment, VariableAppearance, VariableAppearanceData, VariableText},
@@ -30,10 +33,98 @@ use crate::{
 
 pub(crate) struct AcroForm {
     pub(crate) field_tree: Option<FieldTree>,
+    pub(crate) calculation_order: Vec<String>,
     rd_builder: ResourceDictionaryBuilder,
 }
 
 impl AcroForm {
+    // ISO 32000-1 §12.7.2, Table 218. /CO references terminal fields,
+    // including fields without any widgets. Keep tree order unchanged.
+    pub(crate) fn resolve_order(&mut self, sc: &mut SerializeContext) -> KrillaResult<Vec<Ref>> {
+        use KrillaError::InvalidCalculationOrder as Invalid;
+        fn calculates(node: &Node) -> bool {
+            match node {
+                Node::Group(group) => group.fields.iter().any(calculates),
+                Node::Leaf(FieldKind::Text(field)) => field
+                    .actions
+                    .as_ref()
+                    .is_some_and(|a| a.calculate.is_some()),
+                _ => false,
+            }
+        }
+
+        fn collect(
+            nodes: &mut [Node],
+            prefix: &str,
+            sc: &mut SerializeContext,
+            targets: &mut BTreeMap<String, Ref>,
+        ) -> KrillaResult<()> {
+            let mut seen = HashSet::new();
+            for node in nodes {
+                let name = match node {
+                    Node::Group(group) => &group.name,
+                    Node::Leaf(field) => match field {
+                        FieldKind::Text(f) => &f.name,
+                        FieldKind::PushButton(f) => &f.name,
+                        FieldKind::Checkbox(f) => &f.name,
+                        FieldKind::Radio(f) => &f.name,
+                        FieldKind::ListBox(f) => &f.name,
+                        FieldKind::ComboBox(f) => &f.name,
+                        FieldKind::Signature(f) => &f.name,
+                    },
+                };
+                let path = format!("{prefix}{name}");
+                if name.is_empty() || name.contains('.') || !seen.insert(name.clone()) {
+                    return Err(Invalid(format!("invalid or ambiguous field name {path:?}")));
+                }
+                match node {
+                    Node::Group(group) => {
+                        collect(&mut group.fields, &format!("{path}."), sc, targets)?
+                    }
+                    Node::Leaf(FieldKind::Text(field))
+                        if field
+                            .actions
+                            .as_ref()
+                            .is_some_and(|a| a.calculate.is_some()) =>
+                    {
+                        let id = *field.identifier.get_or_insert_with(|| sc.new_ref());
+                        targets.insert(path, id);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        let nodes = self
+            .field_tree
+            .as_mut()
+            .map_or(&mut [][..], |tree| tree.fields.as_mut_slice());
+        if self.calculation_order.is_empty() {
+            if nodes.iter().any(calculates) {
+                return Err(Invalid(
+                    "calculation actions require an explicit order".into(),
+                ));
+            }
+            return Ok(Vec::new());
+        }
+        let mut targets = BTreeMap::new();
+        collect(nodes, "", sc, &mut targets)?;
+        let mut order = Vec::new();
+        for name in &self.calculation_order {
+            let id = targets.remove(name).ok_or_else(|| {
+                Invalid(format!(
+                    "unknown, repeated or non-calculating field {name:?}"
+                ))
+            })?;
+            order.push(id);
+        }
+        if let Some(name) = targets.keys().next() {
+            return Err(Invalid(format!("missing calculating field {name:?}")));
+        }
+        Ok(order)
+    }
+
     pub(crate) fn prepare_for_serialization(
         &mut self,
         sc: &mut SerializeContext,
@@ -51,6 +142,7 @@ impl AcroForm {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
+        order: Vec<Ref>,
     ) {
         let mut chunk = sc.new_chunk();
         let mut form = chunk.indirect(root_ref).start::<Form>();
@@ -62,6 +154,10 @@ impl AcroForm {
                 .map(|node| node.serialize_node(sc, chunk_container, None));
 
             form.fields(fields);
+        }
+
+        if !order.is_empty() {
+            form.calculation_order(order);
         }
 
         self.rd_builder.finish().to_pdf_resources(
@@ -80,6 +176,7 @@ impl Default for AcroForm {
     fn default() -> Self {
         Self {
             field_tree: Default::default(),
+            calculation_order: Vec::new(),
             rd_builder: ResourceDictionaryBuilder::new_with_prefix("f").with_optional(true),
         }
     }
@@ -292,6 +389,7 @@ pub struct FormField<T> {
     pub(crate) identifier: Option<Ref>,
     pub(crate) annotations: Vec<AnnotationIdentifier>,
     kind: T,
+    actions: Option<Box<TextActions>>,
     location: Option<Location>,
 }
 
@@ -564,7 +662,72 @@ impl FormField<kind::Radio> {
     }
 }
 
+#[derive(Debug, Default)]
+struct TextActions {
+    keystroke: Option<JavaScriptAction>,
+    validate: Option<JavaScriptAction>,
+    format: Option<JavaScriptAction>,
+    calculate: Option<JavaScriptAction>,
+}
+
+impl TextActions {
+    fn is_empty(&self) -> bool {
+        self.keystroke.is_none()
+            && self.validate.is_none()
+            && self.format.is_none()
+            && self.calculate.is_none()
+    }
+}
+
 impl FormField<kind::Text> {
+    /// Set the script triggered when input changes.
+    pub fn set_action_keystroke(&mut self, action: Option<JavaScriptAction>) {
+        let actions = self.actions.get_or_insert_with(Default::default);
+        actions.keystroke = action;
+    }
+
+    /// Set the script triggered when input changes.
+    pub fn with_action_keystroke(mut self, action: Option<JavaScriptAction>) -> Self {
+        self.set_action_keystroke(action);
+        self
+    }
+
+    /// Set the script triggered before committing the value.
+    pub fn set_action_validate(&mut self, action: Option<JavaScriptAction>) {
+        let actions = self.actions.get_or_insert_with(Default::default);
+        actions.validate = action;
+    }
+
+    /// Set the script triggered before committing the value.
+    pub fn with_action_validate(mut self, action: Option<JavaScriptAction>) -> Self {
+        self.set_action_validate(action);
+        self
+    }
+
+    /// Set the script triggered when formatting the displayed value.
+    pub fn set_action_format(&mut self, action: Option<JavaScriptAction>) {
+        let actions = self.actions.get_or_insert_with(Default::default);
+        actions.format = action;
+    }
+
+    /// Set the script triggered when formatting the displayed value.
+    pub fn with_action_format(mut self, action: Option<JavaScriptAction>) -> Self {
+        self.set_action_format(action);
+        self
+    }
+
+    /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
+    pub fn set_action_calculate(&mut self, action: Option<JavaScriptAction>) {
+        let actions = self.actions.get_or_insert_with(Default::default);
+        actions.calculate = action;
+    }
+
+    /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
+    pub fn with_action_calculate(mut self, action: Option<JavaScriptAction>) -> Self {
+        self.set_action_calculate(action);
+        self
+    }
+
     /// Create a text field.
     /// The field name must not contain any period character (`.`).
     pub fn text(name: String) -> Self {
@@ -1014,6 +1177,22 @@ impl<T: SerializableField> FormField<T> {
             field.mapping_name(TextStr(mapping_name));
         }
 
+        if let Some(actions) = self.actions.as_ref().filter(|a| !a.is_empty()) {
+            sc.register_validation_error(ValidationError::ContainsAdditionalActions(self.location));
+            let mut aa = field.additional_actions();
+            if let Some(script) = &actions.keystroke {
+                script.serialize(aa.form_calculate_partial());
+            }
+            if let Some(script) = &actions.validate {
+                script.serialize(aa.form_validate());
+            }
+            if let Some(script) = &actions.format {
+                script.serialize(aa.form_format());
+            }
+            if let Some(script) = &actions.calculate {
+                script.serialize(aa.form_calculate());
+            }
+        }
         self.kind.serialize_field(&mut field, pre_serialize_data);
 
         if !self.annotations.is_empty() {

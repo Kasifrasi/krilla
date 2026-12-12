@@ -118,6 +118,15 @@ impl Document {
         self.serializer_context.set_field_tree(root);
     }
 
+    /// Set the calculation order using case-sensitive, fully qualified field names.
+    ///
+    /// Include each field with a calculation action exactly once, e.g.
+    /// `vec!["costs.subtotal".into(), "total".into()]`. The order is checked
+    /// at export. Krilla does not infer dependencies or evaluate scripts.
+    pub fn set_calculation_order(&mut self, names: Vec<String>) {
+        self.serializer_context.set_calculation_order(names);
+    }
+
     /// Set the tag tree of the document.
     pub fn set_tag_tree(&mut self, tag_tree: TagTree) {
         self.serializer_context.set_tag_tree(tag_tree);

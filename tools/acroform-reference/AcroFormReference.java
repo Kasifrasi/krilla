@@ -28,10 +28,21 @@ class AcroFormReference {
             "event.value = Number(this.getField('subtotal').value) + 1;";
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2 || !List.of("generate", "generate-split", "verify", "verify-auto").contains(args[0])) {
-            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify|verify-auto FILE.pdf");
+        if (args.length != 2 || !List.of("generate", "generate-split", "verify", "verify-auto", "verify-mixed").contains(args[0])) {
+            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify|verify-auto|verify-mixed FILE.pdf");
         }
         Path output = Path.of(args[1]);
+        if (args[0].equals("verify-mixed")) {
+            try (PDDocument document = Loader.loadPDF(output.toFile())) {
+                PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
+                var mixed = (PDTextField) form.getField("mixed");
+                requireScript(mixed.getActions().getF(), "// Größe (🦀)\r\nevent.value = '[' + event.value + ']';");
+                require(mixed.getWidgets().size() == 3, "three widgets");
+                verifyAppearance(mixed, "5", "[5]", "[5]", "custom");
+                System.out.println("Verified mixed appearances and Unicode script in " + output);
+            }
+            return;
+        }
         if (args[0].equals("verify-auto")) {
             try (PDDocument document = Loader.loadPDF(output.toFile())) {
                 PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
@@ -144,11 +155,13 @@ class AcroFormReference {
 
     // Extract the stored normal stream in isolation so a reader cannot
     // regenerate the field from /V and hide a stale or missing appearance.
-    private static void verifyAppearance(PDTextField field, String raw, String display) throws Exception {
+    private static void verifyAppearance(PDTextField field, String raw, String... displays) throws Exception {
         String name = field.getFullyQualifiedName();
         require(raw.equals(field.getCOSObject().getString(COSName.V)), name + " /V");
         require(!field.getWidgets().isEmpty(), name + " widgets");
+        int index = 0;
         for (var widget : field.getWidgets()) {
+            String display = displays.length == 1 ? displays[0] : displays[index++];
             var normal = widget.getNormalAppearanceStream();
             require(normal != null, name + " /AP /N");
             var box = normal.getBBox();

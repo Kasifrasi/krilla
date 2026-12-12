@@ -4,50 +4,44 @@ Design proposal for the [preparation checklist](TODO.md). No Rust API in this do
 
 ## Progress on the implementation branch
 
-The first Rust increment implements opt-in normal appearances for single-line
-text under the default `simple-text` feature. See [TextWidgetStyle](../../crates/krilla/src/interactive/form/appearance.rs)
-and [the form tests](../../tests/src/form.rs). The example below also uses
-proposed actions and calculation order APIs that are still pending.
+The branch combines [automatic single-line appearances](../../crates/krilla/src/interactive/form/appearance.rs)
+with embedded editing fonts and [form actions](../../tests/src/form/actions.rs).
+Automatic drawing requires the default `simple-text` feature. Script serialization
+and calculation order also compile without it. Krilla embeds trusted scripts
+and leaves execution to the reader. Supply initial values and display strings
+even when the form includes a calculation or formatting action.
 
-The implementation indexes final text fields by their existing PDF reference
-when the first automatic widget is encountered. Each widget resolves its parent
-before page serialization. This avoids copying text for every widget and supports
-nested groups. The drawing font belongs to the initial stream. Configure the
-variable appearance separately for reader edits.
-
-Verified with `cargo test --locked --workspace`, `cargo check --locked -p krilla --no-default-features`,
-PDFBox 3.0.8 [verify-auto](README.md) and a manual Poppler rendering of the two
-layouts. The remaining work includes mixed manual and automatic streams on one
-field, script-specific profile review, reader editing and printing, and steps 3–5.
+The initial normal appearance uses its own drawing font. For PDF 2.0 use
+`FormFont::Embedded` with a supported static TrueType font in the variable
+appearance. The default Helvetica editing font still fails in PDF 2.0.
+The combined tests exercise /AP with a subset and /DA with a full font in /DR.
 
 ### Profile verification
 
-[Form validation tests](../../tests/src/validate/forms.rs) cover PDF/A-1 through
-PDF/A-4 and PDF/UA-1. Compare the [veraPDF rules](https://github.com/veraPDF/veraPDF-validation-profiles/tree/fc5a92f2f8019232cc8890598a0f3a635588283f)
-with the relevant ISO clauses. Reproduce the checks from the repository root
-with veraPDF CLI 1.30.4. The test harness recreates the generated store directory.
+Run the following from the repository root. The test harness recreates the
+store directory. The [CI check](../../.github/validate_pdfs.py) reads the XML
+reports, checks the selected profiles and fails on missing files, unexpected
+results or validator failures. CI uploads both XML files as `verapdf-reports`.
 
 ```sh
-STORE=1 cargo test --locked -p tests validate::forms
-verapdf --format text store/snapshots/automatic*.pdf
-verapdf --format xml -f ua1 store/snapshots/wrong_parent.pdf store/snapshots/shared_parent.pdf
+STORE=1 cargo test --locked --workspace
+python3 .github/validate_pdfs.py /path/to/verapdf
 ```
 
-- All eleven positive examples passed machine validation. Eight text examples
-  cover PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u. PDF/UA-1 covers a text
-  field, a button with ResetForm and a widget outside the crop box.
-- The last command intentionally fails. Check ISO 14289-1 §7.18.4 rules 1
-  and 2 respectively. Relaxed export drops the UA claim, so forcing the UA
-  profile also produces the expected metadata failure under clause 5.
-- PDF/A-4, 4e and 4f require PDF 2.0. Krilla rejects the default Helvetica
-  editing font in both strict and relaxed export. The embedded drawing font
-  in /AP does not resolve /DA and /DR for future edits. These tests assert
-  the export error. No PDF/A-4 text output was validated.
-- Strict and relaxed tests distinguish widget /AA from ResetForm across all
-  eleven archival profiles. Verify JavaScript separately when implemented.
-  Do not assume a permitted dictionary implies a reader will execute a script.
-- Human review still covers label quality, reading order, editability and
-  keyboard interaction. The checks do not certify arbitrary user documents.
+Local verification with veraPDF 1.30.4 covered 53 positive PDFs and two
+intentional failures. CI uses the version pinned in the workflow.
+
+- Automatic appearances passed PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u.
+  Krilla rejects field and widget additional actions in those profiles.
+- Combined automatic appearances and embedded editing fonts passed PDF/A-4,
+  4e and 4f. The calculation example passed each of those profiles too.
+- PDF/UA-1 checks include automatic text, embedded editing fonts, a button
+  and a widget outside the crop box. Two malformed structures must fail
+  ISO 14289-1 §7.18.4 rules 1 and 2 respectively. Relaxed export drops
+  the UA claim, so forcing UA-1 also produces a clause 5 metadata failure.
+- PDFBox 3.0.8 verified all four calculation examples and the mixed widget
+  example. See the [reproduction commands](README.md). Reader execution,
+  keyboard access, editing, saving and printing still need manual review.
 
 ## First deliverable
 
@@ -68,7 +62,7 @@ Follow PDFBox's object boundaries. See the [standards and fixture notes](README.
 
 Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla already uses separate objects even for one widget. Compare to generate-split and retain generate as a second check of the verifier.
 
-## Proposed call site
+## Example call site
 
 Illustrative fragment. Page setup, style construction and two output widgets are omitted. Use the existing [text field test](../../tests/src/form.rs) for those. Script strings match the Java verifier.
 
@@ -98,7 +92,7 @@ document.set_field_tree(tree);
 document.set_calculation_order(vec!["subtotal".into(), "total".into()]);
 ```
 
-Here js is a fixture helper wrapping trusted source in JavaScriptAction. Use typed optional script setters and matching with_* builders. Keep the existing public Action enum exhaustive for downstream users. Limit focus to scripts initially. Adding a general Action variant would also expose scripts on links and require a compatibility review. Store the order privately on AcroForm via Document so existing FieldTree { fields } literals keep compiling.
+The fixture helper `js` calls `JavaScriptAction::new(source).unwrap()`. Production callers should propagate the error for scripts above 32,767 encoded bytes. Use typed optional script setters and matching with_* builders. Keep the existing public Action enum exhaustive for downstream users. Limit focus to scripts initially. Adding a general Action variant would also expose scripts on links and require a compatibility review. Store the order privately on AcroForm via Document so existing FieldTree { fields } literals keep compiling.
 
 ## Implementation sequence
 
@@ -127,7 +121,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 - [x] Keep new_widget(rect, stream) for custom artwork. Add an opt-in new_widget_auto(rect, style) for single-line plain text, including read-only results. A style supplies the drawing font, size, paint and insets. Use field alignment. Document the interaction with the existing VariableAppearance used for editing.
 - [x] Add a field-level display override paired with the current value. For example, total.set_value(Some("5".into())) followed by total.set_display_value(Some("[5]".into())) writes /V (5) and draws [5]. Without an override draw /V or empty text. Clear stale overrides when the value changes. Keep /DV independent. Never infer the formatted text from /F.
-- [ ] Test setting the value after attaching two widgets. Both automatic streams must show the final text in their own geometry. A manual stream remains caller-owned, even on a field with another automatic widget.
+- [x] Test setting the value after attaching two widgets. Both automatic streams must show the final text in their own geometry. A manual stream remains caller-owned, even on a field with another automatic widget.
 
 #### Serialization and layout
 
@@ -152,24 +146,24 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 ### 3. Write scripts and separate the event owners
 
-- [ ] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Defer stream support if large scripts cannot be handled in this patch and return a clear error for unsupported sizes.
-- [ ] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Register ContainsAdditionalActions once per affected object with its location.
-- [ ] In WidgetAnnotation serialization open one dictionary for both existing mouse press and new focus. Preserve Action::serialize error propagation. Clearing the last action must remove /AA. Test two widgets with different focus scripts on the same field.
-- [ ] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 4. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
+- [x] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Defer stream support if large scripts cannot be handled in this patch and return a clear error for unsupported sizes.
+- [x] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Register ContainsAdditionalActions once per affected object with its location.
+- [x] In WidgetAnnotation serialization open one dictionary for both existing mouse press and new focus. Preserve Action::serialize error propagation. Clearing the last action must remove /AA. Test two widgets with different focus scripts on the same field.
+- [x] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 4. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
 
 ### 4. Resolve calculation order before writing the form
 
-- [ ] In page.rs, Page::add_widget_annotation already allocates or reuses FormField.identifier. Widgetless fields currently allocate a fallback in serialize_field. The existing preparation visitor only handles variable appearance resources.
-- [ ] When calculations or an explicit order exist, extend preparation to track group names and calculating leaves. Reuse each calculating leaf's identifier or allocate it once with sc.new_ref() and store it back. Preserve the existing allocation path for unaffected documents.
-- [ ] Resolve case-sensitive, fully qualified names such as costs.total. Track ambiguous paths including collisions with non-calculating leaves. Reject empty or dotted partial names on referenced paths, unknown names, groups, ambiguous matches, non-calculating targets and repeated entries. Require each calculating leaf exactly once. Allow equal leaf names under distinct groups.
-- [ ] No calculations and absent or empty order means omit /CO. Reject a nonempty order without calculations. With /C require an explicit complete order, even for one field. Never infer dependencies by parsing scripts. Preserve caller order and leave /Fields and /Kids unchanged.
-- [ ] Return a structured form error through error.rs, AcroForm preparation, SerializeContext::serialize_forms and the existing finish path in serialize.rs. Handle an order without a tree before the current field_tree.is_some() guard. Reject invalid input even without a conformance validator.
-- [ ] Write the resolved references through form.calculation_order in AcroForm::serialize. Verify identity against field objects, including a widgetless calculating field and a field appearing on two pages. Never put widget or group references in /CO.
+- [x] In page.rs, Page::add_widget_annotation already allocates or reuses FormField.identifier. Widgetless fields currently allocate a fallback in serialize_field. The existing preparation visitor only handles variable appearance resources.
+- [x] When calculations or an explicit order exist, extend preparation to track group names and calculating leaves. Reuse each calculating leaf's identifier or allocate it once with sc.new_ref() and store it back. Preserve the existing allocation path for unaffected documents.
+- [x] Resolve case-sensitive, fully qualified names such as costs.total. Track ambiguous paths including collisions with non-calculating leaves. Reject empty or dotted partial names on referenced paths, unknown names, groups, ambiguous matches, non-calculating targets and repeated entries. Require each calculating leaf exactly once. Allow equal leaf names under distinct groups.
+- [x] No calculations and absent or empty order means omit /CO. Reject a nonempty order without calculations. With /C require an explicit complete order, even for one field. Never infer dependencies by parsing scripts. Preserve caller order and leave /Fields and /Kids unchanged.
+- [x] Return a structured form error through error.rs, AcroForm preparation, SerializeContext::serialize_forms and the existing finish path in serialize.rs. Handle an order without a tree before the current field_tree.is_some() guard. Reject invalid input even without a conformance validator.
+- [x] Write the resolved references through form.calculation_order in AcroForm::serialize. Verify identity against field objects, including a widgetless calculating field and a field appearing on two pages. Never put widget or group references in /CO.
 
 ### 5. Prove interoperability
 
 - [ ] Extend [tests/src/form.rs](../../tests/src/form.rs) with the cases above, one snapshot per trigger and the combined fixture. Run the focused form tests, then the workspace suite. Review existing snapshots for unrelated changes.
-- [ ] Generate actual.pdf with the Krilla example. Run the three [Java commands](README.md) using PDFBox 3.0.8. The verifier checks decoded scripts and ordered reference identity. Add separate checks for initial /V, /AP, read-only flags, widget ownership and absence of duplicate keys in raw output. PDFBox reload alone cannot prove execution.
+- [x] Generate actual.pdf with the Krilla example. Run the three [Java commands](README.md) using PDFBox 3.0.8. The verifier checks decoded scripts and ordered reference identity. Add separate checks for initial /V, /AP, read-only flags, widget ownership and absence of duplicate keys in raw output. PDFBox reload alone cannot prove execution.
 - [ ] Test the anonymized financial example below. Keep application-specific data and scripts outside the upstream patch.
 - [ ] Record reader observations before claiming support. Separate unsupported events, disabled scripting and serialization defects. Include the tested PDF, versions and limitations in the PR notes.
 

@@ -21,6 +21,23 @@ appearance with PDFBox form fixups disabled. A fixture-only formatter regenerate
 the initial total as [5] while preserving the stored value 5. This does not execute
 JavaScript or verify clipping, alignment or actual rendering.
 
+## Verify generated Krilla forms
+
+Run the following commands after placing the standalone jar in the repository root.
+
+```sh
+STORE=1 cargo test --locked --workspace
+for pdf in store/snapshots/actions*.pdf; do
+    java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/AcroFormReference.java verify "$pdf" || exit 1
+done
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/AcroFormReference.java verify-mixed store/snapshots/mixed_appearances.pdf
+```
+
+The mixed fixture checks that the two automatic appearances reflect the final
+value and the manual stream retains its own text. It also checks decoded
+Unicode and CRLF in the format script. The [profile checks](IMPLEMENTATION_PLAN.md)
+use the same generated PDFs.
+
 ## Automatic text widget regression
 
 After running `cargo test -p tests form::`, check the two-page Krilla snapshot

@@ -252,3 +252,47 @@ fn combined_fonts() {
         crate::write_snapshot_to_store("combined_UA1", &pdf);
     }
 }
+
+// ISO 19005-1 §6.6 and ISO 19005-2/3 §6.5 prohibit these additional actions.
+#[test]
+fn script_owners_in_archival_profiles() {
+    use krilla::action::JavaScriptAction;
+    use Archival::*;
+    let js = || Some(JavaScriptAction::new("event.rc = true;").unwrap());
+    for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U] {
+        let mut doc = Document::new_with(archival_settings(profile));
+        doc.set_metadata(metadata_2());
+        let mut field = FormField::text("value".into())
+            .with_location(Some(loc(1)))
+            .with_alt_name(Some("Value".into()))
+            .with_action_keystroke(js())
+            .with_action_validate(js());
+        let mut page = doc.start_page();
+        let style = TextWidgetStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), 12.0);
+        let widget = field
+            .new_widget_auto(Rect::from_xywh(10.0, 10.0, 90.0, 24.0).unwrap(), style)
+            .with_action_focus(js());
+        let id = page.add_widget_annotation(
+            &mut field,
+            Annotation::from(widget).with_location(Some(loc(2))),
+        );
+        page.finish();
+        let mut tags = TagTree::new();
+        let mut group = TagGroup::new(Tag::Form);
+        group.push(id);
+        tags.push(group);
+        doc.set_tag_tree(tags);
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        let errors = validation_errors(doc.finish());
+        assert_eq!(errors.len(), 2, "{profile:?} {errors:?}");
+        for index in [1, 2] {
+            assert!(
+                errors.contains(&ValidationError::ContainsAdditionalActions(Some(loc(
+                    index
+                ))))
+            );
+        }
+    }
+}

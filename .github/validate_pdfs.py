@@ -52,7 +52,8 @@ def main(cli):
         for level in levels:
             files[STORE / f"automatic_A{part}_{level.upper()}.pdf"] = f"PDF/A-{part}{level}"
     for level in ["4", "4e", "4f"]:
-        files[STORE / f"combined_A{level.upper()}.pdf"] = f"PDF/A-{level}"
+        for prefix in ["combined", "actions"]:
+            files[STORE / f"{prefix}_A{level.upper()}.pdf"] = f"PDF/A-{level}"
     for level in ["1b", "2b", "3b", "4", "4e", "4f"]:
         files[STORE / f"embedded_font_a{level}.pdf"] = f"PDF/A-{level}"
     for prefix in ["automatic", "automatic_button", "automatic_outside", "combined"]:

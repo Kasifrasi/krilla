@@ -426,6 +426,10 @@ impl SerializeContext {
         }
     }
 
+    pub(crate) fn set_calculation_order(&mut self, names: Vec<String>) {
+        self.global_objects.forms.calculation_order = names;
+    }
+
     pub(crate) fn set_field_tree(&mut self, root: FieldTree) {
         self.global_objects.forms.field_tree = Some(root);
     }
@@ -540,7 +544,7 @@ impl SerializeContext {
         self.serialize_outline(&mut chunk_container);
         self.serialize_pages(&mut chunk_container)?;
         self.serialize_page_tree(&mut chunk_container);
-        self.serialize_forms(&mut chunk_container);
+        self.serialize_forms(&mut chunk_container)?;
         // Forms register fonts for variable text /DA strings,
         // so it's important we serialize fonts afterwards!
         self.serialize_fonts(&mut chunk_container)?;
@@ -934,13 +938,17 @@ impl SerializeContext {
         chunk_container.non_stream.page_tree = Some((self.page_tree_ref, page_tree_chunk));
     }
 
-    fn serialize_forms(&mut self, chunk_container: &mut ChunkContainer) {
-        if self.global_objects.forms.field_tree.is_some() {
+    fn serialize_forms(&mut self, chunk_container: &mut ChunkContainer) -> KrillaResult<()> {
+        if self.global_objects.forms.field_tree.is_some()
+            || !self.global_objects.forms.calculation_order.is_empty()
+        {
             let mut acroform = self.global_objects.forms.take();
+            let order = acroform.resolve_order(self)?;
             acroform.prepare_for_serialization(self, chunk_container);
             let acroform_ref = self.new_ref();
-            acroform.serialize(self, chunk_container, acroform_ref);
+            acroform.serialize(self, chunk_container, acroform_ref, order);
         }
+        Ok(())
     }
 
     fn serialize_xyz_destinations(
