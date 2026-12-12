@@ -1,4 +1,11 @@
-//! Automatic normal appearances for text widgets.
+//! Automatic normal appearances for form widgets.
+
+mod toggle;
+
+pub(crate) enum Automatic {
+    Text(Box<TextWidgetStyle>),
+    Toggle,
+}
 
 use std::collections::HashMap;
 
@@ -61,7 +68,7 @@ impl FormField<Text> {
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
         let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
-        widget.auto_style = Some(Box::new(style));
+        widget.auto_style = Some(Automatic::Text(Box::new(style)));
         widget
     }
 
@@ -231,16 +238,21 @@ fn wrap<'a>(
     lines.push(text[start..].trim_end_matches(' '));
 }
 
-fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FormField<Text>>) {
+fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>) {
     for node in nodes {
         match node {
             Node::Group(group) => index_fields(&group.fields, fields),
-            Node::Leaf(FieldKind::Text(field)) => {
-                if let Some(id) = field.identifier {
+            Node::Leaf(field) => {
+                let id = match field {
+                    FieldKind::Text(f) => f.identifier,
+                    FieldKind::Checkbox(f) => f.identifier,
+                    FieldKind::Radio(f) => f.identifier,
+                    _ => None,
+                };
+                if let Some(id) = id {
                     fields.insert(id, field);
                 }
             }
-            _ => {}
         }
     }
 }
@@ -256,12 +268,15 @@ pub(crate) fn prepare_widgets(
     let mut fields = None;
     for (_, page) in pages {
         for annotation in &mut page.annotations {
-            let AnnotationType::Widget(WidgetAnnotationKind::Simple(widget)) =
-                &mut annotation.annotation_type
-            else {
+            let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
                 continue;
             };
-            let Some(style) = widget.auto_style.take() else {
+            let (parent, style) = match widget {
+                WidgetAnnotationKind::Simple(w) => (w.parent, w.auto_style.take()),
+                WidgetAnnotationKind::DualState(w) => (w.parent, w.auto_style.take()),
+                WidgetAnnotationKind::Named(_) => continue,
+            };
+            let Some(style) = style else {
                 continue;
             };
             let index = fields.get_or_insert_with(|| {
@@ -271,11 +286,28 @@ pub(crate) fn prepare_widgets(
                 }
                 index
             });
-            let field = widget
-                .parent
-                .and_then(|id| index.get(&id))
-                .ok_or(InvalidTextAppearance("missing text field in field tree"))?;
-            widget.set_normal_stream(field.draw_appearance(*style, widget.bounds(), sc, chunks)?);
+            let field = parent
+                .and_then(|id| index.get(&id).copied())
+                .ok_or(InvalidTextAppearance("missing field in field tree"))?;
+            let rect = widget.rect();
+            match (widget, style, field) {
+                (
+                    WidgetAnnotationKind::Simple(w),
+                    Automatic::Text(style),
+                    FieldKind::Text(field),
+                ) => w.set_normal_stream(field.draw_appearance(*style, rect, sc, chunks)?),
+                (
+                    WidgetAnnotationKind::DualState(w),
+                    Automatic::Toggle,
+                    FieldKind::Checkbox(_) | FieldKind::Radio(_),
+                ) => {
+                    let radio = matches!(field, FieldKind::Radio(_));
+                    let off = toggle::draw(rect, radio, false, sc, chunks)?;
+                    let on = toggle::draw(rect, radio, true, sc, chunks)?;
+                    w.set_normal_streams(off, on);
+                }
+                _ => return Err(InvalidTextAppearance("widget and field type do not match")),
+            }
         }
     }
     Ok(())

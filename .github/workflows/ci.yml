@@ -96,6 +96,7 @@ jobs:
         # See Application Note 2025-10 "Including custom metadata structures in PDF".
         run: find ./store -name "*.pdf"
           ! -path "./store/snapshots/automatic_button_UA1.pdf"
+          ! -path "./store/snapshots/auto_toggles.pdf"
           ! -path "./store/snapshots/forms_checkbox.pdf"
           ! -path "./store/snapshots/forms_push_button.pdf"
           ! -path "./store/snapshots/forms_radio_group.pdf"

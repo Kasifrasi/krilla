@@ -658,3 +658,33 @@ fn multiline_splits_long_words_and_clips_overflow() {
     assert_eq!(text.matches(" Tm").count(), 2);
     assert!(text.contains("/BBox [0 0 20 35]"));
 }
+
+#[test]
+fn automatic_toggle_states() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut fields = FieldTree::new();
+    let mut page = doc.start_page();
+    let mut group = FormField::radio("response".into(), Some("second".into()));
+    for (i, name) in ["first", "second"].into_iter().enumerate() {
+        let x = 10.0 + 42.0 * i as f32;
+        let mut field = FormField::checkbox(name.into(), i == 1);
+        let widget = field.new_widget_auto(Rect::from_xywh(x, 10.0, 36.0, 24.0).unwrap());
+        page.add_widget_annotation(&mut field, widget.into());
+        fields.push(field);
+        let widget =
+            group.new_widget_auto(Rect::from_xywh(x, 45.0, 36.0, 24.0).unwrap(), name.into());
+        page.add_widget_annotation(&mut group, widget.into());
+    }
+    fields.push(group);
+    page.finish();
+    doc.set_field_tree(fields);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/AS /Off").count(), 2);
+    assert!(text.contains("/AS /Yes") && text.contains("/AS /second"));
+    assert_eq!(text.matches("/N <<").count(), 4);
+    assert!(!text.contains("/FontFile"));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("auto_toggles", &pdf);
+    }
+}
