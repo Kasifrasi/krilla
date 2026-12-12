@@ -1,0 +1,68 @@
+"""Check stored PDFs and retain the complete veraPDF reports for CI."""
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+STORE = Path("store/snapshots")
+REPORTS = Path("verapdf-reports")
+
+
+def validate(cli, name, files, negative=False):
+    report = REPORTS / f"{name}.xml"
+    args = [cli, "--format", "xml", "--loglevel", "0"]
+    if negative:
+        # Relaxed export drops the UA claim, so auto-detection cannot be used.
+        args.extend(["-f", "ua1"])
+    with report.open("wb") as output:
+        result = subprocess.run([*args, *sorted(files)], stdout=output)
+    if result.returncode not in ([0, 1] if negative else [0]):
+        raise RuntimeError(f"veraPDF exited with {result.returncode}, see {report}")
+
+    pending = {path.resolve(): profile for path, profile in files.items()}
+    for job in ET.parse(report).findall("./jobs/job"):
+        path = Path(job.findtext("item/name")).resolve()
+        expected = pending.pop(path)
+        checks = job.findall("validationReport")
+        if not checks or (expected and [c.get("profileName") for c in checks]
+                          != [expected + " validation profile"]):
+            raise ValueError(f"{path.name} missing or unexpected profile, see {report}")
+        for check in checks:
+            if check.get("jobEndStatus") != "normal":
+                raise ValueError(f"{path.name} validation aborted")
+            if negative:
+                failures = {(rule.get("clause"), rule.get("testNumber"))
+                            for rule in check.findall("./details/rule[@status='failed']")}
+                target = "1" if path.stem == "wrong_parent" else "2"
+                if failures != {("5", "1"), ("7.18.4", target)}:
+                    raise ValueError(f"{path.name} unexpected rules {failures}")
+            if check.get("isCompliant") != ("false" if negative else "true"):
+                raise ValueError(f"{path.name} unexpected conformance, see {report}")
+    if pending:
+        raise ValueError(f"Missing validation results for {list(pending)}")
+    print(f"{name} passed for {len(files)} PDFs")
+
+
+def main(cli):
+    REPORTS.mkdir(exist_ok=True)
+    files = dict.fromkeys(Path("store").rglob("validate*.pdf"))
+    if not files:
+        raise ValueError("No validation fixtures found. Run tests with STORE=1.")
+    for part, levels in [(1, "ab"), (2, "abu"), (3, "abu")]:
+        for level in levels:
+            files[STORE / f"automatic_A{part}_{level.upper()}.pdf"] = f"PDF/A-{part}{level}"
+    for level in ["4", "4e", "4f"]:
+        files[STORE / f"combined_A{level.upper()}.pdf"] = f"PDF/A-{level}"
+    for level in ["1b", "2b", "3b", "4", "4e", "4f"]:
+        files[STORE / f"embedded_font_a{level}.pdf"] = f"PDF/A-{level}"
+    for prefix in ["automatic", "automatic_button", "automatic_outside", "combined"]:
+        files[STORE / f"{prefix}_UA1.pdf"] = "PDF/UA-1"
+    validate(cli, "conformance", files)
+    validate(cli, "invalid-structure", {
+        STORE / "wrong_parent.pdf": "PDF/UA-1",
+        STORE / "shared_parent.pdf": "PDF/UA-1",
+    }, negative=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

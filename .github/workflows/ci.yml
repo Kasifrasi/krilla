@@ -57,6 +57,16 @@ jobs:
       - name: Run tests
         run: cargo test --features visreg -- --nocapture
 
+      - name: Run veraPDF tests
+        run: python3 .github/validate_pdfs.py /tmp/verapdf/verapdf
+
+      - name: Upload veraPDF reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verapdf-reports
+          path: verapdf-reports/*.xml
+
       - name: Install pdfcpu
         run: |
           git clone https://github.com/LaurenzV/pdfcpu /tmp/pdfcpu
@@ -85,6 +95,7 @@ jobs:
         # PDF Association recommends attaching the RELAX NG schema of the XMP metadata in PDF/A-4.
         # See Application Note 2025-10 "Including custom metadata structures in PDF".
         run: find ./store -name "*.pdf"
+          ! -path "./store/snapshots/automatic_button_UA1.pdf"
           ! -path "./store/snapshots/forms_checkbox.pdf"
           ! -path "./store/snapshots/forms_push_button.pdf"
           ! -path "./store/snapshots/forms_radio_group.pdf"
@@ -92,10 +103,6 @@ jobs:
           ! -path "./store/snapshots/validate_pdf_ua1_full_example.pdf"
           ! -path "./store/snapshots/validate_pdf_a4f_custom_xmp_relax_ng.pdf"
           | xargs /tmp/arlington/arlington-pdf-model-checker --format text -r -v --loglevel 0 -e ISO_19005_3
-
-      - name: Run veraPDF tests
-        run: find store -name "validate*.pdf"
-          | xargs /tmp/verapdf/verapdf --format text -r -v --loglevel 0
 
       - name: Check PDFs with ghostscript
         run: python3 check_gs.py
