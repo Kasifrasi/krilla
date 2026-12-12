@@ -21,6 +21,7 @@ def process_pdf(pdf_path, gs_bin):
         "embedded_font_a4f",
         "combined_A4F",
         "actions_A4F",
+        "document_scripts_A4F",
     }
     device = ["-sDEVICE=png16m", "-r72", "-dPDFSTOPONERROR"] if render else ["-sDEVICE=pdfwrite"]
     try:

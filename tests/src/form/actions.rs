@@ -15,23 +15,35 @@ fn calculated(name: &str, script: &str) -> FormField<Text> {
         .with_action_calculate(Some(js(script)))
 }
 
-fn example(settings: SerializeSettings) -> Document {
+fn example(settings: SerializeSettings, shared: bool) -> Document {
     let mut doc = Document::new_with(settings);
     doc.set_metadata(metadata_2());
     let mut page = doc.start_page();
     let mut fields = FieldTree::new();
     let quantity = FormField::text("quantity".into())
         .with_value(Some("2".into()))
-        .with_action_keystroke(Some(js("event.rc = true;")))
+        .with_action_keystroke(Some(js(if shared {
+            r"event.rc = event.willCommit || /^\d*$/.test(event.change);"
+        } else {
+            "event.rc = true;"
+        })))
         .with_action_validate(Some(js(r"event.rc = /^\d+$/.test(event.value);")));
     let subtotal = calculated(
         "subtotal",
-        "event.value = Number(this.getField('quantity').value) * 2;",
+        if shared {
+            "event.value = twice(this.getField('quantity').value);"
+        } else {
+            "event.value = Number(this.getField('quantity').value) * 2;"
+        },
     )
     .with_value(Some("4".into()));
     let mut total = calculated(
         "total",
-        "event.value = Number(this.getField('subtotal').value) + 1;",
+        if shared {
+            "event.value = addFee(this.getField('subtotal').value);"
+        } else {
+            "event.value = Number(this.getField('subtotal').value) + 1;"
+        },
     )
     .with_value(Some("5".into()))
     .with_action_format(Some(js("event.value = '[' + event.value + ']';")));
@@ -57,6 +69,20 @@ fn example(settings: SerializeSettings) -> Document {
     page.finish();
     doc.set_field_tree(fields);
     doc.set_calculation_order(vec!["subtotal".into(), "total".into()]);
+    if shared {
+        // Register in reverse order. Names must be compared as encoded bytes.
+        doc.register_document_javascript(
+            "02-Gebühr",
+            js("function addFee(x) { return Number(x) + 1; }"),
+        )
+        .unwrap();
+        doc.register_document_javascript(
+            "01-double",
+            js("function twice(x) { return Number(x) * 2; }"),
+        )
+        .unwrap();
+        doc.set_open_action(Some(js("this.calculateNow();")));
+    }
     doc
 }
 
@@ -68,7 +94,7 @@ fn pdfbox_reference() {
         ("actions_A4F", settings_27()),
         ("actions_A4E", settings_28()),
     ] {
-        let pdf = example(settings).finish().unwrap();
+        let pdf = example(settings, false).finish().unwrap();
         if crate::STORE.is_some() {
             crate::write_snapshot_to_store(name, &pdf);
         }
@@ -272,5 +298,149 @@ fn mixed_appearances_and_unicode_script() {
     assert!(!text.contains("/CO "));
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("mixed_appearances", &pdf);
+    }
+}
+
+// ISO 32000-2 §§7.7.2, 7.7.4 and 12.6.4.17. The opening action and
+// document scripts are independent of widget and field actions.
+#[test]
+fn shared_functions_and_open_action() {
+    for (name, settings) in [
+        ("document_scripts", settings_1()),
+        ("document_scripts_A4", settings_26()),
+        ("document_scripts_A4F", settings_27()),
+        ("document_scripts_A4E", settings_28()),
+    ] {
+        let pdf = example(settings, true).finish().unwrap();
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/OpenAction ").count(), 1);
+        assert_eq!(text.matches("/JavaScript <<").count(), 1);
+        assert_eq!(text.matches("/S /JavaScript").count(), 9);
+        assert_eq!(text.matches("/AA ").count(), 4);
+        assert!(text.contains("/V (5)"));
+    }
+}
+
+#[test]
+fn document_scripts_without_forms() {
+    use krilla::destination::{NamedDestination, XyzDestination};
+    let generate = |names: [&str; 3]| {
+        let mut doc = document();
+        doc.register_named_destination(NamedDestination::new(
+            "start".into(),
+            XyzDestination::new(0, Point::from_xy(0.0, 0.0)),
+        ))
+        .unwrap();
+        for name in names {
+            doc.register_document_javascript(name, js(&format!("// {name}")))
+                .unwrap();
+        }
+        for name in ["", "init", &"ä".repeat(16383), &"a".repeat(32768)] {
+            assert!(doc
+                .register_document_javascript(name, js("ignored()"))
+                .is_none());
+        }
+        doc.set_open_action(Some(js("ignored()")));
+        doc.set_open_action(None);
+        doc.finish().unwrap()
+    };
+    let pdf = generate(["init2", "é", "init"]);
+    assert_eq!(pdf, generate(["init", "init2", "é"]));
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/Names <<").count(), 1);
+    assert!(text.contains("/Dests <<"));
+    assert_eq!(text.matches("/S /JavaScript").count(), 3);
+    assert!(
+        !text.contains("/OpenAction") && !text.contains("ignored") && !text.contains("/AcroForm")
+    );
+    assert!(text.find("(init)").unwrap() < text.find("(init2)").unwrap());
+
+    let mut doc = document();
+    doc.set_open_action(Some(js("old()")));
+    doc.set_open_action(Some(js("this.calculateNow();")));
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/OpenAction ") && !text.contains("/Names "));
+    assert_eq!(text.matches("/S /JavaScript").count(), 1);
+    assert!(!text.contains("old()"));
+}
+
+// Anonymized two-stage calculation. The writer supplies a complete fallback
+// before the reader invokes any scripts. All arithmetic uses integer cents.
+#[test]
+fn funds_request() {
+    let mut doc = Document::new_with(settings_1());
+    let helpers = r#"
+function cents(doc, name) {
+    var raw = doc.getField(name).valueAsString;
+    if (raw === "") return 0;
+    var parts = raw.split(".");
+    return Number(parts[0]) * 100 + Number(((parts[1] || "") + "00").slice(0, 2));
+}
+function money(n) { return (n / 100).toFixed(2); }
+function allBlank(doc, names) {
+    for (var i = 0; i < names.length; i++) {
+        if (doc.getField(names[i]).valueAsString !== "") return false;
+    }
+    return true;
+}"#;
+    doc.register_document_javascript("helpers", js(helpers))
+        .unwrap();
+    doc.set_open_action(Some(js("this.calculateNow();")));
+    let mut page = doc.start_page();
+    let mut fields = FieldTree::new();
+    let font = Font::new(NOTO_SANS.clone(), 0).unwrap();
+    let costs = [10010, 2520];
+    let deductions = [1000, 500, 30];
+    let total = costs.iter().sum::<i32>();
+    let request = total - deductions.iter().sum::<i32>();
+    let mut initial = Vec::new();
+    for (i, (name, amount)) in [
+        ("cost1", costs[0]),
+        ("cost2", costs[1]),
+        ("own", deductions[0]),
+        ("third", deductions[1]),
+        ("balance", deductions[2]),
+        ("request", request),
+        ("total", total),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let value = format!("{}.{:02}", amount / 100, amount % 100);
+        initial.push(value.clone());
+        let mut field = match name {
+            "total" => calculated(name, r#"event.value = allBlank(this, ["cost1","cost2"]) ? "" :
+                money(cents(this,"cost1") + cents(this,"cost2"));"#),
+            "request" => calculated(name, r#"event.value = allBlank(this, ["total","own","third","balance"]) ? "" :
+                money(cents(this,"total") - cents(this,"own") - cents(this,"third") - cents(this,"balance"));"#),
+            _ => FormField::text(name.into())
+                .with_action_keystroke(Some(js("event.rc = event.willCommit || /^[0-9.]*$/.test(event.change);")))
+                .with_action_validate(Some(js(
+                r#"event.rc = /^(?:[0-9]{1,9}(?:\.[0-9]{1,2})?)?$/.test(event.value);"#))),
+        }.with_value(Some(value)).with_appearance(VariableAppearance{
+            font:FormFont::Embedded(font.clone()),font_size:12.0,..Default::default()
+        });
+        let widget = field.new_widget_auto(
+            Rect::from_xywh(10.0, 10.0 + 40.0 * i as f32, 160.0, 25.0).unwrap(),
+            TextWidgetStyle::new(font.clone(), 12.0),
+        );
+        page.add_widget_annotation(&mut field, widget.into());
+        fields.push(field);
+    }
+    page.finish();
+    doc.set_field_tree(fields);
+    doc.set_calculation_order(vec!["total".into(), "request".into()]);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(&initial[5..], ["110.00", "125.30"]);
+    for value in initial {
+        assert!(text.contains(&format!("/V ({value})")));
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("funds_request", &pdf);
     }
 }

@@ -12,7 +12,7 @@ use crate::serialize::SerializeContext;
 use crate::surface::Location;
 use crate::util::NameExt;
 
-/// A JavaScript action for a field or widget event.
+/// A JavaScript action for a document, field or widget event.
 ///
 /// Only embed trusted source code. Keep user input in field values.
 /// Readers may disable scripting, so supply initial values and appearances.

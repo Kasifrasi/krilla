@@ -83,3 +83,58 @@ Reader tests remain separate. Change quantity from 2 to 3 and expect subtotal
 Try alphabetic input to check validation. Record the viewer version and
 JavaScript settings separately for Acrobat, Edge and PDF.js. Add a sanitized
 MyAutomationSuite sample after the minimal fixture works.
+
+## Shared functions and opening actions
+
+Use document scripts for shared functions and an opening action for optional
+initialization. Set all initial field values and appearances in Rust first.
+The reader may disable automatic execution or require explicit interaction.
+
+```rust
+use krilla::action::JavaScriptAction;
+use krilla::Document;
+
+let mut doc = Document::new();
+doc.register_document_javascript(
+    "01-double",
+    JavaScriptAction::new("function twice(x) { return Number(x) * 2; }")?,
+).expect("unique script name");
+doc.set_open_action(Some(JavaScriptAction::new("this.calculateNow();")?));
+```
+
+See [the Rust fixtures](../../tests/src/form/actions.rs) for the calculation
+order, widgets and fallback values. Use numbered script names to keep order
+predictable and avoid reader event names such as OpenAction. PDF/A-1 through
+PDF/A-3 reject both features. For PDF/A-4, validation of a file does not
+establish permission to execute a script automatically. See ISO 19005-4
+§6.6.2 and [the PDF Association discussion](https://pdfa.org/wp-content/uploads/2024/06/Understanding-private-data-in-PDFA.pdf).
+
+After the STORE run above, inspect the script names, source text, opening
+action, widgets and field reference order with PDFBox 3.0.8.
+
+```sh
+for pdf in store/snapshots/document_scripts.pdf store/snapshots/document_scripts_A4*.pdf; do
+    java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/AcroFormReference.java verify-document "$pdf" || exit 1
+done
+```
+
+### Optional PDF.js behavior test
+
+Run this only on freshly generated, trusted fixtures. With Node.js 22.13+
+and Chromium available, install the test dependencies outside the checkout.
+
+```sh
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts --omit=optional pdfjs-dist@5.6.205 playwright@1.62.1
+NODE_PATH="$deps/node_modules" CHROMIUM="$(command -v chromium)" node tools/acroform-reference/verify-pdfjs.cjs
+```
+
+The test dispatches events to PDF.js QuickJS in headless Chromium. It
+feeds the emitted updates into PDF.js annotation storage, saves in memory
+and reads the resulting raw values back with PDF.js. Browser requests are
+fulfilled locally. This exercises the scripting engine and persistence.
+It does not drive the Firefox, Acrobat or Edge viewer UI.
+
+The two-stage funds request uses synthetic amounts, a decimal point and
+integer cents. It demonstrates the calculation order and blank handling.
+It is not a production currency parser or an end-to-end MyAutomationSuite test.

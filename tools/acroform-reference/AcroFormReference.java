@@ -28,8 +28,8 @@ class AcroFormReference {
             "event.value = Number(this.getField('subtotal').value) + 1;";
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2 || !List.of("generate", "generate-split", "verify", "verify-auto", "verify-mixed").contains(args[0])) {
-            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify|verify-auto|verify-mixed FILE.pdf");
+        if (args.length != 2 || !List.of("generate", "generate-split", "verify", "verify-auto", "verify-mixed", "verify-document").contains(args[0])) {
+            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify|verify-auto|verify-mixed|verify-document FILE.pdf");
         }
         Path output = Path.of(args[1]);
         if (args[0].equals("verify-mixed")) {
@@ -62,10 +62,10 @@ class AcroFormReference {
             }
             return;
         }
-        if (!args[0].equals("verify")) {
+        if (args[0].startsWith("generate")) {
             generate(output, args[0].equals("generate-split"));
         }
-        verify(output);
+        verify(output, args[0].equals("verify-document"));
     }
 
     private static void generate(Path output, boolean separateWidgets) throws Exception {
@@ -121,7 +121,7 @@ class AcroFormReference {
         }
     }
 
-    private static void verify(Path output) throws Exception {
+    private static void verify(Path output, boolean shared) throws Exception {
         try (PDDocument document = Loader.loadPDF(output.toFile())) {
             PDAcroForm form = document.getDocumentCatalog().getAcroForm(null); // Disable PDFBox fixups.
             require(form != null && !form.getNeedAppearances(), "self-contained AcroForm");
@@ -137,10 +137,22 @@ class AcroFormReference {
             require(fieldActions != null, "quantity field /AA");
             require(widgetActions != null, "quantity widget /AA");
             requireScript(widgetActions.getFo(), "var focused = true;");
-            requireScript(fieldActions.getK(), "event.rc = true;");
+            requireScript(fieldActions.getK(), shared
+                    ? "event.rc = event.willCommit || /^\\d*$/.test(event.change);" : "event.rc = true;");
             requireScript(fieldActions.getV(), VALIDATE);
-            requireScript(subtotal.getActions().getC(), SUBTOTAL);
-            requireScript(total.getActions().getC(), TOTAL);
+            if (shared) {
+                var catalog = document.getDocumentCatalog();
+                var scripts = catalog.getNames().getJavaScript().getNames();
+                require(List.copyOf(scripts.keySet()).equals(List.of("01-double", "02-Gebühr")), "script names");
+                requireScript(scripts.get("01-double"), "function twice(x) { return Number(x) * 2; }");
+                requireScript(scripts.get("02-Gebühr"), "function addFee(x) { return Number(x) + 1; }");
+                requireScript(catalog.getOpenAction(), "this.calculateNow();");
+                requireScript(subtotal.getActions().getC(), "event.value = twice(this.getField('quantity').value);");
+                requireScript(total.getActions().getC(), "event.value = addFee(this.getField('subtotal').value);");
+            } else {
+                requireScript(subtotal.getActions().getC(), SUBTOTAL);
+                requireScript(total.getActions().getC(), TOTAL);
+            }
             requireScript(total.getActions().getF(), "event.value = '[' + event.value + ']';");
 
             COSArray order = form.getCOSObject().getCOSArray(COSName.CO);

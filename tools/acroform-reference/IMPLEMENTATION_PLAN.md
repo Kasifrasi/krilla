@@ -28,7 +28,7 @@ STORE=1 cargo test --locked --workspace
 python3 .github/validate_pdfs.py /path/to/verapdf
 ```
 
-Local verification with veraPDF 1.30.4 covered 53 positive PDFs and two
+Local verification with veraPDF 1.30.4 covered 57 positive PDFs and two
 intentional failures. CI uses the version pinned in the workflow.
 
 - Automatic appearances passed PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u.
@@ -36,7 +36,8 @@ intentional failures. CI uses the version pinned in the workflow.
 - Combined automatic appearances and embedded editing fonts passed PDF/A-4,
   4e and 4f. The calculation example passed each of those profiles too.
 - PDF/UA-1 checks include automatic text, embedded editing fonts, a button
-  and a widget outside the crop box. Two malformed structures must fail
+  and a widget outside the crop box. A relaxed export keeps the UA claim when
+  document JavaScript invalidates the combined PDF/A-3b claim. Two malformed structures must fail
   ISO 14289-1 §7.18.4 rules 1 and 2 respectively. Relaxed export drops
   the UA claim, so forcing UA-1 also produces a clause 5 metadata failure.
 - PDFBox 3.0.8 verified all four calculation examples and the mixed widget
@@ -47,7 +48,7 @@ intentional failures. CI uses the version pinned in the workflow.
 
 Generate a fillable PDF with a validated quantity, a read-only subtotal and a formatted read-only total. On commit of quantity 3, a supporting reader should calculate 6 and 7, then display [7]. With scripting disabled, the original document must still show the supplied initial values.
 
-Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Start with automatic single-line text appearances, text field events and widget focus. Leave document open actions, script libraries, editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax to separate proposals.
+Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Start with automatic single-line text appearances, text field events and widget focus. Document scripts and opening actions are now available on the fork. Editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax remain separate proposals.
 
 ## Reference behavior
 
@@ -127,7 +128,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 - [x] Run a pre-page pass using widget parent references to resolve the final text fields before serialize_pages writes the annotations. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
 - [x] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
-- [ ] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. The current FormFont exposes only Standard fonts and has PDF 2.0 limitations. Test supported font/version pairs and report unsupported combinations. Track fully embedded editable fonts separately.
+- [x] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. Use FormFont::Embedded for a separate, fully embedded editing font.
 - [ ] Keep multiline, comb and password fields on the explicit stream path until dedicated layout and masking tests exist. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
 
 #### Acceptance tests for appearances
@@ -164,7 +165,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 - [ ] Extend [tests/src/form.rs](../../tests/src/form.rs) with the cases above, one snapshot per trigger and the combined fixture. Run the focused form tests, then the workspace suite. Review existing snapshots for unrelated changes.
 - [x] Generate actual.pdf with the Krilla example. Run the three [Java commands](README.md) using PDFBox 3.0.8. The verifier checks decoded scripts and ordered reference identity. Add separate checks for initial /V, /AP, read-only flags, widget ownership and absence of duplicate keys in raw output. PDFBox reload alone cannot prove execution.
-- [ ] Test the anonymized financial example below. Keep application-specific data and scripts outside the upstream patch.
+- [x] Test the anonymized financial example below. Keep application-specific data and scripts outside the upstream patch.
 - [ ] Record reader observations before claiming support. Separate unsupported events, disabled scripting and serialization defects. Include the tested PDF, versions and limitations in the PR notes.
 
 ## Acceptance examples
@@ -177,12 +178,19 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 | Synthetic funds request | Two costs 100.10 and 25.20 sum to 125.30. Subtract own funds 10.00, third-party funds 5.00 and balance 0.30. Expected stored and displayed request is 110.00. |
 | Change second cost to 25.21 | Recalculate the total first to 125.31, then the request to 110.01. All inputs blank should yield blank outputs. |
 
-The application computes in integer cents and supplies initial values and formatted strings for automatic rendering. Preserve that fallback. Its document-open recalculation is a separate follow-up. This milestone alone does not establish parity with the full PDFBox workflow.
+The application computes in integer cents and supplies initial values and formatted strings for automatic rendering. Preserve that fallback. The synthetic fixture calls this.calculateNow() on open. This milestone alone does not establish parity with the full PDFBox workflow.
 
 | Reader and version | Scripting setting | Initial display | Commit 3 / invalid input | Saved raw value / reopened display | Financial case |
 | --- | --- | --- | --- | --- | --- |
 | Acrobat Reader | Pending | — | — | — | — |
 | Edge built-in viewer | Pending | — | — | — | — |
+| PDF.js 5.6.205 in Chromium 158, scripted events | Enabled | Raw 5, stored appearance [5] | 6 and 7, formatted [7]. Typing letters leaves 3 intact. | Raw 7 reloaded. Reopened display pending. | 110.00 to 110.01 persisted. Blank inputs cleared both results. |
 | Firefox PDF.js | Pending | — | — | — | — |
 
 Run each available setting separately and record unavailable controls. Inspect saved values independently of the visible text. Do not mark the reader matrix complete from structural tests.
+
+
+The [optional script test](README.md) simulates an invalid change before commit.
+With validation only at commit, PDF.js 5.6.205 emitted an empty field value
+for rejected letters. The shared-function example now also checks the proposed
+change in /K. Applications should still validate submitted values independently.

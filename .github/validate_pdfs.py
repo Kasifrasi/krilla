@@ -52,11 +52,11 @@ def main(cli):
         for level in levels:
             files[STORE / f"automatic_A{part}_{level.upper()}.pdf"] = f"PDF/A-{part}{level}"
     for level in ["4", "4e", "4f"]:
-        for prefix in ["combined", "actions"]:
+        for prefix in ["combined", "actions", "document_scripts"]:
             files[STORE / f"{prefix}_A{level.upper()}.pdf"] = f"PDF/A-{level}"
     for level in ["1b", "2b", "3b", "4", "4e", "4f"]:
         files[STORE / f"embedded_font_a{level}.pdf"] = f"PDF/A-{level}"
-    for prefix in ["automatic", "automatic_button", "automatic_outside", "combined"]:
+    for prefix in ["automatic", "automatic_button", "automatic_outside", "combined", "document_scripts"]:
         files[STORE / f"{prefix}_UA1.pdf"] = "PDF/UA-1"
     validate(cli, "conformance", files)
     validate(cli, "invalid-structure", {
