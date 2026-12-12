@@ -20,8 +20,10 @@ The combined tests exercise /AP with a subset and /DA with a full font in /DR.
 
 See [the independent rendering check](README.md#comb-and-password-widgets).
 The [PDF 2.0 errata for §12.7.5.3](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)
-allow nonnegative MaxLen. Automatic comb layout requires at least one cell
-and PDF 1.5 or later. It uses whole-cell alignment like PDFBox, counts extended
+allow nonnegative MaxLen. Ordinary text accepts zero. Comb fields require a positive limit, PDF 1.5
+or later, and compatible flags. The field tree is checked before rendering,
+including nested fields with custom artwork or no widgets. Automatic comb
+layout uses whole-cell alignment like PDFBox, counts extended
 grapheme clusters for drawing and clips to each cell. Readers may count input
 differently when editing a decomposed character. Cell dividers are caller artwork.
 
@@ -201,6 +203,18 @@ The application computes in integer cents and supplies initial values and format
 | PDF.js 5.6.205 in Chromium 158, scripted events | Enabled | Raw 5, stored appearance [5] | 6 and 7, formatted [7]. Typing letters leaves 3 intact. | Raw 7 reloaded. Reopened display pending. | 110.00 to 110.01 persisted. Blank inputs cleared both results. |
 | Firefox 153 PDF.js | Enabled | [5] | 6 and [7] | Financial fixture saved via PDF.js and reopened in Firefox | 25.20 to 25.21 updated 125.31 and 110.01. Both persisted. |
 
+### Automatic text size
+
+In a 306 × 23 pt single-line field with Noto Sans and 2 pt insets,
+Krilla and PDFBox 3.0.8 both drew a short place and date at 18.87 pt.
+After a date edit, PDFium 153 saved 14 pt and Firefox 153 saved 15.55 pt.
+With a longer place and date, Krilla and PDFBox drew 13.34 and 13.33 pt
+respectively. These measurements refer to the normal appearance stream,
+not the live editor. Keep the editing size at zero for automatic fitting.
+Use a fixed size for predictable sizing and check for overflow separately.
+
+### Edge
+
 In a manual Edge comparison, merging single widgets restored calculation
 (09A). Moving the RGB operator into the text object corrected the color
 during typing (09B). Selecting the editing font at 10 pt in the empty
@@ -215,3 +229,38 @@ The [optional script test](README.md) simulates an invalid change before commit.
 With validation only at commit, PDF.js 5.6.205 emitted an empty field value
 for rejected letters. The shared-function example now also checks the proposed
 change in /K. Applications should still validate submitted values independently.
+
+### Reader checklist
+
+Use synthetic data. Keep the original and the saved copy separate. Record
+reader version, operating system, PDF identifier, scripting setting and results
+for each row. Repeat in Edge and Acrobat Reader, with scripting disabled where
+available. Avoid enabling scripts globally for this test.
+
+| Step | Check |
+| --- | --- |
+| Open a populated request | Total 125.31 and request 110.01 appear before editing. |
+| Tab through inputs | Check focus order, visible focus, amount size and color, and read-only outputs. |
+| Change the second cost from 25.21 to 25,22 and commit | With calculation enabled expect 125.32 and 110.02. With scripts disabled check for stale totals. |
+| Change the first currency to MZN | Check all 13 linked widgets. The independent bank currency stays USD. |
+| Enter a two-line address with accents | Inspect line breaks, clipping and keyboard navigation. |
+| Save, close and reopen with scripting off | Compare stored values, each normal appearance and the displayed values. |
+| Open in another reader and inspect print preview | Compare totals, currency labels and printable fields with the saved copy. |
+
+#### Local regression results
+
+The five-language fixture run covered blank and populated forms in German,
+English, French, Portuguese and Spanish, plus a direct German Krilla export
+and a script-free control. An adapter exercised the application generator and
+PDFBox sidecar outside the desktop shell. The JavaScript and TypeScript
+calculations agreed on 12 cases in each language.
+
+Firefox 153 saved all 12 forms and reopened them with scripting disabled.
+The 11 scripted documents edited with scripting enabled had matching currency
+values and all 13 normal appearances. In the control, only the first currency
+appearance changed. Reopening in Firefox displayed MZN everywhere, but PDFium
+153 rendered MZN followed by EUR. Disabling scripting while editing the direct
+export reproduced the discrepancy. The original export had 13 matching EUR
+appearances. Check saved copies with [VerifyRepeatedChoice](README.md#repeated-choice-fields-after-editing).
+This is a reader interoperability limitation. Recompute amounts from the raw
+inputs before processing a returned form.

@@ -960,27 +960,27 @@ impl FormField<kind::Text> {
         self
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn with_appearance(mut self, appearance: VariableAppearance) -> Self {
         self.set_appearance(appearance);
         self
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
         self.kind.variable_text.text_alignment = alignment;
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn with_text_alignment(mut self, alignment: TextAlignment) -> Self {
         self.set_text_alignment(alignment);
         self
@@ -1036,8 +1036,7 @@ impl FormField<kind::ListBox> {
 
     /// Set the value (index of selected [options](`Self::set_options`))
     /// of the listbox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn set_value(&mut self, mut value: Vec<usize>) {
         value.sort_unstable(); // indexes must be sorted in the `/I` entry
         self.kind.value = value;
@@ -1045,8 +1044,7 @@ impl FormField<kind::ListBox> {
 
     /// Set the value (index of selected [options](`Self::set_options`))
     /// of the listbox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn with_value(mut self, value: Vec<usize>) -> Self {
         self.set_value(value);
         self
@@ -1054,42 +1052,40 @@ impl FormField<kind::ListBox> {
 
     /// Set the default value (index of selected [options](`Self::set_options`))
     /// of the listbox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// The default affects reset. The current selection determines the initial display.
     pub fn set_default_value(&mut self, value: Vec<usize>) {
         self.kind.default_value = value;
     }
 
     /// Set the default value (index of selected [options](`Self::set_options`))
     /// of the listbox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// The default affects reset. The current selection determines the initial display.
     pub fn with_default_value(mut self, value: Vec<usize>) -> Self {
         self.set_default_value(value);
         self
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn with_appearance(mut self, appearance: VariableAppearance) -> Self {
         self.set_appearance(appearance);
         self
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
         self.kind.variable_text.text_alignment = alignment;
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn with_text_alignment(mut self, alignment: TextAlignment) -> Self {
         self.set_text_alignment(alignment);
         self
@@ -1161,8 +1157,7 @@ impl FormField<kind::ComboBox> {
 
     /// Set the value (index of selected [option](`Self::set_options`))
     /// of the combobox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn set_value(&mut self, value: Option<usize>) {
         self.kind.custom_value = None;
         self.kind.value = value;
@@ -1170,8 +1165,7 @@ impl FormField<kind::ComboBox> {
 
     /// Set the value (index of selected [option](`Self::set_options`))
     /// of the combobox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn with_value(mut self, value: Option<usize>) -> Self {
         self.set_value(value);
         self
@@ -1179,42 +1173,40 @@ impl FormField<kind::ComboBox> {
 
     /// Set the default value (index of selected [option](`Self::set_options`))
     /// of the combobox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// The default affects reset. The current selection determines the initial display.
     pub fn set_default_value(&mut self, value: Option<usize>) {
         self.kind.default_value = value;
     }
 
     /// Set the default value (index of selected [option](`Self::set_options`))
     /// of the combobox field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// The default affects reset. The current selection determines the initial display.
     pub fn with_default_value(mut self, value: Option<usize>) -> Self {
         self.set_default_value(value);
         self
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance. Styled widgets inherit these settings at export.
+    /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn with_appearance(mut self, appearance: VariableAppearance) -> Self {
         self.set_appearance(appearance);
         self
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
         self.kind.variable_text.text_alignment = alignment;
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the horizontal alignment for automatic appearances and editing.
+    /// Custom streams must position their own text.
     pub fn with_text_alignment(mut self, alignment: TextAlignment) -> Self {
         self.set_text_alignment(alignment);
         self

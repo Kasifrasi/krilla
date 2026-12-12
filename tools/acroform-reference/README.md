@@ -100,8 +100,8 @@ in the [implementation notes](IMPLEMENTATION_PLAN.md) motivates these choices.
 Reader tests remain separate. Change quantity from 2 to 3 and expect subtotal
 6, total 7, and formatted total [7] in viewers that support these events.
 Try alphabetic input to check validation. Record the viewer version and
-JavaScript settings separately for Acrobat, Edge and PDF.js. Add a sanitized
-MyAutomationSuite sample after the minimal fixture works.
+JavaScript settings separately for Acrobat, Edge and PDF.js. Use the synthetic funds request and the
+[reader matrix](IMPLEMENTATION_PLAN.md) to check calculation and persistence.
 
 ## Shared functions and opening actions
 
@@ -236,3 +236,22 @@ java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyStyles.java store/s
 
 This fixture allows 0.1 pt for differences in text measurement between
 the two engines. It does not impose that tolerance on arbitrary fonts.
+
+## Repeated choice fields after editing
+
+A reader can display the shared field value on reopen even if sibling widgets
+still have old appearance streams. Check the original file and a saved copy
+independently. For example, with 13 instances of a currency field, change EUR
+to MZN in just the first widget, commit, and save. Substitute the fixture's
+field name. The two strings following the count are the export value and the
+visible label, which may differ.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyRepeatedChoice.java currency 13 EUR EUR original.pdf
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyRepeatedChoice.java currency 13 MZN MZN saved.pdf
+```
+
+This checks short text labels in unrotated normal appearances, with PDFBox
+form repair disabled. It cannot verify clipping, print output or glyph shapes.
+Also render the saved copy with a second engine and inspect the first and last
+widgets. See the [reader checks](IMPLEMENTATION_PLAN.md#reader-checklist).

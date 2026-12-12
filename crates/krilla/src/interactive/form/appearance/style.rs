@@ -8,7 +8,8 @@ use crate::form::variable_text::{
 /// Size of editable text and its initial appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontSize {
-    /// Fit each widget separately, leaving the editing size automatic.
+    /// Fit each initial appearance separately. Readers choose their own size
+    /// while editing and may save a different size when updating the appearance.
     Auto,
     /// Use a positive number of points.
     Fixed(f32),
