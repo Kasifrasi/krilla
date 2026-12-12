@@ -28,10 +28,29 @@ class AcroFormReference {
             "event.value = Number(this.getField('subtotal').value) + 1;";
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 2 || !List.of("generate", "generate-split", "verify").contains(args[0])) {
-            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify FILE.pdf");
+        if (args.length != 2 || !List.of("generate", "generate-split", "verify", "verify-auto").contains(args[0])) {
+            throw new IllegalArgumentException("Usage: AcroFormReference.java generate|generate-split|verify|verify-auto FILE.pdf");
         }
         Path output = Path.of(args[1]);
+        if (args[0].equals("verify-auto")) {
+            try (PDDocument document = Loader.loadPDF(output.toFile())) {
+                PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
+                require(form != null && !form.getNeedAppearances(), "self-contained AcroForm");
+                var total = (PDTextField) form.getField("costs.total");
+                require(total != null && total.isReadOnly(), "read-only costs.total");
+                require(total.getWidgets().size() == 2, "two widgets");
+                verifyAppearance(total, "5", "[5]");
+                for (int i = 0; i < 2; i++) {
+                    var widget = total.getWidgets().get(i);
+                    var box = widget.getNormalAppearanceStream().getBBox();
+                    require(box.getWidth() == (i == 0 ? 120 : 68) && box.getHeight() == 24, "widget bounds");
+                    require(document.getPage(i).getAnnotations().get(0).getCOSObject() == widget.getCOSObject(),
+                            "widget on page " + i);
+                }
+                System.out.println("Verified both automatic appearances in " + output);
+            }
+            return;
+        }
         if (!args[0].equals("verify")) {
             generate(output, args[0].equals("generate-split"));
         }

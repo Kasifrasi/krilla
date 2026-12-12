@@ -21,6 +21,19 @@ appearance with PDFBox form fixups disabled. A fixture-only formatter regenerate
 the initial total as [5] while preserving the stored value 5. This does not execute
 JavaScript or verify clipping, alignment or actual rendering.
 
+## Automatic text widget regression
+
+After running `cargo test -p tests form::`, check the two-page Krilla snapshot
+directly. The snapshot is a PDF serialized in ASCII-compatible mode.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/AcroFormReference.java verify-auto refs/snapshots/forms_auto_text.txt
+```
+
+This checks the nested field, page links, both widget bounds, raw 5 and displayed
+[5] independently of the action fixture. To check the actual pixels, render
+`forms_auto_text.txt` and `forms_auto_text_layout.txt` with annotations enabled.
+
 ## Sources
 
 - [ISO 32000-1:2008 (Adobe PDF)](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
