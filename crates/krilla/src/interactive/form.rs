@@ -1386,7 +1386,7 @@ pub mod variable_text {
         paint::{InnerPaint, Paint},
         resource::ResourceDictionaryBuilder,
         serialize::SerializeContext,
-        text::StandardFont,
+        text::{Font, StandardFont},
         util::NameExt,
     };
 
@@ -1453,14 +1453,12 @@ pub mod variable_text {
             chunk_container: &mut ChunkContainer,
             rd_builder: &mut ResourceDictionaryBuilder,
         ) -> Buf {
-            let identifier = match &self.font {
-                // TODO support fully embedding type 0 fonts
-                // FormFont::Embedded(font) => todo!(),
-                FormFont::Standard(standard_font) => {
-                    crate::text::FontIdentifier::Standard(*standard_font)
+            let font_name = match &self.font {
+                FormFont::Embedded(font) => sc.register_form_font(font),
+                FormFont::Standard(font) => {
+                    sc.register_font_identifier(crate::text::FontIdentifier::Standard(*font))
                 }
             };
-            let font_name = sc.register_font_identifier(identifier);
             let font_name = rd_builder.register_resource(font_name);
 
             let mut content = sc.new_content();
@@ -1513,10 +1511,16 @@ pub mod variable_text {
     /// A font family used to fill out a form field.
     #[derive(Debug, Clone)]
     pub enum FormFont {
-        /* TODO
-        /// An embedded OpenType font, without subsetting.
+        /// A fully embedded, standalone, static TrueType font for editing.
+        ///
+        /// The font must have a Unicode character map and permit editable embedding.
+        /// The complete font is shared across fields, independently of any subsets
+        /// used for page content or a widget's initial appearance. This increases
+        /// file size but lets readers use characters absent from the initial value.
+        /// Collections, variable fonts and CFF outlines are unsupported.
+        /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
+        /// when finishing the document.
         Embedded(Font),
-        */
         /// One of the 14 standard type 1 PDF fonts.
         ///
         /// krilla doesn't support them in PDF 2.0 yet; see

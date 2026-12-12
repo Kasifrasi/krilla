@@ -1,3 +1,5 @@
+mod embedded_font;
+
 use krilla::action::{
     ActionFieldFilter, HttpMethod, ResetFormAction, SubmissionFormat, SubmitFormAction,
 };
