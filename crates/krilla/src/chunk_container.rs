@@ -26,6 +26,7 @@ pub(crate) struct ChunkContainer {
 }
 
 pub(crate) struct StreamChunks {
+    pub(crate) scripts: Chunk,
     pub(crate) fonts: Vec<Chunk>,
     pub(crate) shading_functions: Vec<Chunk>,
     pub(crate) patterns: Vec<Chunk>,
@@ -69,6 +70,7 @@ impl ChunkContainer {
             document_scripts: BTreeMap::new(),
             open_action: None,
             streams: StreamChunks {
+                scripts: sc.new_chunk(),
                 fonts: vec![],
                 shading_functions: vec![],
                 patterns: vec![],
@@ -174,7 +176,8 @@ impl ChunkContainer {
         }
         let mut write_action = |action: &JavaScriptAction| {
             let id = remapped_ref.bump();
-            action.serialize(pdf.indirect(id).start());
+            let script = action.prepare(&sc.serialize_settings(), &mut pdf, || remapped_ref.bump());
+            script.serialize(pdf.indirect(id).start());
             id
         };
         let scripts = self
@@ -458,6 +461,7 @@ impl Visit for StreamChunks {
         self.embedded_files.visit(sc, f)?;
         self.icc_profiles.visit(sc, f)?;
         self.x_objects.visit(sc, f)?;
+        self.scripts.visit(sc, f)?;
         self.images.visit(sc, f)?;
 
         Ok(())

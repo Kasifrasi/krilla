@@ -23,7 +23,7 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 /// An error in krilla.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum KrillaError {
-    /// An inline JavaScript action exceeds the supported byte length.
+    /// A JavaScript stream exceeds the supported byte length.
     ScriptTooLong(usize),
     /// The calculation order is invalid or incomplete.
     InvalidCalculationOrder(String),
@@ -76,7 +76,10 @@ impl Display for KrillaError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             KrillaError::ScriptTooLong(len) => {
-                write!(f, "inline script exceeds 32767 encoded bytes ({len})")
+                write!(
+                    f,
+                    "script stream exceeds the supported length ({len} bytes)"
+                )
             }
             KrillaError::InvalidCalculationOrder(reason) => {
                 write!(f, "invalid form calculation order: {reason}")

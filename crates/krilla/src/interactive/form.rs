@@ -1191,16 +1191,24 @@ impl<T: SerializableField> FormField<T> {
             sc.register_validation_error(ValidationError::ContainsAdditionalActions(self.location));
             let mut aa = field.additional_actions();
             if let Some(script) = &actions.keystroke {
-                script.serialize(aa.form_calculate_partial());
+                script.serialize(
+                    sc,
+                    &mut chunk_container.streams.scripts,
+                    aa.form_calculate_partial(),
+                );
             }
             if let Some(script) = &actions.validate {
-                script.serialize(aa.form_validate());
+                script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_validate());
             }
             if let Some(script) = &actions.format {
-                script.serialize(aa.form_format());
+                script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format());
             }
             if let Some(script) = &actions.calculate {
-                script.serialize(aa.form_calculate());
+                script.serialize(
+                    sc,
+                    &mut chunk_container.streams.scripts,
+                    aa.form_calculate(),
+                );
             }
         }
         self.kind.serialize_field(&mut field, pre_serialize_data);

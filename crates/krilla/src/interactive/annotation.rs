@@ -596,7 +596,11 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
                 action.serialize(sc, actions.annot_mouse_press(), location)?;
             }
             if let Some(focus) = &self.focus {
-                focus.serialize(actions.widget_focus());
+                focus.serialize(
+                    sc,
+                    &mut chunk_container.streams.scripts,
+                    actions.widget_focus(),
+                );
             }
         }
 

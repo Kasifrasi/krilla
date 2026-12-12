@@ -112,16 +112,65 @@ fn pdfbox_reference() {
 
 #[test]
 fn encoded_script_limit() {
-    assert!(JavaScriptAction::new("x".repeat(32767)).is_ok());
-    assert_eq!(
-        JavaScriptAction::new("x".repeat(32768)),
-        Err(KrillaError::ScriptTooLong(32768))
-    );
-    assert!(JavaScriptAction::new("ä".repeat(16382)).is_ok());
-    assert_eq!(
-        JavaScriptAction::new("🦀".repeat(8192)),
-        Err(KrillaError::ScriptTooLong(32770))
-    );
+    for (source, inline) in [
+        ("x".repeat(32767), true),
+        ("x".repeat(32768), false),
+        ("ä".repeat(16382), true),
+        ("ä".repeat(16383), false),
+        ("🦀".repeat(8192), false),
+    ] {
+        let mut doc = document();
+        doc.set_open_action(Some(js(&source)));
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let payload = text.split_once("/JS ").unwrap().1;
+        assert_eq!(payload.starts_with(['(', '<']), inline);
+        if !inline {
+            assert!(payload.lines().next().unwrap().ends_with(" 0 R"));
+        }
+    }
+}
+
+#[test]
+fn long_scripts() {
+    let source = |name: &str| js(&format!("/*{}*/\r\n// {name}", "ä🦀".repeat(6000)));
+    for (name, settings) in [
+        ("long_scripts", settings_1()),
+        ("long_scripts_A4", settings_26()),
+    ] {
+        let mut doc = Document::new_with(settings);
+        doc.set_metadata(metadata_2());
+        doc.register_document_javascript("helpers", source("document"))
+            .unwrap();
+        doc.set_open_action(Some(source("open")));
+        let mut field = FormField::text("notes".into())
+            .with_action_validate(Some(source("validate")))
+            .with_appearance(VariableAppearance {
+                font: FormFont::Embedded(Font::new(NOTO_SANS.clone(), 0).unwrap()),
+                font_size: 12.0,
+                ..Default::default()
+            });
+        let mut page = doc.start_page();
+        let widget = field
+            .new_widget_auto(wh_to_rect(100.0, 24.0), super::text_style())
+            .with_action_focus(Some(source("focus")));
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let refs = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("/JS ") && line.ends_with(" 0 R"))
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(refs.len(), 4);
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+    }
 }
 
 fn document() -> Document {

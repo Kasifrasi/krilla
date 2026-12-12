@@ -51,6 +51,7 @@ def main(cli):
     for part, levels in [(1, "ab"), (2, "abu"), (3, "abu")]:
         for level in levels:
             files[STORE / f"automatic_A{part}_{level.upper()}.pdf"] = f"PDF/A-{part}{level}"
+    files[STORE / "long_scripts_A4.pdf"] = "PDF/A-4"
     for level in ["4", "4e", "4f"]:
         for prefix in ["combined", "actions", "document_scripts"]:
             files[STORE / f"{prefix}_A{level.upper()}.pdf"] = f"PDF/A-{level}"
