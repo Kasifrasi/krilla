@@ -1,7 +1,9 @@
 //! Automatic normal appearances for form widgets.
 
+mod comb;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
@@ -63,7 +65,11 @@ impl FormField<Text> {
     /// Uses the same single-font shaping as [Surface::draw_text](crate::surface::Surface::draw_text).
     /// Multiline widgets wrap at Unicode line breaks and split long runs at
     /// shaped cluster boundaries. Overflow is clipped to the inset area.
-    /// Password and comb fields still need a custom stream.
+    /// Comb fields require a positive maximum length. Each grapheme occupies
+    /// one cell. Overlong values and incompatible flags fail at document finish.
+    /// Comb widgets require PDF 1.5 or later. Password widgets must start empty.
+    /// The viewer masks input. Nonempty values, defaults and display overrides
+    /// are rejected to prevent disclosure or a spurious initial password.
     pub fn new_widget_auto(
         &self,
         rect: Rect,
@@ -79,12 +85,6 @@ impl FormField<Text> {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
-        if self
-            .flags
-            .intersects(FieldFlags::PASSWORD | FieldFlags::COMB)
-        {
-            return Err(InvalidTextAppearance("expected a plain text field"));
-        }
         let text = self
             .kind
             .display_value
@@ -92,8 +92,32 @@ impl FormField<Text> {
             .or(self.kind.value.as_deref())
             .unwrap_or_default();
         let multiline = self.flags.contains(FieldFlags::MULTILINE);
+        let content = if self.flags.contains(FieldFlags::COMB) {
+            if sc.serialize_settings().pdf_version() < crate::configure::PdfVersion::Pdf15 {
+                return Err(InvalidTextAppearance(
+                    "comb widgets require PDF 1.5 or later",
+                ));
+            }
+            let cells = comb::validate(self)?;
+            Content::Comb(text, cells)
+        } else {
+            // Masking /AP alone would leave the password in /V or /DV.
+            // Some readers also interpret appearance text as the initial value.
+            if self.flags.contains(FieldFlags::PASSWORD)
+                && (!text.is_empty()
+                    || self.kind.value.as_ref().is_some_and(|s| !s.is_empty())
+                    || self
+                        .kind
+                        .default_value
+                        .as_ref()
+                        .is_some_and(|s| !s.is_empty()))
+            {
+                return Err(InvalidTextAppearance("password widgets must start empty"));
+            }
+            Content::Text(text, multiline)
+        };
         style.draw(
-            Content::Text(text, multiline),
+            content,
             self.kind.variable_text.text_alignment,
             rect,
             sc,
@@ -151,6 +175,7 @@ fn label(option: &ChoiceOption) -> &str {
 
 enum Content<'a> {
     Text(&'a str, bool),
+    Comb(&'a str, usize),
     List(&'a ListBox),
     Caption(&'a str),
 }
@@ -205,7 +230,13 @@ impl TextWidgetStyle {
         let normalized;
         let limit = (clip.height() / line_height).ceil() as usize;
         let mut highlights = Vec::new();
+        let mut cells = None;
         let lines = match content {
+            Content::Comb(text, count) => {
+                let characters: Vec<_> = text.graphemes(true).collect();
+                cells = Some(comb::layout(count, characters.len(), alignment, bbox)?);
+                characters
+            }
             Content::List(list) => {
                 if list
                     .value
@@ -255,12 +286,17 @@ impl TextWidgetStyle {
             }
             let glyphs = naive_shape(line, font.clone(), TextDirection::Auto);
             let width: f32 = glyphs.iter().map(|g| g.x_advance(font_size)).sum();
-            let x = match alignment {
-                TextAlignment::Left => inset,
-                TextAlignment::Center => (w - width) * 0.5,
-                TextAlignment::Right => w - inset - width,
+            let (x, y) = if let Some(cells) = &cells {
+                let cell = cells[i];
+                (cell.left() + (cell.width() - width) * 0.5, baseline)
+            } else {
+                let x = match alignment {
+                    TextAlignment::Left => inset,
+                    TextAlignment::Center => (w - width) * 0.5,
+                    TextAlignment::Right => w - inset - width,
+                };
+                (x, baseline + i as f32 * line_height)
             };
-            let y = baseline + i as f32 * line_height;
             if !width.is_finite() || !x.is_finite() || !y.is_finite() {
                 return Err(InvalidTextAppearance("invalid text metrics"));
             }
@@ -290,8 +326,16 @@ impl TextWidgetStyle {
             }
         }
         surface.set_fill(Some(fill));
-        for (pos, glyphs, line) in runs {
+        for (i, (pos, glyphs, line)) in runs.into_iter().enumerate() {
+            if let Some(cells) = &cells {
+                let mut cell = PathBuilder::new();
+                cell.push_rect(cells[i]);
+                surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
+            }
             surface.draw_glyphs(pos, &glyphs, font.clone(), line, font_size, false);
+            if cells.is_some() {
+                surface.pop();
+            }
         }
         surface.pop();
         if !button {

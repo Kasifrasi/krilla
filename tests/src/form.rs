@@ -788,3 +788,109 @@ fn text_scrolling_is_independent_of_multiline() {
         assert!(String::from_utf8_lossy(&pdf).contains(&format!("/Ff {flags}\n")));
     }
 }
+
+#[test]
+fn comb_and_password_appearances() {
+    use krilla::form::variable_text::TextAlignment::*;
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut page = doc.start_page_with(PageSettings::from_wh(200.0, 180.0).unwrap());
+    let mut tree = FieldTree::new();
+    for (i, alignment) in [Left, Center, Right].into_iter().enumerate() {
+        let mut field = FormField::text(format!("code{i}")).with_text_alignment(alignment);
+        let rect = Rect::from_xywh(10.0, 10.0 + 32.0 * i as f32, 180.0, 24.0).unwrap();
+        let widget = field.new_widget_auto(rect, text_style());
+        page.add_widget_annotation(&mut field, widget.into());
+        field.set_comb(true);
+        field.set_max_length(Some(6));
+        // A decomposed accent must occupy one cell. Shape f and i separately.
+        field.set_value(Some("A\u{308}fi".into()));
+        tree.push(field);
+    }
+    let mut field = FormField::text("password".into()).with_password(true);
+    let rect = Rect::from_xywh(10.0, 106.0, 180.0, 24.0).unwrap();
+    let widget = field.new_widget_auto(rect, text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    tree.push(field);
+    page.finish();
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/MaxLen 6").count(), 3);
+    assert!(text.contains("/Ff 8192\n"));
+    assert_eq!(text.matches("/V ").count(), 3);
+    assert!(!text.contains("/DV "));
+    let offsets: Vec<f32> = text
+        .lines()
+        .filter(|l| l.ends_with(" Tm"))
+        .map(|l| l.split_whitespace().nth(4).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(offsets.len(), 9);
+    for i in 0..3 {
+        assert!((offsets[i + 3] - offsets[i] - 30.0).abs() < 0.001);
+        assert!((offsets[i + 6] - offsets[i] - 90.0).abs() < 0.001);
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("auto_comb_password", &pdf);
+    }
+}
+
+#[test]
+fn invalid_comb_and_password_values() {
+    use krilla::error::KrillaError;
+    for case in [
+        "zero",
+        "negative",
+        "multiline",
+        "password",
+        "long",
+        "default",
+        "display",
+        "break",
+        "secret",
+        "reset",
+        "override",
+        "pdf14",
+    ] {
+        let mut doc = if case == "pdf14" {
+            Document::new_with(crate::settings_17())
+        } else {
+            Document::new()
+        };
+        let mut field = FormField::text("code".into())
+            .with_comb(true)
+            .with_max_length(Some(2));
+        let mut page = doc.start_page();
+        let widget = field.new_widget_auto(wh_to_rect(100.0, 24.0), text_style());
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        match case {
+            "zero" => field.set_max_length(Some(0)),
+            "negative" => field.set_max_length(Some(-1)),
+            "multiline" => field.set_multiline(true),
+            "password" => field.set_password(true),
+            "long" => field.set_value(Some("123".into())),
+            "default" => field.set_default_value(Some("123".into())),
+            "display" => field.set_display_value(Some("123".into())),
+            "break" => field.set_value(Some("1\n".into())),
+            "pdf14" => {}
+            "secret" | "reset" | "override" => {
+                field.set_comb(false);
+                field.set_password(true);
+                if case == "secret" {
+                    field.set_value(Some("ab".into()))
+                } else if case == "reset" {
+                    field.set_default_value(Some("ab".into()))
+                }
+                field.set_display_value(Some(if case == "override" { "**" } else { "" }.into()));
+            }
+            _ => unreachable!(),
+        }
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        assert!(
+            matches!(doc.finish(), Err(KrillaError::InvalidTextAppearance(_))),
+            "{case}"
+        );
+    }
+}
