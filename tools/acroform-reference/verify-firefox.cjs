@@ -20,6 +20,18 @@ async function main() {
       return page;
     }
     const fixture = (name) => open("store/snapshots/" + name + ".pdf");
+    const special = await fixture("auto_comb_password");
+    for (let i = 0; i < 3; i++) {
+      const code = special.locator('input[name="code' + i + '"]');
+      assert.equal(await code.inputValue(), "A\u0308fi");
+      assert.equal(await code.evaluate((e) => e.maxLength), 6);
+    }
+    const password = special.locator('input[name="password"]');
+    assert.equal(await password.getAttribute("type"), "password");
+    assert.equal(await password.inputValue(), "");
+    await password.fill("dummy");
+    assert.equal(await password.inputValue(), "dummy");
+
     const notes = await fixture("multiline");
     assert.equal(await notes.locator('textarea[name="notes"]').first().inputValue(),
       "Alpha Beta Gamma\n\nDelta\nEcho");
