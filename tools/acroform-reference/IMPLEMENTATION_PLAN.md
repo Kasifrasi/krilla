@@ -18,7 +18,36 @@ variable appearance separately for reader edits.
 Verified with `cargo test --locked --workspace`, `cargo check --locked -p krilla --no-default-features`,
 PDFBox 3.0.8 [verify-auto](README.md) and a manual Poppler rendering of the two
 layouts. The remaining work includes mixed manual and automatic streams on one
-field, profile review, reader editing and printing, and steps 3–5.
+field, script-specific profile review, reader editing and printing, and steps 3–5.
+
+### Profile verification
+
+[Form validation tests](../../tests/src/validate/forms.rs) cover PDF/A-1 through
+PDF/A-4 and PDF/UA-1. Compare the [veraPDF rules](https://github.com/veraPDF/veraPDF-validation-profiles/tree/fc5a92f2f8019232cc8890598a0f3a635588283f)
+with the relevant ISO clauses. Reproduce the checks from the repository root
+with veraPDF CLI 1.30.4. The test harness recreates the generated store directory.
+
+```sh
+STORE=1 cargo test --locked -p tests validate::forms
+verapdf --format text store/snapshots/automatic*.pdf
+verapdf --format xml -f ua1 store/snapshots/wrong_parent.pdf store/snapshots/shared_parent.pdf
+```
+
+- All eleven positive examples passed machine validation. Eight text examples
+  cover PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u. PDF/UA-1 covers a text
+  field, a button with ResetForm and a widget outside the crop box.
+- The last command intentionally fails. Check ISO 14289-1 §7.18.4 rules 1
+  and 2 respectively. Relaxed export drops the UA claim, so forcing the UA
+  profile also produces the expected metadata failure under clause 5.
+- PDF/A-4, 4e and 4f require PDF 2.0. Krilla rejects the default Helvetica
+  editing font in both strict and relaxed export. The embedded drawing font
+  in /AP does not resolve /DA and /DR for future edits. These tests assert
+  the export error. No PDF/A-4 text output was validated.
+- Strict and relaxed tests distinguish widget /AA from ResetForm across all
+  eleven archival profiles. Verify JavaScript separately when implemented.
+  Do not assume a permitted dictionary implies a reader will execute a script.
+- Human review still covers label quality, reading order, editability and
+  keyboard interaction. The checks do not certify arbitrary user documents.
 
 ## First deliverable
 

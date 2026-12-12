@@ -148,28 +148,29 @@ always required. 🟢
 - krilla always sets the `F` flag for annotations. 🟢
 - krilla does not support text annotations. 🔵
 
-6.3.3: krilla only supports the Link subtype for annotations, which doesn't require an appearence stream. 🔵
+6.3.3: Widgets carry normal appearances. Rollover and down streams trigger AnnotationHasConditionalAppearance. 🟢
 
 6.3.4: -
 
 ## 6.4 Interactive forms
 
-6.4.1: krilla does not support interactive forms. 🔵
+6.4.1: Krilla omits NeedAppearances and reports widget additional actions. 🟢
 
-6.4.2: krilla does not support interactive forms. 🔵
+6.4.2: Krilla does not write XFA. 🟢
 
 6.4.3: krilla does not support digital signatures. 🔵
 
 ## 6.5 Action
 
 6.5.1:
-- krilla does not support the `Launch`, `Sound`, `Movie`, `ResetForm`, `ImportData`, `Hide`, `SetOCGState`, `Rendition`, `Trans`,
+- krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData`, `Hide`, `SetOCGState`, `Rendition`, `Trans`,
   `GoTo3DView` and `JavaScript` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
+- ResetForm triggers ContainsMutatingAction. 🟢
 
 6.5.2:
-- krilla does not support widget annotations. 🔵
+- Widget additional actions trigger ContainsAdditionalActions. 🟢
 - krilla does not write an AA entry in the document catalog. 🟢
 - krilla does not write an AA entry for pages. 🟢
 
