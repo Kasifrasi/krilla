@@ -178,7 +178,9 @@ pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
             }
             return 4.0;
         }
-        Content::Text(text, false) | Content::Caption(text) => advance(font, text),
+        Content::Text(text, false) | Content::Caption(text) | Content::Dropdown(text) => {
+            advance(font, text)
+        }
         Content::Comb(text, count) => {
             text.graphemes(true)
                 .map(|s| advance(font, s))

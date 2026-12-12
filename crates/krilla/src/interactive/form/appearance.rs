@@ -150,6 +150,15 @@ impl FormField<super::kind::PushButton> {
 }
 
 impl FormField<ComboBox> {
+    /// Draw a drop-down button in automatic normal appearances (off by default).
+    ///
+    /// The button reserves space on the right and may also appear in print.
+    /// Viewers may replace this appearance when editing the field.
+    pub fn with_dropdown_button(mut self, enabled: bool) -> Self {
+        self.kind.dropdown_button = enabled;
+        self
+    }
+
     /// Display the selected label while keeping its export value in the form.
     pub fn new_widget_auto(
         &self,
@@ -182,6 +191,7 @@ enum Content<'a> {
     Comb(&'a str, usize),
     List(&'a ListBox),
     Caption(&'a str),
+    Dropdown(&'a str),
 }
 
 impl TextWidgetStyle {
@@ -213,6 +223,15 @@ impl TextWidgetStyle {
         if 2.0 * inset >= w.min(h) {
             return Err(InvalidTextAppearance("empty content area"));
         }
+        // Keep at least half the usable width for the selected label.
+        let dropdown = if matches!(content, Content::Dropdown(_)) {
+            13.0_f32
+                .min(w * 0.5 - inset)
+                .min(h - 2.0 * frame.border_width())
+        } else {
+            0.0
+        };
+        let w = w - dropdown;
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
         let auto = font_size == 0.0;
@@ -290,7 +309,9 @@ impl TextWidgetStyle {
                 }
                 lines
             }
-            Content::Text(text, false) | Content::Caption(text) => vec![text],
+            Content::Text(text, false) | Content::Caption(text) | Content::Dropdown(text) => {
+                vec![text]
+            }
         };
         let mut runs = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
@@ -321,6 +342,9 @@ impl TextWidgetStyle {
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
         let mut surface = builder.surface_with_bbox(frame.bounds);
         frame.start(&mut surface, button);
+        if dropdown > 0.0 {
+            frame.dropdown(&mut surface, dropdown);
+        }
         if !button {
             surface.start_variable_text();
         }
@@ -525,7 +549,11 @@ pub(crate) fn prepare_widgets(
                         .as_deref()
                         .unwrap_or_else(|| combo.value.map_or("", |i| combo.options[i].label()));
                     w.set_normal_stream(style.draw(
-                        Content::Text(text, false),
+                        if combo.dropdown_button {
+                            Content::Dropdown(text)
+                        } else {
+                            Content::Text(text, false)
+                        },
                         combo.variable_text.text_alignment,
                         inherit,
                         frame,
