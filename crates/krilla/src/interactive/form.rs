@@ -11,7 +11,7 @@ mod choices;
 pub mod format;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
     action::JavaScriptAction,
@@ -33,13 +33,63 @@ use crate::{
     tagging::AnnotationIdentifier,
 };
 
+/// How terminal fields and their widget annotations are stored in the PDF.
+///
+/// ISO 32000-1 §12.7.3.1 permits merging a terminal field with its only
+/// widget. This setting changes the object structure, not the field value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WidgetLayout {
+    /// Share a dictionary for a single widget. This improves interoperability
+    /// with readers that dispatch calculation events on the annotation.
+    #[default]
+    MergeSingle,
+    /// Always write separate annotations linked through `/Kids` and `/Parent`.
+    Separate,
+}
+
 pub(crate) struct AcroForm {
+    pub(crate) widget_layout: WidgetLayout,
     pub(crate) field_tree: Option<FieldTree>,
     pub(crate) calculation_order: Vec<String>,
     rd_builder: ResourceDictionaryBuilder,
 }
 
 impl AcroForm {
+    // Resolve only after all pages are complete. A later page can add another
+    // widget for the same field, making the merged representation invalid.
+    pub(crate) fn single_widgets(&self) -> HashMap<AnnotationIdentifier, Ref> {
+        fn collect(
+            nodes: &[Node],
+            layout: WidgetLayout,
+            result: &mut HashMap<AnnotationIdentifier, Ref>,
+        ) {
+            for node in nodes {
+                match node {
+                    Node::Group(group) => collect(&group.fields, layout, result),
+                    Node::Leaf(field) => {
+                        let single = match field {
+                            FieldKind::Text(f) => f.single_widget(layout),
+                            FieldKind::PushButton(f) => f.single_widget(layout),
+                            FieldKind::Checkbox(f) => f.single_widget(layout),
+                            FieldKind::Radio(f) => f.single_widget(layout),
+                            FieldKind::ComboBox(f) => f.single_widget(layout),
+                            FieldKind::ListBox(f) => f.single_widget(layout),
+                            FieldKind::Signature(f) => f.single_widget(layout),
+                        };
+                        if let Some((id, field_ref)) = single {
+                            result.insert(id, field_ref);
+                        }
+                    }
+                }
+            }
+        }
+        let mut result = HashMap::new();
+        if let Some(tree) = &self.field_tree {
+            collect(&tree.fields, self.widget_layout, &mut result);
+        }
+        result
+    }
+
     // ISO 32000-1 §12.7.2, Table 218. /CO references terminal fields,
     // including fields without any widgets. Keep tree order unchanged.
     pub(crate) fn resolve_order(&mut self, sc: &mut SerializeContext) -> KrillaResult<Vec<Ref>> {
@@ -145,7 +195,7 @@ impl AcroForm {
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
         order: Vec<Ref>,
-    ) {
+    ) -> KrillaResult<()> {
         let mut chunk = sc.new_chunk();
         let mut form = chunk.indirect(root_ref).start::<Form>();
 
@@ -153,7 +203,8 @@ impl AcroForm {
             let fields = field_tree
                 .fields
                 .iter()
-                .map(|node| node.serialize_node(sc, chunk_container, None));
+                .map(|node| node.serialize_node(sc, chunk_container, None))
+                .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
         }
@@ -171,12 +222,14 @@ impl AcroForm {
         form.finish();
 
         chunk_container.non_stream.forms = Some((root_ref, chunk));
+        Ok(())
     }
 }
 
 impl Default for AcroForm {
     fn default() -> Self {
         Self {
+            widget_layout: WidgetLayout::default(),
             field_tree: Default::default(),
             calculation_order: Vec::new(),
             rd_builder: ResourceDictionaryBuilder::new_with_prefix("f").with_optional(true),
@@ -231,7 +284,7 @@ impl FieldGroup {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
-    ) -> Ref {
+    ) -> KrillaResult<Ref> {
         debug_assert!(
             !self.name.contains('.'),
             "field group name cannot contain a period"
@@ -242,7 +295,7 @@ impl FieldGroup {
             .fields
             .iter()
             .map(|node| node.serialize_node(sc, chunk_container, Some(ref_)))
-            .collect();
+            .collect::<KrillaResult<_>>()?;
 
         let mut field = chunk_container.non_stream.fields.form_field(ref_);
         field.partial_name(TextStr(&self.name)).children(children);
@@ -251,7 +304,7 @@ impl FieldGroup {
             field.parent(parent_ref);
         }
 
-        ref_
+        Ok(ref_)
     }
 }
 
@@ -272,7 +325,7 @@ impl Node {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
-    ) -> Ref {
+    ) -> KrillaResult<Ref> {
         match self {
             Self::Group(field_group) => {
                 field_group.serialize_group(sc, chunk_container, parent_ref)
@@ -322,7 +375,7 @@ impl FieldKind {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
-    ) -> Ref {
+    ) -> KrillaResult<Ref> {
         match self {
             Self::PushButton(f) => f.serialize_field(sc, chunk_container, parent_ref),
             Self::Checkbox(f) => f.serialize_field(sc, chunk_container, parent_ref),
@@ -384,6 +437,7 @@ impl From<FormField<kind::Signature>> for FieldKind {
 /// [`FormField::listbox`], and [`FormField::combobox`].
 #[derive(Debug, Default)]
 pub struct FormField<T> {
+    widget_layout: Option<WidgetLayout>,
     name: String,
     alt_name: Option<String>,
     mapping_name: Option<String>,
@@ -396,6 +450,28 @@ pub struct FormField<T> {
 }
 
 impl<T> FormField<T> {
+    /// Override the document's widget layout for this field. Multiple widgets
+    /// always remain separate, even with [WidgetLayout::MergeSingle].
+    pub fn set_widget_layout(&mut self, layout: WidgetLayout) {
+        self.widget_layout = Some(layout);
+    }
+
+    /// Override the document's widget layout for this field.
+    pub fn with_widget_layout(mut self, layout: WidgetLayout) -> Self {
+        self.set_widget_layout(layout);
+        self
+    }
+
+    fn single_widget(&self, default: WidgetLayout) -> Option<(AnnotationIdentifier, Ref)> {
+        match (
+            self.widget_layout.unwrap_or(default),
+            self.annotations.as_slice(),
+        ) {
+            (WidgetLayout::MergeSingle, [id]) => Some((*id, self.identifier?)),
+            _ => None,
+        }
+    }
+
     /// Set the alternative name of the field.
     /// This is used to refer to this field in the user interface,
     /// as well as for accessibility purposes.
@@ -1173,7 +1249,7 @@ impl<T: SerializableField> FormField<T> {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
-    ) -> Ref {
+    ) -> KrillaResult<Ref> {
         let root_ref = self.identifier.unwrap_or_else(|| sc.new_ref());
         let pre_serialize_data = self.kind.pre_serialize(sc, chunk_container);
         let mut field = chunk_container.non_stream.fields.form_field(root_ref);
@@ -1202,36 +1278,51 @@ impl<T: SerializableField> FormField<T> {
             field.mapping_name(TextStr(mapping_name));
         }
 
-        if let Some(actions) = self.actions.as_ref().filter(|a| !a.is_empty()) {
-            sc.register_validation_error(ValidationError::ContainsAdditionalActions(self.location));
+        let widget = sc.merged_widgets.remove(&root_ref);
+        let widget_actions = widget.as_ref().and_then(|w| w.actions.as_deref());
+        let field_actions = self.actions.as_ref().filter(|a| !a.is_empty());
+        // A merged field and annotation can only have one /AA dictionary.
+        if field_actions.is_some() || widget_actions.is_some() {
             let mut aa = field.additional_actions();
-            if let Some(script) = &actions.keystroke {
-                script.serialize(
+            if let Some(actions) = widget_actions {
+                actions.write(
+                    &mut aa,
                     sc,
                     &mut chunk_container.streams.scripts,
-                    aa.form_calculate_partial(),
-                );
+                    widget.as_ref().and_then(|w| w.location),
+                )?;
             }
-            if let Some(script) = &actions.validate {
-                script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_validate());
-            }
-            if let Some(script) = &actions.format {
-                script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format());
-            }
-            if let Some(script) = &actions.calculate {
-                script.serialize(
-                    sc,
-                    &mut chunk_container.streams.scripts,
-                    aa.form_calculate(),
-                );
+            if let Some(actions) = field_actions {
+                sc.register_validation_error(ValidationError::ContainsAdditionalActions(
+                    self.location,
+                ));
+                if let Some(script) = &actions.keystroke {
+                    script.serialize(
+                        sc,
+                        &mut chunk_container.streams.scripts,
+                        aa.form_calculate_partial(),
+                    );
+                }
+                if let Some(script) = &actions.validate {
+                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_validate());
+                }
+                if let Some(script) = &actions.format {
+                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format());
+                }
+                if let Some(script) = &actions.calculate {
+                    script.serialize(
+                        sc,
+                        &mut chunk_container.streams.scripts,
+                        aa.form_calculate(),
+                    );
+                }
             }
         }
         self.kind.serialize_field(&mut field, pre_serialize_data);
 
-        #[cfg(feature = "simple-text")]
-        if let Some(widget) = sc.merged_widgets.remove(&root_ref) {
+        if let Some(widget) = widget {
             widget.write(field.into_annotation(), sc);
-            return root_ref;
+            return Ok(root_ref);
         }
 
         if !self.annotations.is_empty() {
@@ -1242,7 +1333,7 @@ impl<T: SerializableField> FormField<T> {
             field.children(annotations);
         }
 
-        root_ref
+        Ok(root_ref)
     }
 }
 

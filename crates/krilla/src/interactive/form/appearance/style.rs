@@ -81,7 +81,7 @@ macro_rules! styled_field {
             }
 
             /// Draw with the field's final editing style. Requires an embedded font.
-            /// A single styled widget without its own event handlers shares its
+            /// By default, a single styled widget shares its
             /// PDF dictionary with the terminal field. Multiple widgets retain
             /// separate annotations and a common field value.
             /// Use [Self::new_widget_auto] to supply a separate drawing style.

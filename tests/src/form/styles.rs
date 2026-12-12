@@ -474,7 +474,7 @@ fn styled_calculation_uses_one_reference_and_an_explicit_editing_size() {
 }
 
 #[test]
-fn styled_widget_events_keep_independent_action_dictionaries() {
+fn styled_widget_events_share_one_action_dictionary_when_merged() {
     use krilla::action::JavaScriptAction;
     let mut doc = Document::new_with(settings_1());
     let mut tree = FieldTree::new();
@@ -499,8 +499,109 @@ fn styled_widget_events_keep_independent_action_dictionaries() {
         .split_once("endobj")
         .unwrap()
         .0;
-    assert!(field.contains("/Kids [") && field.contains("/V <<") && !field.contains("/Fo "));
-    assert!(text.contains("/Fo <<"));
-    assert_eq!(text.matches("/AA <<").count(), 2);
+    assert!(field.contains("/Subtype /Widget") && !field.contains("/Kids ["));
+    assert!(field.contains("/V <<") && field.contains("/Fo <<"));
+    assert_eq!(text.matches("/AA <<").count(), 1);
     assert!(text.contains("11 Tf\n1 0 0 rg\n"));
+}
+
+#[test]
+fn widget_layout_overrides_apply_after_placement_in_nested_fields() {
+    use krilla::action::JavaScriptAction;
+    use krilla::form::WidgetLayout::{MergeSingle, Separate};
+    for (layout, other) in [(Separate, MergeSingle), (MergeSingle, Separate)] {
+        let mut doc = Document::new_with(settings_1());
+        let mut tree = FieldTree::new();
+        let mut group = FieldGroup::new("group".into());
+        let mut page = doc.start_page();
+        for (index, name) in ["inherited", "local"].into_iter().enumerate() {
+            let mut field = FormField::text(name.into())
+                .with_action_calculate(Some(JavaScriptAction::new("event.value = 2;").unwrap()));
+            let widget = field
+                .new_widget_auto(
+                    Rect::from_xywh(0., index as f32 * 25., 60., 22.).unwrap(),
+                    text_style(),
+                )
+                .with_action_focus(Some(JavaScriptAction::new("focus()").unwrap()));
+            page.add_widget_annotation(&mut field, widget.into());
+            if index == 1 {
+                field.set_widget_layout(other);
+            }
+            group.push(field);
+        }
+        page.finish();
+        tree.push(group);
+        doc.set_field_tree(tree);
+        doc.set_widget_layout(layout);
+        doc.set_calculation_order(vec!["group.inherited".into(), "group.local".into()]);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let refs = |key: &str| {
+            text.split_once(key)
+                .unwrap()
+                .1
+                .split_once(']')
+                .unwrap()
+                .0
+                .split_terminator(" 0 R")
+                .map(str::trim)
+                .collect::<Vec<_>>()
+        };
+        let annotations = refs("/Annots [");
+        let fields = refs("/CO [");
+        let parent = refs("/Fields [")[0];
+        assert_eq!((annotations.len(), fields.len()), (2, 2));
+        for (i, mode) in [layout, other].into_iter().enumerate() {
+            let merged = mode == MergeSingle;
+            assert_eq!(annotations[i] == fields[i], merged);
+            let object = |id: &str| {
+                text.split_once(&format!("\n{id} 0 obj\n"))
+                    .unwrap()
+                    .1
+                    .split_once("endobj")
+                    .unwrap()
+                    .0
+            };
+            let field = object(fields[i]);
+            assert!(field.contains(&format!("/Parent {parent} 0 R")));
+            assert!(field.contains("/C <<"));
+            assert_eq!(field.contains("/Fo <<"), merged);
+            assert_eq!(field.contains("/Kids ["), !merged);
+            let widget = object(annotations[i]);
+            assert!(widget.contains("/Subtype /Widget") && widget.contains("/Fo <<"));
+            assert_eq!(widget.matches("/AA <<").count(), 1);
+            if !merged {
+                assert!(field.contains(&format!("/Kids [{} 0 R]", annotations[i])));
+                assert!(widget.contains(&format!("/Parent {} 0 R", fields[i])));
+            }
+        }
+    }
+}
+
+#[test]
+fn merge_single_keeps_widgets_on_different_pages_separate() {
+    use krilla::form::WidgetLayout;
+    let mut doc = Document::new_with(settings_1());
+    let mut tree = FieldTree::new();
+    let mut field =
+        FormField::checkbox("shared".into(), true).with_widget_layout(WidgetLayout::MergeSingle);
+    for _ in 0..2 {
+        let mut page = doc.start_page();
+        let widget = field.new_widget_auto(wh_to_rect(20., 20.));
+        page.add_widget_annotation(&mut field, widget.into());
+    }
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let id = text
+        .split_once("/Fields [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    assert_eq!(text.matches(&format!("/Parent {id}\n")).count(), 2);
+    assert_eq!(text.matches("/AS /Yes").count(), 2);
+    assert_eq!(text.matches("/Annots [").count(), 2);
 }

@@ -256,7 +256,15 @@ fn combined_fonts() {
 // ISO 19005-1 §6.6 and ISO 19005-2/3 §6.5 prohibit these additional actions.
 #[test]
 fn script_owners_in_archival_profiles() {
+    use krilla::form::WidgetLayout;
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        check_script_owners(layout);
+    }
+}
+
+fn check_script_owners(layout: krilla::form::WidgetLayout) {
     use krilla::action::JavaScriptAction;
+    use krilla::form::WidgetLayout;
     use Archival::*;
     let js = || JavaScriptAction::new("event.rc = true;").unwrap();
     for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U] {
@@ -264,6 +272,7 @@ fn script_owners_in_archival_profiles() {
             let build = || {
                 let mut doc = Document::new_with(archival_settings(profile));
                 doc.set_metadata(metadata_2());
+                doc.set_widget_layout(layout);
                 let mut field = FormField::text("value".into())
                     .with_location(Some(loc(1)))
                     .with_alt_name(Some("Value".into()))
@@ -306,7 +315,14 @@ fn script_owners_in_archival_profiles() {
             }
             let text = String::from_utf8_lossy(&pdf);
             assert!(!text.contains("pdfaid:part"));
-            assert_eq!(text.matches("/AA ").count(), count);
+            assert_eq!(
+                text.matches("/AA ").count(),
+                if layout == WidgetLayout::Separate {
+                    count
+                } else {
+                    1
+                }
+            );
             assert_eq!(
                 text.matches("/S /JavaScript").count(),
                 count + usize::from(on_field)

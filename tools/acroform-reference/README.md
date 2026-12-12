@@ -70,12 +70,27 @@ This checks the nested field, page links, both widget bounds, raw 5 and displaye
 
 The pinned pdf-writer revision already exposes all four field triggers,
 the JavaScript action subtype and payload, and AcroForm calculation order.
-With `new_widget_styled`, a single widget and its terminal field share
-one PDF dictionary when the widget has no independent event handlers.
-The page's /Annots, the field tree and any /CO entry then refer to the
-same object. Repeated widgets retain their own annotations and one shared
-field value. Widget events use a separate dictionary to preserve both
-sets of /AA entries. The lower-level drawing APIs keep separate objects.
+
+### Choosing a widget layout
+
+`WidgetLayout::MergeSingle` is the default for all field types, including
+manual appearances. A single widget shares the terminal field's dictionary.
+The page's /Annots, the field tree and any /CO entry refer to the same object.
+Both sets of triggers share one /AA dictionary. In a field group, /Parent
+still refers to the group. Repeated widgets always retain separate annotations
+and a common field value, even across pages.
+
+Use `Separate` for consumers that expect each terminal field to list its
+widget in /Kids. An explicit field setting takes precedence over the
+document setting. Krilla resolves the layout at export.
+
+```rust
+use krilla::form::{FormField, WidgetLayout};
+
+doc.set_widget_layout(WidgetLayout::Separate);
+let mut total = FormField::text("total".into())
+    .with_widget_layout(WidgetLayout::MergeSingle);
+```
 
 For styled RGB text, write the color inside the text object after Tf.
 An empty input still gets a font, size and color without showing any glyphs.

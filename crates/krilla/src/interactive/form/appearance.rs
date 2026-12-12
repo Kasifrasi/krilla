@@ -449,7 +449,7 @@ pub(crate) fn prepare_widgets(
     chunks: &mut ChunkContainer,
 ) -> KrillaResult<()> {
     let mut fields = None;
-    for (page_ref, page) in pages {
+    for (_, page) in pages {
         for annotation in &mut page.annotations {
             let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
                 continue;
@@ -544,21 +544,6 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_streams(off, on);
                 }
                 _ => return Err(InvalidTextAppearance("widget and field type do not match")),
-            }
-            if inherit
-                && match field {
-                    FieldKind::Text(f) => f.annotations.len() == 1,
-                    FieldKind::ComboBox(f) => f.annotations.len() == 1,
-                    FieldKind::ListBox(f) => f.annotations.len() == 1,
-                    _ => false,
-                }
-            {
-                annotation.merge_widget(
-                    sc,
-                    chunks,
-                    *page_ref,
-                    page.page_settings.surface_height(),
-                )?;
             }
         }
     }

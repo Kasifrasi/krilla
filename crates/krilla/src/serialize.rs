@@ -314,9 +314,8 @@ pub(crate) struct SerializeContext {
     pub(crate) pdf2_ns: Pdf2Namespaces,
     /// All global objects, such as PDF fonts, that are populated over time.
     pub(crate) global_objects: GlobalObjects,
-    // Single styled widgets share the field's reference. Retain their drawing
+    // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
-    #[cfg(feature = "simple-text")]
     pub(crate) merged_widgets: HashMap<Ref, crate::annotation::MergedWidget>,
     /// Information for each page written so far, index by the page index.
     page_infos: Vec<PageInfo>,
@@ -370,7 +369,6 @@ impl SerializeContext {
             global_objects: GlobalObjects::default(),
             cur_ref,
             page_tree_ref,
-            #[cfg(feature = "simple-text")]
             merged_widgets: HashMap::new(),
             page_infos: vec![],
             location: None,
@@ -931,8 +929,9 @@ impl SerializeContext {
             self.global_objects.forms.field_tree = tree;
             pages
         };
+        let singles = self.global_objects.forms.single_widgets();
         for (ref_, page) in pages {
-            page.serialize(self, chunk_container, ref_)?;
+            page.serialize(self, chunk_container, ref_, &singles)?;
         }
 
         Ok(())
@@ -955,7 +954,7 @@ impl SerializeContext {
             let order = acroform.resolve_order(self)?;
             acroform.prepare_for_serialization(self, chunk_container);
             let acroform_ref = self.new_ref();
-            acroform.serialize(self, chunk_container, acroform_ref, order);
+            acroform.serialize(self, chunk_container, acroform_ref, order)?;
         }
         Ok(())
     }

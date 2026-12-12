@@ -625,9 +625,9 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             .unwrap();
         annotation.rect(actual_rect.to_pdf_rect());
 
-        if let Some(actions) = self.actions {
+        if let Some(actions) = self.actions.filter(|a| **a != WidgetActions::default()) {
             actions.write(
-                &mut annotation,
+                &mut annotation.additional_actions(),
                 sc,
                 &mut chunk_container.streams.scripts,
                 location,
@@ -648,17 +648,23 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
     }
 }
 
-#[cfg(feature = "simple-text")]
+enum WidgetAppearance {
+    Simple(SimpleAppearance<Ref>),
+    Named(NamedAppearance<Ref>),
+    DualState(DualStateAppearance<Ref>),
+}
+
 pub(crate) struct MergedWidget {
     rect: Rect,
     style: WidgetStyle,
-    appearance: SimpleAppearance<Ref>,
+    appearance: WidgetAppearance,
     page: Ref,
     struct_parent: Option<i32>,
-    location: Option<Location>,
+    alt: Option<String>,
+    pub(crate) location: Option<Location>,
+    pub(crate) actions: Option<Box<WidgetActions>>,
 }
 
-#[cfg(feature = "simple-text")]
 impl MergedWidget {
     pub(crate) fn write(
         self,
@@ -667,49 +673,65 @@ impl MergedWidget {
     ) {
         widget.rect(self.rect.to_pdf_rect()).page(self.page);
         self.style.write(&mut widget, sc, self.location);
-        SimpleAppearanceStream::serialize_appearance(&mut widget, self.appearance);
+        match self.appearance {
+            WidgetAppearance::Simple(refs) => {
+                SimpleAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+            WidgetAppearance::Named(refs) => {
+                NamedAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+            WidgetAppearance::DualState(refs) => {
+                DualStateAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+        }
         if let Some(parent) = self.struct_parent {
             widget.struct_parent(parent);
+        }
+        if let Some(alt) = self.alt {
+            widget.contents(TextStr(&alt));
         }
     }
 }
 
-#[cfg(feature = "simple-text")]
 impl Annotation {
-    // Edge dispatches calculation events reliably when a single widget
-    // and its terminal field share a dictionary. Keep independent widget
-    // actions separate so the field and the widget never emit duplicate /AA.
-    pub(crate) fn merge_widget(
-        &mut self,
+    pub(crate) fn into_merged_widget(
+        self,
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
         page: Ref,
         height: f32,
-    ) -> KrillaResult<()> {
-        let AnnotationType::Widget(WidgetAnnotationKind::Simple(w)) = &mut self.annotation_type
-        else {
-            return Ok(());
+    ) -> KrillaResult<MergedWidget> {
+        let AnnotationType::Widget(widget) = self.annotation_type else {
+            unreachable!("only widgets can be registered on fields")
         };
-        if w.actions.is_some() || self.alt.is_some() {
-            return Ok(());
-        }
-        w.style.validate(w.rect)?;
-        let appearance = SimpleAppearance {
-            normal: std::mem::replace(&mut w.appearance.normal, Stream::empty()),
-            rollover: w.appearance.rollover.take(),
-            down: w.appearance.down.take(),
-        }
-        .register_refs(sc, chunks, self.location);
-        let widget = MergedWidget {
-            rect: w.rect.transform(page_root_transform(height)).unwrap(),
-            style: w.style,
+        let rect = widget.rect();
+        let style = widget.style();
+        style.validate(rect)?;
+        let location = self.location;
+        let (appearance, actions) = match widget {
+            WidgetAnnotationKind::Simple(w) => (
+                WidgetAppearance::Simple(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+            WidgetAnnotationKind::Named(w) => (
+                WidgetAppearance::Named(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+            WidgetAnnotationKind::DualState(w) => (
+                WidgetAppearance::DualState(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+        };
+        Ok(MergedWidget {
+            rect: rect.transform(page_root_transform(height)).unwrap(),
+            style,
             appearance,
             page,
             struct_parent: self.struct_parent,
-            location: self.location,
-        };
-        sc.merged_widgets.insert(w.parent.unwrap(), widget);
-        Ok(())
+            location,
+            alt: self.alt,
+            actions: actions.filter(|a| **a != WidgetActions::default()),
+        })
     }
 }
 

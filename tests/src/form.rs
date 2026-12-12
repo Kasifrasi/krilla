@@ -23,8 +23,10 @@ use crate::{
     blue_fill, green_fill, rect_to_path, red_fill, square_stream, wh_to_rect, LIBERTINUS_SERIF,
 };
 
+// Keep the original object snapshots as coverage of the separate layout.
 #[snapshot(document)]
 fn forms_push_button(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let mut surface = page.surface();
@@ -50,6 +52,7 @@ fn forms_push_button(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_checkbox(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let mut surface = page.surface();
@@ -128,6 +131,7 @@ fn forms_radio_group(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_text_field(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let font_data = LIBERTINUS_SERIF.clone();
@@ -186,6 +190,7 @@ fn forms_text_field(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_combobox(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let font_data = LIBERTINUS_SERIF.clone();
@@ -245,6 +250,7 @@ fn forms_combobox(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_listbox(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let font_data = LIBERTINUS_SERIF.clone();
@@ -321,6 +327,7 @@ fn forms_listbox(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_signature(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let mut surface = page.surface();
@@ -345,6 +352,7 @@ fn forms_signature(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_button_actions(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let mut surface = page.surface();
@@ -458,6 +466,7 @@ fn forms_button_actions(d: &mut Document) {
 
 #[snapshot(document, settings_2)]
 fn forms_prefer_device_color(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 200.0).unwrap());
 
     let font_data = LIBERTINUS_SERIF.clone();
@@ -558,6 +567,7 @@ fn forms_auto_text(d: &mut Document) {
 
 #[snapshot(document)]
 fn forms_auto_text_layout(d: &mut Document) {
+    d.set_widget_layout(krilla::form::WidgetLayout::Separate);
     use krilla::form::variable_text::TextAlignment;
 
     let mut page = d.start_page_with(PageSettings::from_wh(200.0, 160.0).unwrap());

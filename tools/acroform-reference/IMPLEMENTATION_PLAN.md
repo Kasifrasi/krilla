@@ -75,7 +75,7 @@ Follow PDFBox's object boundaries. See the [standards and fixture notes](README.
 | [PDActionJavaScript](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDActionJavaScript.java) | Shared script writer in interactive/action.rs | /S /JavaScript and /JS via js_string(TextStr) or js_stream(Ref) |
 | [PDAcroForm.setCalcOrder](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDAcroForm.java) | AcroForm in interactive/form.rs | /CO via calculation_order |
 
-Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla now does this for a single styled widget without independent widget events. Compare to generate-split and retain generate as a second check of the verifier.
+Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla defaults to WidgetLayout::MergeSingle for all field types. Select WidgetLayout::Separate on the document or field to retain separate objects. Compare to generate-split and retain generate as a second check of the verifier.
 
 ## Example call site
 
@@ -162,7 +162,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 ### 3. Write scripts and separate the event owners
 
 - [x] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Verify oversized scripts through PDFBox for all four action owners.
-- [x] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Register ContainsAdditionalActions once per affected object with its location.
+- [x] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Keep the original field and widget locations in validation diagnostics even when both sets of actions share a dictionary.
 - [x] In WidgetAnnotation serialization open one dictionary for both existing mouse press and new focus. Preserve Action::serialize error propagation. Clearing the last action must remove /AA. Test two widgets with different focus scripts on the same field.
 - [x] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 4. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
 

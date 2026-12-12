@@ -432,20 +432,24 @@ impl InternalPage {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
+        singles: &std::collections::HashMap<AnnotationIdentifier, Ref>,
     ) -> KrillaResult<()> {
         let mut annotation_refs = vec![];
 
         let has_annotations = !self.annotations.is_empty();
         if has_annotations {
-            for annotation in self.annotations {
-                #[cfg(feature = "simple-text")]
-                if let AnnotationType::Widget(crate::annotation::WidgetAnnotationKind::Simple(w)) =
-                    &annotation.annotation_type
-                {
-                    if let Some(id) = w.parent.filter(|id| sc.merged_widgets.contains_key(id)) {
-                        annotation_refs.push((id, OnceCell::new()));
-                        continue;
-                    }
+            for (index, annotation) in self.annotations.into_iter().enumerate() {
+                let key = AnnotationIdentifier::new(self.page_index, index);
+                if let Some(&id) = singles.get(&key) {
+                    let widget = annotation.into_merged_widget(
+                        sc,
+                        chunk_container,
+                        root_ref,
+                        self.page_settings.surface_height(),
+                    )?;
+                    sc.merged_widgets.insert(id, widget);
+                    annotation_refs.push((id, OnceCell::new()));
+                    continue;
                 }
                 let annot_ref = sc.new_ref();
 
