@@ -53,6 +53,7 @@ class AcroFormReference {
                 verifyAppearance(total, "5", "[5]");
                 for (int i = 0; i < 2; i++) {
                     var widget = total.getWidgets().get(i);
+                    require(document.getPage(i).equals(widget.getPage()), "direct page reference " + i);
                     var box = widget.getNormalAppearanceStream().getBBox();
                     require(box.getWidth() == (i == 0 ? 120 : 68) && box.getHeight() == 24, "widget bounds");
                     require(document.getPage(i).getAnnotations().get(0).getCOSObject() == widget.getCOSObject(),
