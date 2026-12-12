@@ -67,6 +67,14 @@ fn shared_editing_font() {
         let text = String::from_utf8_lossy(&pdf);
         // One subset for initial appearances and one full font shared by both fields.
         assert_eq!(text.matches("/FontFile2 ").count(), 2);
+        // Editing the first field must not rewrite the second appearance in place.
+        let appearances: Vec<_> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("/N ") && line.ends_with(" 0 R"))
+            .collect();
+        assert_eq!(appearances.len(), 2);
+        assert_ne!(appearances[0], appearances[1]);
         assert_eq!(text.matches("/BaseFont /NotoSans-Regular").count(), 2);
         assert_eq!(text.matches("/DA (/ff0 12 Tf)").count(), 2);
         assert_eq!(text.matches("/ff0 ").count(), 3);
