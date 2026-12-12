@@ -7,12 +7,13 @@ mod style;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
 pub use style::{FontSize, TextFieldStyle};
+pub use toggle::ToggleSymbol;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
     Inherit,
-    Toggle,
+    Toggle(ToggleSymbol),
     Button(String, Box<TextWidgetStyle>),
 }
 
@@ -206,6 +207,9 @@ impl TextWidgetStyle {
             ));
         }
         let inset = inset.max(frame.border_width());
+        if 2.0 * inset >= w.min(h) {
+            return Err(InvalidTextAppearance("empty content area"));
+        }
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
         let auto = font_size == 0.0;
@@ -519,12 +523,12 @@ pub(crate) fn prepare_widgets(
                 }
                 (
                     WidgetAnnotationKind::DualState(w),
-                    Automatic::Toggle,
+                    Automatic::Toggle(symbol),
                     FieldKind::Checkbox(_) | FieldKind::Radio(_),
                 ) => {
                     let radio = matches!(field, FieldKind::Radio(_));
-                    let off = toggle::draw(frame, radio, false, sc, chunks)?;
-                    let on = toggle::draw(frame, radio, true, sc, chunks)?;
+                    let off = toggle::draw(frame, radio, symbol, false, sc, chunks)?;
+                    let on = toggle::draw(frame, radio, symbol, true, sc, chunks)?;
                     w.set_normal_streams(off, on);
                 }
                 _ => return Err(InvalidTextAppearance("widget and field type do not match")),

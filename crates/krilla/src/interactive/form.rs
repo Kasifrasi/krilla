@@ -8,6 +8,7 @@
 #[cfg(feature = "simple-text")]
 pub mod appearance;
 mod choices;
+pub mod format;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashSet};
