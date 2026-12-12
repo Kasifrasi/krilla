@@ -81,34 +81,6 @@ impl Frame {
         }
     }
 
-    pub fn dropdown(self, surface: &mut Surface<'_>, width: f32) {
-        let d = self.border_width();
-        let right = self.local.width() - d;
-        let height = self.local.height();
-        let Some(rect) = Rect::from_ltrb(right - width, d, right, height - d) else {
-            return;
-        };
-        let mut button = PathBuilder::new();
-        button.push_rect(rect);
-        let x = right - width * 0.5;
-        let y = height * 0.5;
-        let r = width * 0.25;
-        let mut arrow = PathBuilder::new();
-        arrow.move_to(x - r, y - r * 0.5);
-        arrow.line_to(x + r, y - r * 0.5);
-        arrow.line_to(x, y + r * 0.5);
-        arrow.close();
-        for (path, gray) in [(button, 220), (arrow, 0)] {
-            if let Some(path) = path.finish() {
-                surface.set_fill(Some(Fill {
-                    paint: rgb::Color::new(gray, gray, gray).into(),
-                    ..Fill::default()
-                }));
-                surface.draw_path(&path);
-            }
-        }
-    }
-
     pub fn end(self, surface: &mut Surface<'_>) {
         if self.transform.is_some() {
             surface.pop();

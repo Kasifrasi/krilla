@@ -1579,8 +1579,6 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
-        #[cfg(feature = "simple-text")]
-        pub(super) dropdown_button: bool,
         pub(super) custom_value: Option<String>,
         pub(super) variable_text: VariableText,
         pub(super) value: Option<usize>,

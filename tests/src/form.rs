@@ -745,34 +745,6 @@ fn automatic_choice_labels() {
 }
 
 #[test]
-fn optional_dropdown_button() {
-    let mut doc = Document::new_with(crate::settings_1());
-    let mut fields = FieldTree::new();
-    let mut page = doc.start_page();
-    for (i, enabled) in [false, true].into_iter().enumerate() {
-        let mut combo = FormField::combobox(format!("country{i}"))
-            .with_options(vec![ChoiceOption::new("de".into(), Some("Germany".into()))])
-            .with_value(Some(0))
-            .with_dropdown_button(enabled);
-        let widget = combo.new_widget_auto(
-            Rect::from_xywh(10.0, 10.0 + 30.0 * i as f32, 160.0, 24.0).unwrap(),
-            text_style(),
-        );
-        page.add_widget_annotation(&mut combo, widget.into());
-        fields.push(combo);
-    }
-    page.finish();
-    doc.set_field_tree(fields);
-    let pdf = doc.finish().unwrap();
-    let text = String::from_utf8_lossy(&pdf);
-    assert_eq!(text.matches("/V (de)").count(), 2);
-    // The label clip ends 13 points earlier only in the second appearance.
-    assert_eq!(text.matches("158 22 l").count(), 1);
-    assert_eq!(text.matches("145 22 l").count(), 1);
-    assert_eq!(text.matches("153.5 13.625 l").count(), 1);
-}
-
-#[test]
 fn invalid_automatic_choice() {
     let mut doc = Document::new();
     let mut page = doc.start_page();
