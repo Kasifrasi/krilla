@@ -739,15 +739,25 @@ impl FormField<kind::Text> {
 
     /// Set whether the field should accept text across multiple lines.
     /// Default: false
-    pub fn set_mutliline(&mut self, multiline: bool) {
+    pub fn set_multiline(&mut self, multiline: bool) {
         self.flags.set(FieldFlags::MULTILINE, multiline);
     }
 
     /// Set whether the field should accept text across multiple lines.
     /// Default: false
-    pub fn with_mutliline(mut self, multiline: bool) -> Self {
-        self.set_mutliline(multiline);
+    pub fn with_multiline(mut self, multiline: bool) -> Self {
+        self.set_multiline(multiline);
         self
+    }
+
+    /// Compatibility alias for [Self::set_multiline].
+    pub fn set_mutliline(&mut self, multiline: bool) {
+        self.set_multiline(multiline);
+    }
+
+    /// Compatibility alias for [Self::with_multiline].
+    pub fn with_mutliline(self, multiline: bool) -> Self {
+        self.with_multiline(multiline)
     }
 
     /// Set whether the field should be treated as secret input (e.g., a password).
