@@ -688,3 +688,59 @@ fn automatic_toggle_states() {
         crate::write_snapshot_to_store("auto_toggles", &pdf);
     }
 }
+
+#[test]
+fn automatic_choice_labels() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut fields = FieldTree::new();
+    let mut page = doc.start_page();
+    let options = vec![
+        ChoiceOption::new("de".into(), Some("Germany".into())),
+        ChoiceOption::new("us".into(), Some("United States".into())),
+        ChoiceOption::new("Canada".into(), None),
+    ];
+    let mut combo = FormField::combobox("country".into()).with_options(options.clone());
+    let mut list = FormField::listbox("countries".into())
+        .with_options(options)
+        .with_multiple_options(true);
+    let widget = combo.new_widget_auto(
+        Rect::from_xywh(10.0, 10.0, 160.0, 24.0).unwrap(),
+        text_style(),
+    );
+    page.add_widget_annotation(&mut combo, widget.into());
+    let widget = list.new_widget_auto(
+        Rect::from_xywh(10.0, 45.0, 160.0, 60.0).unwrap(),
+        text_style(),
+    );
+    page.add_widget_annotation(&mut list, widget.into());
+    combo.set_value(Some(1));
+    list.set_value(vec![2, 0]);
+    fields.push(combo);
+    fields.push(list);
+    page.finish();
+    doc.set_field_tree(fields);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/V (us)") && text.contains("/I [0 2]"));
+    assert_eq!(text.matches(" Tm").count(), 4);
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("auto_choices", &pdf);
+    }
+}
+
+#[test]
+fn invalid_automatic_choice() {
+    let mut doc = Document::new();
+    let mut page = doc.start_page();
+    let mut field = FormField::combobox("empty".into()).with_value(Some(0));
+    let widget = field.new_widget_auto(wh_to_rect(100.0, 24.0), text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    assert!(matches!(
+        doc.finish(),
+        Err(krilla::error::KrillaError::InvalidTextAppearance(_))
+    ));
+}

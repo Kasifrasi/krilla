@@ -1,6 +1,7 @@
 //! Automatic normal appearances for form widgets.
 
 mod toggle;
+use super::kind::{ChoiceOption, ComboBox, ListBox};
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
@@ -67,9 +68,7 @@ impl FormField<Text> {
         rect: Rect,
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
-        widget.auto_style = Some(Automatic::Text(Box::new(style)));
-        widget
+        text_widget(rect, style)
     }
 
     fn draw_appearance(
@@ -92,15 +91,69 @@ impl FormField<Text> {
             .or(self.kind.value.as_deref())
             .unwrap_or_default();
         let multiline = self.flags.contains(FieldFlags::MULTILINE);
-        if !multiline && text.contains(HARD_BREAKS) {
-            return Err(InvalidTextAppearance("unexpected line break"));
-        }
+        style.draw(
+            Content::Text(text, multiline),
+            self.kind.variable_text.text_alignment,
+            rect,
+            sc,
+            chunks,
+        )
+    }
+}
+
+impl FormField<ComboBox> {
+    /// Display the selected label while keeping its export value in the form.
+    pub fn new_widget_auto(
+        &self,
+        rect: Rect,
+        style: TextWidgetStyle,
+    ) -> WidgetAnnotation<SimpleAppearanceStream> {
+        text_widget(rect, style)
+    }
+}
+
+impl FormField<ListBox> {
+    /// Display options from the first row and highlight the selected indices.
+    pub fn new_widget_auto(
+        &self,
+        rect: Rect,
+        style: TextWidgetStyle,
+    ) -> WidgetAnnotation<SimpleAppearanceStream> {
+        text_widget(rect, style)
+    }
+}
+
+fn text_widget(rect: Rect, style: TextWidgetStyle) -> WidgetAnnotation<SimpleAppearanceStream> {
+    let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
+    widget.auto_style = Some(Automatic::Text(Box::new(style)));
+    widget
+}
+
+fn label(option: &ChoiceOption) -> &str {
+    option.display_name.as_deref().unwrap_or(&option.value)
+}
+
+enum Content<'a> {
+    Text(&'a str, bool),
+    List(&'a ListBox),
+}
+
+impl TextWidgetStyle {
+    fn draw(
+        self,
+        content: Content<'_>,
+        alignment: TextAlignment,
+        rect: Rect,
+        sc: &mut SerializeContext,
+        chunks: &mut ChunkContainer,
+    ) -> KrillaResult<Stream> {
+        let multiline = !matches!(content, Content::Text(_, false));
         let TextWidgetStyle {
             font,
             font_size,
             fill,
             inset,
-        } = style;
+        } = self;
         let (w, h) = (rect.width(), rect.height());
         if !font_size.is_finite()
             || font_size <= 0.0
@@ -132,28 +185,59 @@ impl FormField<Text> {
             return Err(InvalidTextAppearance("invalid text metrics"));
         }
         let normalized;
-        let lines = if multiline {
-            normalized = text.replace("\r\n", "\n").replace('\t', " ");
-            let mut lines = Vec::new();
-            let limit = (clip.height() / line_height).ceil() as usize;
-            for paragraph in normalized.split(HARD_BREAKS) {
-                if lines.len() >= limit {
-                    break;
+        let limit = (clip.height() / line_height).ceil() as usize;
+        let mut highlights = Vec::new();
+        let lines = match content {
+            Content::List(list) => {
+                if list
+                    .value
+                    .iter()
+                    .chain(&list.default_value)
+                    .any(|&i| i >= list.options.len())
+                {
+                    return Err(InvalidTextAppearance("invalid list option index"));
                 }
-                wrap(paragraph, &font, font_size, clip.width(), limit, &mut lines);
+                for &i in list.value.iter().take_while(|&&i| i < limit) {
+                    let row = Rect::from_xywh(
+                        inset,
+                        inset + i as f32 * line_height,
+                        clip.width(),
+                        line_height,
+                    )
+                    .ok_or(InvalidTextAppearance("invalid list row"))?;
+                    let mut path = PathBuilder::new();
+                    path.push_rect(row);
+                    highlights.push(
+                        path.finish()
+                            .ok_or(InvalidTextAppearance("empty list row"))?,
+                    );
+                }
+                list.options.iter().take(limit).map(label).collect()
             }
-            lines
-        } else {
-            vec![text]
+            Content::Text(text, true) => {
+                normalized = text.replace("\r\n", "\n").replace('\t', " ");
+                let mut lines = Vec::new();
+                for paragraph in normalized.split(HARD_BREAKS) {
+                    if lines.len() >= limit {
+                        break;
+                    }
+                    wrap(paragraph, &font, font_size, clip.width(), limit, &mut lines);
+                }
+                lines
+            }
+            Content::Text(text, false) => vec![text],
         };
         let mut runs = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
+            if line.contains(HARD_BREAKS) {
+                return Err(InvalidTextAppearance("unexpected line break"));
+            }
             if line.is_empty() {
                 continue;
             }
             let glyphs = naive_shape(line, font.clone(), TextDirection::Auto);
             let width: f32 = glyphs.iter().map(|g| g.x_advance(font_size)).sum();
-            let x = match self.kind.variable_text.text_alignment {
+            let x = match alignment {
                 TextAlignment::Left => inset,
                 TextAlignment::Center => (w - width) * 0.5,
                 TextAlignment::Right => w - inset - width,
@@ -168,6 +252,15 @@ impl FormField<Text> {
         let mut surface = builder.surface_with_bbox(bbox);
         surface.start_variable_text();
         surface.push_clip_path(&path, &FillRule::NonZero);
+        if !highlights.is_empty() {
+            surface.set_fill(Some(Fill {
+                paint: crate::color::rgb::Color::new(185, 215, 250).into(),
+                ..Fill::default()
+            }));
+            for highlight in highlights {
+                surface.draw_path(&highlight);
+            }
+        }
         surface.set_fill(Some(fill));
         for (pos, glyphs, line) in runs {
             surface.draw_glyphs(pos, &glyphs, font.clone(), line, font_size, false);
@@ -245,6 +338,8 @@ fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>)
             Node::Leaf(field) => {
                 let id = match field {
                     FieldKind::Text(f) => f.identifier,
+                    FieldKind::ListBox(f) => f.identifier,
+                    FieldKind::ComboBox(f) => f.identifier,
                     FieldKind::Checkbox(f) => f.identifier,
                     FieldKind::Radio(f) => f.identifier,
                     _ => None,
@@ -296,6 +391,48 @@ pub(crate) fn prepare_widgets(
                     Automatic::Text(style),
                     FieldKind::Text(field),
                 ) => w.set_normal_stream(field.draw_appearance(*style, rect, sc, chunks)?),
+                (
+                    WidgetAnnotationKind::Simple(w),
+                    Automatic::Text(style),
+                    FieldKind::ListBox(field),
+                ) => {
+                    w.set_normal_stream(style.draw(
+                        Content::List(&field.kind),
+                        field.kind.variable_text.text_alignment,
+                        rect,
+                        sc,
+                        chunks,
+                    )?);
+                }
+                (
+                    WidgetAnnotationKind::Simple(w),
+                    Automatic::Text(style),
+                    FieldKind::ComboBox(field),
+                ) => {
+                    let combo = &field.kind;
+                    if combo
+                        .default_value
+                        .is_some_and(|i| i >= combo.options.len())
+                    {
+                        return Err(InvalidTextAppearance("invalid default combo option index"));
+                    }
+                    let text = match combo.value {
+                        Some(i) => label(
+                            combo
+                                .options
+                                .get(i)
+                                .ok_or(InvalidTextAppearance("invalid combo option index"))?,
+                        ),
+                        None => "",
+                    };
+                    w.set_normal_stream(style.draw(
+                        Content::Text(text, false),
+                        combo.variable_text.text_alignment,
+                        rect,
+                        sc,
+                        chunks,
+                    )?);
+                }
                 (
                     WidgetAnnotationKind::DualState(w),
                     Automatic::Toggle,
