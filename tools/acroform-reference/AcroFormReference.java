@@ -1,6 +1,9 @@
 import java.nio.file.Path;
 import java.util.List;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.interactive.form.ScriptingHandler;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSObject;
@@ -73,16 +76,32 @@ class AcroFormReference {
             totalActions.setF(new PDActionJavaScript("event.value = '[' + event.value + ']';"));
             total.setActions(totalActions);
             form.setCalcOrder(List.of(subtotal, total));
+            // The fixture supplies a deterministic formatter, not a script engine.
+            form.setScriptingHandler(new ScriptingHandler() {
+                public String format(PDActionJavaScript action, String value) {
+                    requireScript(action, "event.value = '[' + event.value + ']';");
+                    return "[" + value + "]";
+                }
+                public String keyboard(PDActionJavaScript action, String value) { return value; }
+                public boolean validate(PDActionJavaScript action, String value) { return true; }
+                public String calculate(PDActionJavaScript action, String value) { return value; }
+            });
+            form.refreshAppearances(List.of(total));
             document.save(output.toFile());
         }
     }
 
     private static void verify(Path output) throws Exception {
         try (PDDocument document = Loader.loadPDF(output.toFile())) {
-            PDAcroForm form = document.getDocumentCatalog().getAcroForm();
+            PDAcroForm form = document.getDocumentCatalog().getAcroForm(null); // Disable PDFBox fixups.
+            require(form != null && !form.getNeedAppearances(), "self-contained AcroForm");
             var quantity = (PDTextField) form.getField("quantity");
             var subtotal = form.getField("subtotal");
             var total = form.getField("total");
+            verifyAppearance(quantity, "2", "2");
+            verifyAppearance((PDTextField) subtotal, "4", "4");
+            verifyAppearance((PDTextField) total, "5", "[5]");
+            require(!quantity.isReadOnly() && subtotal.isReadOnly() && total.isReadOnly(), "field flags");
             var fieldActions = quantity.getActions();
             var widgetActions = quantity.getWidgets().get(0).getActions();
             require(fieldActions != null, "quantity field /AA");
@@ -100,7 +119,31 @@ class AcroFormReference {
                     "/CO entries must be indirect");
             require(order.getObject(0) == subtotal.getCOSObject(), "first /CO field");
             require(order.getObject(1) == total.getCOSObject(), "second /CO field");
-            System.out.println("Verified /AA and /CO in " + output);
+            System.out.println("Verified /V, /AP text, /AA and /CO in " + output);
+        }
+    }
+
+    // Extract the stored normal stream in isolation so a reader cannot
+    // regenerate the field from /V and hide a stale or missing appearance.
+    private static void verifyAppearance(PDTextField field, String raw, String display) throws Exception {
+        String name = field.getFullyQualifiedName();
+        require(raw.equals(field.getCOSObject().getString(COSName.V)), name + " /V");
+        require(!field.getWidgets().isEmpty(), name + " widgets");
+        for (var widget : field.getWidgets()) {
+            var normal = widget.getNormalAppearanceStream();
+            require(normal != null, name + " /AP /N");
+            var box = normal.getBBox();
+            require(box != null && box.getWidth() > 0 && box.getHeight() > 0, name + " /BBox");
+            require(normal.getResources() != null, name + " /Resources");
+            try (var isolated = new PDDocument()) {
+                var page = new PDPage(box);
+                isolated.addPage(page);
+                try (var content = new PDPageContentStream(isolated, page)) {
+                    content.drawForm(normal);
+                }
+                String actual = new PDFTextStripper().getText(isolated).strip();
+                require(display.equals(actual), name + " expected " + display + ", got " + actual);
+            }
         }
     }
 
@@ -135,3 +178,4 @@ class AcroFormReference {
         }
     }
 }
+

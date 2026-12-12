@@ -16,6 +16,11 @@ lists total before subtotal, while /CO lists subtotal before total. The quantity
 field owns /K and /V. Its widget owns /Fo. In the merged fixture they share
 one /AA dictionary. In the split fixture /Kids points to a separate widget.
 
+The verifier checks raw values, read-only flags and text extracted from each normal
+appearance with PDFBox form fixups disabled. A fixture-only formatter regenerates
+the initial total as [5] while preserving the stored value 5. This does not execute
+JavaScript or verify clipping, alignment or actual rendering.
+
 ## Sources
 
 - [ISO 32000-1:2008 (Adobe PDF)](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
