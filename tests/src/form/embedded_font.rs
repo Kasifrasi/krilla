@@ -158,3 +158,43 @@ fn comb_and_password_archival() {
         }
     }
 }
+
+#[test]
+fn editing_font_needs_mapped_truetype_outlines() {
+    // These fonts include glyf and loca, but the encoded characters are
+    // drawn entirely via COLR or SVG. A reader using only glyf sees blank text.
+    for data in [
+        crate::NOTO_COLOR_EMOJI_COLR.clone(),
+        crate::NOTO_COLOR_EMOJI_SVG.clone(),
+    ] {
+        let font = Font::new(data, 0).unwrap();
+        let result = text_form(settings_30(), font.clone()).finish();
+        assert!(matches!(result, Err(KrillaError::Font(rejected, _)) if rejected == font));
+    }
+}
+
+#[test]
+fn editing_font_maps_unused_unicode_glyphs() {
+    use skrifa::{FontRef, MetadataProvider};
+    // The initial appearance only contains digits. Check that the editing
+    // font still maps Arabic, Devanagari and a supplementary plane digit.
+    for (data, ch, encoded) in [
+        (crate::NOTO_SANS_ARABIC.clone(), 'ا', "0627"),
+        (crate::NOTO_SANS_DEVANAGARI.clone(), 'ह', "0939"),
+        (crate::DEJAVU_SANS_MONO.clone(), '\u{1D7F6}', "D835DFF6"),
+    ] {
+        let gid = FontRef::from_index(data.as_ref(), 0)
+            .unwrap()
+            .charmap()
+            .map(ch)
+            .unwrap()
+            .to_u32();
+        let font = Font::new(data, 0).unwrap();
+        let pdf = text_form(settings_30(), font).finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(
+            text.contains(&format!("<{gid:04X}> <{encoded}>")),
+            "missing {ch} for glyph {gid}"
+        );
+    }
+}
