@@ -547,3 +547,63 @@ fn isolated_javascript_triggers() {
         }
     }
 }
+
+#[test]
+fn widget_action_sets_are_local_and_replaceable() {
+    use krilla::annotation::WidgetActions;
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    let mut field = FormField::text("notes".into());
+    let events = WidgetActions {
+        mouse_enter: Some(js("enter()").into()),
+        mouse_exit: Some(js("exit()").into()),
+        mouse_press: Some(js("press()").into()),
+        mouse_release: Some(js("release()").into()),
+        focus: Some(js("old()").into()),
+        blur: Some(js("blur()").into()),
+    };
+    for i in 0..2 {
+        let widget = field
+            .new_widget_auto(
+                Rect::from_xywh(10., 10. + 40. * i as f32, 140., 25.).unwrap(),
+                text_style(),
+            )
+            .with_actions(events.clone())
+            .with_action_focus(Some(js("focus()")));
+        let widget = if i == 0 {
+            widget
+        } else {
+            widget.with_actions(WidgetActions::default())
+        };
+        page.add_widget_annotation(&mut field, widget.into());
+    }
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/AA <<").count(), 1);
+    assert_eq!(text.matches("/S /JavaScript").count(), 6);
+    assert!(!text.contains("old()"));
+    for (key, source) in [
+        ("E", "enter"),
+        ("X", "exit"),
+        ("D", "press"),
+        ("U", "release"),
+        ("Fo", "focus"),
+        ("Bl", "blur"),
+    ] {
+        let action = text
+            .split_once(&format!("/{key} <<"))
+            .unwrap()
+            .1
+            .split_once(">>")
+            .unwrap()
+            .0;
+        assert!(action.contains(&format!("/JS ({source}())")));
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("widget_events", &pdf);
+    }
+}
