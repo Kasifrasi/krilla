@@ -25,6 +25,8 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 pub enum KrillaError {
     /// A JavaScript stream exceeds the supported byte length.
     ScriptTooLong(usize),
+    /// A choice field has an invalid selection or default selection.
+    InvalidChoice(String),
     /// The calculation order is invalid or incomplete.
     InvalidCalculationOrder(String),
     /// An automatic text widget could not be drawn.
@@ -80,6 +82,9 @@ impl Display for KrillaError {
                     f,
                     "script stream exceeds the supported length ({len} bytes)"
                 )
+            }
+            KrillaError::InvalidChoice(reason) => {
+                write!(f, "invalid form choice: {reason}")
             }
             KrillaError::InvalidCalculationOrder(reason) => {
                 write!(f, "invalid form calculation order: {reason}")
