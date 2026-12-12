@@ -87,6 +87,7 @@ impl FormField<Text> {
     fn draw_appearance(
         &self,
         style: TextWidgetStyle,
+        inherit: bool,
         frame: Frame,
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
@@ -125,6 +126,7 @@ impl FormField<Text> {
         style.draw(
             content,
             self.kind.variable_text.text_alignment,
+            inherit && !self.flags.contains(FieldFlags::PASSWORD),
             frame,
             sc,
             chunks,
@@ -187,6 +189,7 @@ impl TextWidgetStyle {
         self,
         content: Content<'_>,
         alignment: TextAlignment,
+        inherit: bool,
         frame: Frame,
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
@@ -331,6 +334,9 @@ impl TextWidgetStyle {
                 surface.draw_path(&highlight);
             }
         }
+        if inherit {
+            surface.set_widget_text(&font, font_size, &fill, runs.is_empty());
+        }
         surface.set_fill(Some(fill));
         for (i, (pos, glyphs, line)) in runs.into_iter().enumerate() {
             if let Some(cells) = &cells {
@@ -443,7 +449,7 @@ pub(crate) fn prepare_widgets(
     chunks: &mut ChunkContainer,
 ) -> KrillaResult<()> {
     let mut fields = None;
-    for (_, page) in pages {
+    for (page_ref, page) in pages {
         for annotation in &mut page.annotations {
             let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
                 continue;
@@ -466,6 +472,7 @@ pub(crate) fn prepare_widgets(
             let field = parent
                 .and_then(|id| index.get(&id).copied())
                 .ok_or(InvalidTextAppearance("missing field in field tree"))?;
+            let inherit = matches!(style, Automatic::Inherit);
             let style = match style {
                 Automatic::Inherit => style::inherit(field)?,
                 style => style,
@@ -480,6 +487,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::Caption(&caption),
                         TextAlignment::Center,
+                        false,
                         frame,
                         sc,
                         chunks,
@@ -489,7 +497,9 @@ pub(crate) fn prepare_widgets(
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Text(style),
                     FieldKind::Text(field),
-                ) => w.set_normal_stream(field.draw_appearance(*style, frame, sc, chunks)?),
+                ) => {
+                    w.set_normal_stream(field.draw_appearance(*style, inherit, frame, sc, chunks)?)
+                }
                 (
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Text(style),
@@ -498,6 +508,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::List(&field.kind),
                         field.kind.variable_text.text_alignment,
+                        inherit,
                         frame,
                         sc,
                         chunks,
@@ -516,6 +527,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::Text(text, false),
                         combo.variable_text.text_alignment,
+                        inherit,
                         frame,
                         sc,
                         chunks,
@@ -532,6 +544,21 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_streams(off, on);
                 }
                 _ => return Err(InvalidTextAppearance("widget and field type do not match")),
+            }
+            if inherit
+                && match field {
+                    FieldKind::Text(f) => f.annotations.len() == 1,
+                    FieldKind::ComboBox(f) => f.annotations.len() == 1,
+                    FieldKind::ListBox(f) => f.annotations.len() == 1,
+                    _ => false,
+                }
+            {
+                annotation.merge_widget(
+                    sc,
+                    chunks,
+                    *page_ref,
+                    page.page_settings.surface_height(),
+                )?;
             }
         }
     }

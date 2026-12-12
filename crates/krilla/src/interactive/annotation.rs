@@ -648,6 +648,71 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
     }
 }
 
+#[cfg(feature = "simple-text")]
+pub(crate) struct MergedWidget {
+    rect: Rect,
+    style: WidgetStyle,
+    appearance: SimpleAppearance<Ref>,
+    page: Ref,
+    struct_parent: Option<i32>,
+    location: Option<Location>,
+}
+
+#[cfg(feature = "simple-text")]
+impl MergedWidget {
+    pub(crate) fn write(
+        self,
+        mut widget: pdf_writer::writers::Annotation<'_>,
+        sc: &mut SerializeContext,
+    ) {
+        widget.rect(self.rect.to_pdf_rect()).page(self.page);
+        self.style.write(&mut widget, sc, self.location);
+        SimpleAppearanceStream::serialize_appearance(&mut widget, self.appearance);
+        if let Some(parent) = self.struct_parent {
+            widget.struct_parent(parent);
+        }
+    }
+}
+
+#[cfg(feature = "simple-text")]
+impl Annotation {
+    // Edge dispatches calculation events reliably when a single widget
+    // and its terminal field share a dictionary. Keep independent widget
+    // actions separate so the field and the widget never emit duplicate /AA.
+    pub(crate) fn merge_widget(
+        &mut self,
+        sc: &mut SerializeContext,
+        chunks: &mut ChunkContainer,
+        page: Ref,
+        height: f32,
+    ) -> KrillaResult<()> {
+        let AnnotationType::Widget(WidgetAnnotationKind::Simple(w)) = &mut self.annotation_type
+        else {
+            return Ok(());
+        };
+        if w.actions.is_some() || self.alt.is_some() {
+            return Ok(());
+        }
+        w.style.validate(w.rect)?;
+        let appearance = SimpleAppearance {
+            normal: std::mem::replace(&mut w.appearance.normal, Stream::empty()),
+            rollover: w.appearance.rollover.take(),
+            down: w.appearance.down.take(),
+        }
+        .register_refs(sc, chunks, self.location);
+        let widget = MergedWidget {
+            rect: w.rect.transform(page_root_transform(height)).unwrap(),
+            style: w.style,
+            appearance,
+            page,
+            struct_parent: self.struct_parent,
+            location: self.location,
+        };
+        sc.merged_widgets.insert(w.parent.unwrap(), widget);
+        Ok(())
+    }
+}
+
 /// A type-agnostic widget annotation.
 pub enum WidgetAnnotationKind {
     /// A widget annotation whose appearance has a single state.

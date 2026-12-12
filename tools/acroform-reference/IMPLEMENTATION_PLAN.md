@@ -75,7 +75,7 @@ Follow PDFBox's object boundaries. See the [standards and fixture notes](README.
 | [PDActionJavaScript](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/action/PDActionJavaScript.java) | Shared script writer in interactive/action.rs | /S /JavaScript and /JS via js_string(TextStr) or js_stream(Ref) |
 | [PDAcroForm.setCalcOrder](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDAcroForm.java) | AcroForm in interactive/form.rs | /CO via calculation_order |
 
-Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla already uses separate objects even for one widget. Compare to generate-split and retain generate as a second check of the verifier.
+Use [pdf-writer at 1aa52ae](https://github.com/typst/pdf-writer/tree/1aa52ae50f18a8a3d6b8b0048b7be4af07953cf1/src). No dependency bump expected. PDFBox can merge a field and its only widget. Krilla now does this for a single styled widget without independent widget events. Compare to generate-split and retain generate as a second check of the verifier.
 
 ## Example call site
 
@@ -197,9 +197,16 @@ The application computes in integer cents and supplies initial values and format
 | Reader and version | Scripting setting | Initial display | Commit 3 / invalid input | Saved raw value / reopened display | Financial case |
 | --- | --- | --- | --- | --- | --- |
 | Acrobat Reader | Pending | — | — | — | — |
-| Edge built-in viewer | Pending | — | — | — | — |
+| Edge built-in viewer, version unrecorded | Calculation observed | — | — | Pending | Manual comparison of synthetic request variants, see below |
 | PDF.js 5.6.205 in Chromium 158, scripted events | Enabled | Raw 5, stored appearance [5] | 6 and 7, formatted [7]. Typing letters leaves 3 intact. | Raw 7 reloaded. Reopened display pending. | 110.00 to 110.01 persisted. Blank inputs cleared both results. |
 | Firefox 153 PDF.js | Enabled | [5] | 6 and [7] | Financial fixture saved via PDF.js and reopened in Firefox | 25.20 to 25.21 updated 125.31 and 110.01. Both persisted. |
+
+In a manual Edge comparison, merging single widgets restored calculation
+(09A). Moving the RGB operator into the text object corrected the color
+during typing (09B). Selecting the editing font at 10 pt in the empty
+amount appearance corrected oversized input and caret height (09C).
+These were diagnostic variants. Recheck a fresh Krilla export in Edge,
+including save and reopen. A static render cannot exercise the live editor.
 
 Run each available setting separately and record unavailable controls. Inspect saved values independently of the visible text. Do not mark the reader matrix complete from structural tests.
 

@@ -145,6 +145,26 @@ fn shared_field_independent_widget_frames() {
         assert!(text.contains(marker), "{marker}");
     }
     assert_eq!(text.matches("/V (EUR)").count(), 1);
+    let shared = text
+        .split_once("/T (currency)")
+        .unwrap()
+        .1
+        .split_once("endobj")
+        .unwrap()
+        .0;
+    assert!(shared.contains("/Kids [") && !shared.contains("/Subtype /Widget"));
+    assert_eq!(
+        shared
+            .split_once("/Kids [")
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0
+            .matches(" 0 R")
+            .count(),
+        4
+    );
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("styled_widgets", &pdf);
     }
@@ -386,4 +406,101 @@ fn vector_marks_keep_button_values_and_need_no_font() {
     assert_eq!(text.matches("/AS /Off").count(), 4);
     assert!(text.contains("/AS /2") && !text.contains("/FontFile"));
     assert_eq!(text.matches("/N <<").count(), 10);
+}
+
+#[test]
+fn styled_calculation_uses_one_reference_and_an_explicit_editing_size() {
+    use krilla::action::JavaScriptAction;
+    let mut doc = Document::new_with(settings_1());
+    let mut tree = FieldTree::new();
+    let mut page = doc.start_page();
+    let mut amount = FormField::text("amount".into())
+        .with_text_style(&style(FontSize::Fixed(10.)).with_alignment(TextAlignment::Right))
+        .with_action_calculate(Some(JavaScriptAction::new("event.value = 42;").unwrap()));
+    let widget = amount
+        .new_widget_styled(wh_to_rect(130., 23.))
+        .with_style(framed());
+    page.add_widget_annotation(&mut amount, widget.into());
+    tree.push(amount);
+    page.finish();
+    doc.set_field_tree(tree);
+    doc.set_calculation_order(vec!["amount".into()]);
+
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let id = text
+        .split_once("/Fields [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    assert_eq!(id.split_whitespace().count(), 3);
+    assert!(text.contains(&format!("/Annots [{id}]")));
+    assert!(text.contains(&format!("/CO [{id}]")));
+    let object = text
+        .split_once(&format!("\n{} obj\n", id.trim_end_matches(" R")))
+        .unwrap()
+        .1
+        .split_once("endobj")
+        .unwrap()
+        .0;
+    for key in [
+        "/T (amount)",
+        "/FT /Tx",
+        "/Subtype /Widget",
+        "/P ",
+        "/AP ",
+        "/AA ",
+        "/C <<",
+        "/StructParent ",
+    ] {
+        assert!(object.contains(key), "{key} missing in {object}");
+    }
+    assert!(!object.contains("/Kids") && !object.contains("/Parent"));
+    // A real font selection and color, but no text-showing operator or fake value.
+    let block = text
+        .split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .split_once("BT\n")
+        .unwrap()
+        .1
+        .split_once("\nET")
+        .unwrap()
+        .0;
+    assert_eq!(block, "/f0 10 Tf\n0 0 0 rg");
+    assert!(!object.contains("/V "));
+}
+
+#[test]
+fn styled_widget_events_keep_independent_action_dictionaries() {
+    use krilla::action::JavaScriptAction;
+    let mut doc = Document::new_with(settings_1());
+    let mut tree = FieldTree::new();
+    let mut page = doc.start_page();
+    let mut field = FormField::text("code".into())
+        .with_text_style(&style(FontSize::Fixed(11.)).with_color(rgb::Color::new(255, 0, 0)))
+        .with_value(Some("A".into()))
+        .with_action_validate(Some(JavaScriptAction::new("event.rc = true;").unwrap()));
+    let widget = field
+        .new_widget_styled(wh_to_rect(100., 24.))
+        .with_action_focus(Some(JavaScriptAction::new("focus()").unwrap()));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let field = text
+        .split_once("/T (code)")
+        .unwrap()
+        .1
+        .split_once("endobj")
+        .unwrap()
+        .0;
+    assert!(field.contains("/Kids [") && field.contains("/V <<") && !field.contains("/Fo "));
+    assert!(text.contains("/Fo <<"));
+    assert_eq!(text.matches("/AA <<").count(), 2);
+    assert!(text.contains("11 Tf\n1 0 0 rg\n"));
 }

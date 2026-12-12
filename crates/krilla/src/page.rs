@@ -438,6 +438,15 @@ impl InternalPage {
         let has_annotations = !self.annotations.is_empty();
         if has_annotations {
             for annotation in self.annotations {
+                #[cfg(feature = "simple-text")]
+                if let AnnotationType::Widget(crate::annotation::WidgetAnnotationKind::Simple(w)) =
+                    &annotation.annotation_type
+                {
+                    if let Some(id) = w.parent.filter(|id| sc.merged_widgets.contains_key(id)) {
+                        annotation_refs.push((id, OnceCell::new()));
+                        continue;
+                    }
+                }
                 let annot_ref = sc.new_ref();
 
                 annotation.serialize(

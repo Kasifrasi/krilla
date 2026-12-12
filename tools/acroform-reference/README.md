@@ -70,13 +70,17 @@ This checks the nested field, page links, both widget bounds, raw 5 and displaye
 
 The pinned pdf-writer revision already exposes all four field triggers,
 the JavaScript action subtype and payload, and AcroForm calculation order.
-Resolve calculation order to Krilla field references after the existing
-field-tree preparation step. Krilla currently writes widget references via field.children() even for
-a single widget. Emit field actions in FormField::serialize_field and widget
-actions alongside the existing annotation triggers. Test this shape in
-tests/src/form.rs, including two widgets belonging to the same field. Keep the optional PDFBox
-round trip outside the standard Cargo test run. lopdf is a possible
-independent Rust reader if snapshots need supplementary structural assertions.
+With `new_widget_styled`, a single widget and its terminal field share
+one PDF dictionary when the widget has no independent event handlers.
+The page's /Annots, the field tree and any /CO entry then refer to the
+same object. Repeated widgets retain their own annotations and one shared
+field value. Widget events use a separate dictionary to preserve both
+sets of /AA entries. The lower-level drawing APIs keep separate objects.
+
+For styled RGB text, write the color inside the text object after Tf.
+An empty input still gets a font, size and color without showing any glyphs.
+Password fields keep their empty initial drawing. The manual Edge comparison
+in the [implementation notes](IMPLEMENTATION_PLAN.md) motivates these choices.
 
 Reader tests remain separate. Change quantity from 2 to 3 and expect subtotal
 6, total 7, and formatted total [7] in viewers that support these events.

@@ -287,8 +287,14 @@ impl<'a> Surface<'a> {
     /// # Panics
     /// Panics if no variable text marked section has been started.
     pub fn end_variable_text(&mut self) {
-        self.bd.get_mut().end_marked_content();
-        self.bd.get_mut().active_variable_text = false;
+        self.bd.get_mut().end_variable_text();
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_widget_text(&mut self, font: &Font, size: f32, fill: &Fill, empty: bool) {
+        self.bd
+            .get_mut()
+            .set_widget_text(self.sc, font, size, fill, empty);
     }
 
     fn outline_glyphs(

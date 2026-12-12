@@ -1228,6 +1228,12 @@ impl<T: SerializableField> FormField<T> {
         }
         self.kind.serialize_field(&mut field, pre_serialize_data);
 
+        #[cfg(feature = "simple-text")]
+        if let Some(widget) = sc.merged_widgets.remove(&root_ref) {
+            widget.write(field.into_annotation(), sc);
+            return root_ref;
+        }
+
         if !self.annotations.is_empty() {
             let annotations = self.annotations.iter().map(|identifier| {
                 let page_annotations = sc.page_infos()[identifier.page_index].annotations();
