@@ -17,7 +17,7 @@ use crate::geom::{Quadrilateral, Rect};
 use crate::interactive::action::Action;
 use crate::interactive::destination::Destination;
 use crate::page::page_root_transform;
-use crate::serialize::SerializeContext;
+use crate::serialize::{Cacheable, SerializeContext};
 use crate::stream::Stream;
 use crate::surface::Location;
 use crate::xobject::XObject;
@@ -721,6 +721,44 @@ where
     }
 }
 
+impl SimpleAppearanceStream {
+    fn register_streams(
+        self,
+        sc: &mut SerializeContext,
+        chunk_container: &mut ChunkContainer,
+        location: Option<Location>,
+        named: bool,
+    ) -> SimpleAppearance<Ref> {
+        if self.rollover.is_some() || self.down.is_some() {
+            sc.register_validation_error(ValidationError::AnnotationHasConditionalAppearance(
+                location,
+            ));
+        }
+
+        let normal_ref = if named {
+            register_appearance_entry(sc, chunk_container, self.normal)
+        } else {
+            // Editors such as PDFBox can rewrite a normal appearance in place.
+            // Sharing it would also change unrelated fields with the same initial value.
+            let id = sc.new_ref();
+            XObject::new(self.normal, false, None, None).serialize(sc, chunk_container, id);
+            id
+        };
+        let rollover_ref = self
+            .rollover
+            .map(|stream| register_appearance_entry(sc, chunk_container, stream));
+        let down_ref = self
+            .down
+            .map(|stream| register_appearance_entry(sc, chunk_container, stream));
+
+        SimpleAppearance {
+            normal: normal_ref,
+            rollover: rollover_ref,
+            down: down_ref,
+        }
+    }
+}
+
 impl SerializableAppearance for SimpleAppearanceStream {
     type RefsHolder = SimpleAppearance<Ref>;
 
@@ -730,25 +768,7 @@ impl SerializableAppearance for SimpleAppearanceStream {
         chunk_container: &mut ChunkContainer,
         location: Option<Location>,
     ) -> Self::RefsHolder {
-        if self.rollover.is_some() || self.down.is_some() {
-            sc.register_validation_error(ValidationError::AnnotationHasConditionalAppearance(
-                location,
-            ));
-        }
-
-        let normal_ref = register_appearance_entry(sc, chunk_container, self.normal);
-        let rollover_ref = self
-            .rollover
-            .map(|stream| register_appearance_entry(sc, chunk_container, stream));
-        let down_ref = self
-            .down
-            .map(|stream| register_appearance_entry(sc, chunk_container, stream));
-
-        Self::RefsHolder {
-            normal: normal_ref,
-            rollover: rollover_ref,
-            down: down_ref,
-        }
+        self.register_streams(sc, chunk_container, location, false)
     }
 
     fn serialize_appearance(
@@ -779,7 +799,9 @@ impl SerializableAppearance for NamedAppearanceStream {
         chunk_container: &mut ChunkContainer,
         location: Option<Location>,
     ) -> Self::RefsHolder {
-        let refs = self.appearance.register_refs(sc, chunk_container, location);
+        let refs = self
+            .appearance
+            .register_streams(sc, chunk_container, location, true);
 
         Self::RefsHolder {
             name: self.name,
