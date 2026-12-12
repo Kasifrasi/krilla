@@ -2,6 +2,24 @@
 
 Design proposal for the [preparation checklist](TODO.md). No Rust API in this document is released. Baseline is Krilla b9351b2 plus the [PDFBox 3.0.8 fixture](AcroFormReference.java). Keep the Java tools on the fork. The upstream patch should build and test with Rust alone.
 
+## Progress on the implementation branch
+
+The first Rust increment implements opt-in normal appearances for single-line
+text under the default `simple-text` feature. See [TextWidgetStyle](../../crates/krilla/src/interactive/form/appearance.rs)
+and [the form tests](../../tests/src/form.rs). The example below also uses
+proposed actions and calculation order APIs that are still pending.
+
+The implementation indexes final text fields by their existing PDF reference
+when the first automatic widget is encountered. Each widget resolves its parent
+before page serialization. This avoids copying text for every widget and supports
+nested groups. The drawing font belongs to the initial stream. Configure the
+variable appearance separately for reader edits.
+
+Verified with `cargo test --locked --workspace`, `cargo check --locked -p krilla --no-default-features`,
+PDFBox 3.0.8 [verify-auto](README.md) and a manual Poppler rendering of the two
+layouts. The remaining work includes mixed manual and automatic streams on one
+field, profile review, reader editing and printing, and steps 3–5.
+
 ## First deliverable
 
 Generate a fillable PDF with a validated quantity, a read-only subtotal and a formatted read-only total. On commit of quantity 3, a supporting reader should calculate 6 and 7, then display [7]. With scripting disabled, the original document must still show the supplied initial values.
@@ -59,7 +77,7 @@ Paths below are relative to [crates/krilla/src](../../crates/krilla/src) unless 
 
 ### 1. Lock down the baseline and profile rules
 
-- [ ] Capture the existing action-free text field and mouse-press snapshots. Confirm the current field /V value and widget /AP, /Parent and page /Annots references.
+- [x] Capture the existing action-free text field and mouse-press snapshots. Confirm the current field /V value and widget /AP, /Parent and page /Annots references.
 - [ ] Check the PDF 2.0 clauses and [errata](https://pdf-issues.pdfa.org/32000-2-2020/) before enabling new events in that version. Verify profile restrictions separately for scripts and additional actions. Record clause numbers in tests.
 - [ ] In configure/validate.rs, preserve the current ContainsAdditionalActions behavior below. Add a script-specific diagnostic if the profile restricts JavaScript beyond that check. Exercise strict and report-only export with otherwise conforming fixtures.
 
@@ -78,14 +96,14 @@ Make initial rendering a deliverable of the first release. A PDF must display an
 
 In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDTextField.java) calls [PDTerminalField.applyChange](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/PDTerminalField.java). The text field constructs appearances through [AppearanceGeneratorHelper.setAppearanceValue](https://github.com/apache/pdfbox/blob/3.0.8/pdfbox/src/main/java/org/apache/pdfbox/pdmodel/interactive/form/AppearanceGeneratorHelper.java) for each widget. PDFBox can use a scripting handler for formatting. PDAcroForm.refreshAppearances provides an explicit rebuild path. For Krilla's write-only API, generate from final field data before page serialization. See ISO 32000-1 §§12.5.5 and 12.7.3.3.
 
-- [ ] Keep new_widget(rect, stream) for custom artwork. Add an opt-in new_widget_auto(rect, style) for single-line plain text, including read-only results. A style supplies the drawing font, size, paint and insets. Use field alignment. Document the interaction with the existing VariableAppearance used for editing.
-- [ ] Add a field-level display override paired with the current value. For example, total.set_value(Some("5".into())) followed by total.set_display_value(Some("[5]".into())) writes /V (5) and draws [5]. Without an override draw /V or empty text. Clear stale overrides when the value changes. Keep /DV independent. Never infer the formatted text from /F.
+- [x] Keep new_widget(rect, stream) for custom artwork. Add an opt-in new_widget_auto(rect, style) for single-line plain text, including read-only results. A style supplies the drawing font, size, paint and insets. Use field alignment. Document the interaction with the existing VariableAppearance used for editing.
+- [x] Add a field-level display override paired with the current value. For example, total.set_value(Some("5".into())) followed by total.set_display_value(Some("[5]".into())) writes /V (5) and draws [5]. Without an override draw /V or empty text. Clear stale overrides when the value changes. Keep /DV independent. Never infer the formatted text from /F.
 - [ ] Test setting the value after attaching two widgets. Both automatic streams must show the final text in their own geometry. A manual stream remains caller-owned, even on a field with another automatic widget.
 
 #### Serialization and layout
 
-- [ ] Today serialize_pages runs before serialize_forms. Add a pre-page pass over the final field tree using FormField.annotations and the page/annotation indices to resolve pending automatic widgets. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
-- [ ] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
+- [x] Run a pre-page pass using widget parent references to resolve the final text fields before serialize_pages writes the annotations. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
+- [x] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
 - [ ] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. The current FormFont exposes only Standard fonts and has PDF 2.0 limitations. Test supported font/version pairs and report unsupported combinations. Track fully embedded editable fonts separately.
 - [ ] Keep multiline, comb and password fields on the explicit stream path until dedicated layout and masking tests exist. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
 
@@ -101,7 +119,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 | Screen and print | Render with annotations enabled and scripts disabled. Inspect print preview with printable widgets. Confirm initial [5] and the financial result. Repeat after editing and saving in a supporting reader. |
 
 - [ ] Inspect original objects before any PDFBox refresh or repair. Use raw COS dictionaries for structural checks and an independent renderer for visual comparisons. Avoid byte comparisons across font subsets. A nonempty stream alone does not establish correct rendering.
-- [ ] The current Java fixture sets total to 5 before attaching /F and supplies no formatting handler. Use it for action structure only. Add a separate visual reference with an explicit [5] appearance or a controlled formatter and refresh. Check that the stored value remains 5. Reader-driven updates after edits are a separate interoperability test.
+- [x] The Java fixture uses a controlled formatter and refreshes the total after attaching /F. Its verifier checks stored 5 and displayed [5]. Reader-driven updates after edits are a separate interoperability test.
 
 ### 3. Write scripts and separate the event owners
 
