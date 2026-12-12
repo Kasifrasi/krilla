@@ -100,11 +100,6 @@ impl FormField<Text> {
             .unwrap_or_default();
         let multiline = self.flags.contains(FieldFlags::MULTILINE);
         let content = if self.flags.contains(FieldFlags::COMB) {
-            if sc.serialize_settings().pdf_version() < crate::configure::PdfVersion::Pdf15 {
-                return Err(InvalidTextAppearance(
-                    "comb widgets require PDF 1.5 or later",
-                ));
-            }
             let cells = comb::validate(self)?;
             Content::Comb(text, cells)
         } else {

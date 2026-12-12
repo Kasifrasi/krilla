@@ -75,9 +75,9 @@ fn sort(options: &mut Vec<ChoiceOption>) -> Vec<usize> {
 }
 
 impl AcroForm {
-    // Check final selections once, before drawing any widgets. Fields with
+    // Check final field settings once, before drawing any widgets. Fields with
     // custom artwork or no widgets must obey the same rules.
-    pub(crate) fn prepare_choices(&mut self, version: PdfVersion) -> KrillaResult<()> {
+    pub(crate) fn prepare_fields(&mut self, version: PdfVersion) -> KrillaResult<()> {
         use KrillaError::InvalidChoice;
 
         fn check(
@@ -111,6 +111,7 @@ impl AcroForm {
             for node in nodes {
                 match node {
                     Node::Group(group) => visit(&mut group.fields, version)?,
+                    Node::Leaf(FieldKind::Text(field)) => field.validate_limits(version)?,
                     Node::Leaf(FieldKind::ListBox(field)) => {
                         let list = &mut field.kind;
                         check_flags(field.flags, version)?;

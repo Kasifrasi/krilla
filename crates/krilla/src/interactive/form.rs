@@ -806,6 +806,34 @@ impl FormField<kind::Text> {
         self
     }
 
+    fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
+        use KrillaError::InvalidTextAppearance;
+        // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
+        if self.kind.max_length.is_some_and(|n| n < 0) {
+            return Err(InvalidTextAppearance("MaxLen cannot be negative"));
+        }
+        if self.flags.contains(FieldFlags::COMB) {
+            // ISO 32000-1, Table 228. These constraints apply even without an /AP.
+            if version < PdfVersion::Pdf15 {
+                return Err(InvalidTextAppearance(
+                    "comb fields require PDF 1.5 or later",
+                ));
+            }
+            if self
+                .flags
+                .intersects(FieldFlags::MULTILINE | FieldFlags::PASSWORD | FieldFlags::FILE_SELECT)
+            {
+                return Err(InvalidTextAppearance("incompatible comb field flags"));
+            }
+            if self.kind.max_length.unwrap_or(0) == 0 {
+                return Err(InvalidTextAppearance(
+                    "comb fields require a positive MaxLen",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Create a text field.
     /// The field name must not contain any period character (`.`).
     pub fn text(name: String) -> Self {
@@ -863,28 +891,28 @@ impl FormField<kind::Text> {
         self
     }
 
-    /// Set whether to divide the field in equally spaced positions (i.e., combs).
-    /// If this is true, [max length](Self::set_max_length) should be set.
+    /// Divide the field into cells (PDF 1.5 or later). Requires a positive
+    /// [maximum length](Self::set_max_length) and single-line, non-password input.
     /// Default: false
     pub fn set_comb(&mut self, comb: bool) {
         self.flags.set(FieldFlags::COMB, comb);
     }
 
-    /// Set whether to divide the field in equally spaced positions (i.e., combs).
-    /// If this is true, [max length](Self::set_max_length) should be set.
+    /// Divide the field into cells (PDF 1.5 or later). Requires a positive
+    /// [maximum length](Self::set_max_length) and single-line, non-password input.
     /// Default: false
     pub fn with_comb(mut self, comb: bool) -> Self {
         self.set_comb(comb);
         self
     }
 
-    /// Set the maximum length of the field's value, in number of characters.
+    /// Set a nonnegative character limit. Comb fields require a positive limit.
     /// If the provided length is [`None`], the field accepts any number of characters.
     pub fn set_max_length(&mut self, max_len: Option<i32>) {
         self.kind.max_length = max_len;
     }
 
-    /// Set the maximum length of the field's value, in number of characters.
+    /// Set a nonnegative character limit. Comb fields require a positive limit.
     /// If the provided length is [`None`], the field accepts any number of characters.
     pub fn with_max_length(mut self, max_len: Option<i32>) -> Self {
         self.set_max_length(max_len);
