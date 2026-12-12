@@ -6,6 +6,9 @@
 //! that are supported are "link annotations", which allow you associate a certain region of
 //! the page with a link, and "widget annotations", which are part of interactive forms.
 
+mod style;
+pub use style::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
+
 use pdf_writer::types::{AnnotationFlags, HighlightEffect};
 use pdf_writer::{Finish, Name, Ref, TextStr};
 
@@ -328,6 +331,7 @@ impl LinkAnnotation {
 /// A widget annotation.
 /// It can be created via a [form field][crate::form::FormField].
 pub struct WidgetAnnotation<T> {
+    pub(crate) style: WidgetStyle,
     #[cfg(feature = "simple-text")]
     pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
     rect: Rect,
@@ -339,6 +343,17 @@ pub struct WidgetAnnotation<T> {
 
 /// Applies to all widget annotations regardless of appearance.
 impl<T> WidgetAnnotation<T> {
+    /// Set presentation properties for this widget only.
+    pub fn set_style(&mut self, style: WidgetStyle) {
+        self.style = style;
+    }
+
+    /// Apply a reusable widget style.
+    pub fn with_style(mut self, style: WidgetStyle) -> Self {
+        self.set_style(style);
+        self
+    }
+
     /// Set the script triggered when this widget receives focus.
     pub fn set_action_focus(&mut self, action: Option<JavaScriptAction>) {
         self.focus = action;
@@ -381,6 +396,7 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
             },
             #[cfg(feature = "simple-text")]
             auto_style: None,
+            style: WidgetStyle::default(),
             action: None,
             focus: None,
             parent: None,
@@ -434,6 +450,7 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             },
             #[cfg(feature = "simple-text")]
             auto_style: None,
+            style: WidgetStyle::default(),
             action: None,
             focus: None,
             parent: None,
@@ -506,6 +523,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
             },
             #[cfg(feature = "simple-text")]
             auto_style: None,
+            style: WidgetStyle::default(),
             action: None,
             focus: None,
             parent: None,
@@ -612,7 +630,8 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             }
         }
 
-        annotation.flags(AnnotationFlags::PRINT);
+        self.style.validate(self.rect)?;
+        self.style.write(&mut annotation, sc, location);
 
         T::serialize_appearance(&mut annotation, appearance_refs);
 
@@ -636,6 +655,14 @@ pub enum WidgetAnnotationKind {
 }
 
 impl WidgetAnnotationKind {
+    pub(crate) fn style(&self) -> WidgetStyle {
+        match self {
+            Self::Simple(w) => w.style,
+            Self::Named(w) => w.style,
+            Self::DualState(w) => w.style,
+        }
+    }
+
     pub(crate) fn rect(&self) -> Rect {
         match self {
             Self::Simple(a) => a.rect,

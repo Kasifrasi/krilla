@@ -79,3 +79,135 @@ fn invalid_styled_fields() {
         Err(krilla::error::KrillaError::InvalidTextAppearance(_))
     ));
 }
+
+use krilla::annotation::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
+use krilla::error::KrillaError;
+
+fn framed() -> WidgetStyle {
+    WidgetStyle::new()
+        .with_background(rgb::Color::new(220, 240, 255))
+        .with_border(WidgetBorder::solid(1.5, rgb::Color::new(16, 87, 122)))
+}
+
+#[test]
+fn shared_field_independent_widget_frames() {
+    use WidgetRotation::*;
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page_with(PageSettings::from_wh(310., 205.).unwrap());
+    let mut field = FormField::text("currency".into())
+        .with_text_style(&style(FontSize::Auto).with_alignment(TextAlignment::Center))
+        .with_value(Some("EUR".into()));
+    for (i, (rotation, x, y, w, h)) in [
+        (None, 15., 15., 150., 36.),
+        (Deg90, 185., 15., 36., 150.),
+        (Deg180, 15., 68., 150., 36.),
+        (Deg270, 245., 15., 36., 150.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut frame = framed().with_rotation(rotation).with_locked(i == 0);
+        if i == 1 {
+            frame.border.as_mut().unwrap().style = BorderStyle::Dashed;
+        }
+        if i == 2 {
+            frame.border.as_mut().unwrap().style = BorderStyle::Underline;
+        }
+        let widget = field
+            .new_widget_styled(Rect::from_xywh(x, y, w, h).unwrap())
+            .with_style(frame);
+        page.add_widget_annotation(&mut field, widget.into());
+    }
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    let mut button = FormField::combobox("choice".into())
+        .with_text_style(&style(FontSize::Auto))
+        .with_options(vec![ChoiceOption::new(
+            "de".into(),
+            Some("Deutschland".into()),
+        )])
+        .with_value(Some(0));
+    let widget = button
+        .new_widget_styled(Rect::from_xywh(15., 124., 150., 34.).unwrap())
+        .with_style(framed());
+    page.add_widget_annotation(&mut button, widget.into());
+    tree.push(button);
+    page.finish();
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    for marker in ["/MK <<", "/BS <<", "/BC [", "/BG ["] {
+        assert_eq!(text.matches(marker).count(), 5, "{marker}");
+    }
+    for marker in [
+        "/R 90", "/R 180", "/R 270", "/S /D\n", "/S /U\n", "/D [3 3]", "/F 132",
+    ] {
+        assert!(text.contains(marker), "{marker}");
+    }
+    assert_eq!(text.matches("/V (EUR)").count(), 1);
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("styled_widgets", &pdf);
+    }
+}
+
+fn visibility_doc(settings: krilla::SerializeSettings, style: WidgetStyle) -> Document {
+    let mut doc = Document::new_with(settings);
+    doc.set_metadata(crate::metadata_2());
+    let mut page = doc.start_page();
+    let mut field = FormField::text("sample".into())
+        .with_alt_name(Some("Sample".into()))
+        .with_text_style(&self::style(FontSize::Fixed(10.)))
+        .with_value(Some("abc".into()));
+    let widget = field
+        .new_widget_styled(Rect::from_xywh(10., 10., 140., 28.).unwrap())
+        .with_style(style);
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    doc
+}
+
+#[test]
+fn widget_visibility_and_archival_restrictions() {
+    use krilla::configure::ValidationError;
+    for (visibility, flags) in [
+        (Visibility::Visible, 4),
+        (Visibility::Hidden, 2),
+        (Visibility::PrintOnly, 36),
+        (Visibility::ScreenOnly, 0),
+    ] {
+        let style = framed().with_visibility(visibility);
+        let pdf = visibility_doc(settings_1(), style).finish().unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains(&format!("/F {flags}\n")));
+        for (profile, settings) in [
+            ("A1b", crate::settings_19()),
+            ("A2b", crate::settings_7()),
+            ("A4", crate::settings_26()),
+        ] {
+            let result = visibility_doc(settings, style).finish();
+            if visibility == Visibility::Visible {
+                let pdf = result.unwrap();
+                if crate::STORE.is_some() {
+                    crate::write_snapshot_to_store(&format!("widget_style_{profile}"), &pdf);
+                }
+            } else {
+                assert!(
+                    matches!(result,Err(KrillaError::Validation(ref errors)) if errors.iter().any(|(e,_)|matches!(e,ValidationError::WidgetNotVisibleAndPrintable(_))))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_frame_dimensions() {
+    for width in [0., -1., 14., f32::INFINITY, f32::NAN] {
+        let style = framed().with_border(WidgetBorder::solid(width, rgb::Color::black()));
+        assert!(matches!(
+            visibility_doc(settings_1(), style).finish(),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+}

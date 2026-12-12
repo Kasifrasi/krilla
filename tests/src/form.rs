@@ -669,7 +669,12 @@ fn automatic_toggle_states() {
     for (i, name) in ["first", "second"].into_iter().enumerate() {
         let x = 10.0 + 42.0 * i as f32;
         let mut field = FormField::checkbox(name.into(), i == 1);
-        let widget = field.new_widget_auto(Rect::from_xywh(x, 10.0, 36.0, 24.0).unwrap());
+        let widget = field
+            .new_widget_auto(Rect::from_xywh(x, 10.0, 36.0, 24.0).unwrap())
+            .with_style(
+                krilla::annotation::WidgetStyle::new()
+                    .with_background(rgb::Color::new(220, 240, 255)),
+            );
         page.add_widget_annotation(&mut field, widget.into());
         fields.push(field);
         let widget =

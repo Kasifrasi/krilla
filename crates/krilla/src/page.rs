@@ -268,11 +268,12 @@ impl<'a> Page<'a> {
             // limited by the media box, in the same coordinates as the widget.
             let media = self.page_settings.media_box();
             let crop = self.page_settings.crop_box().unwrap_or(media);
-            let visible = media
-                .to_tsp()
-                .intersect(&crop.to_tsp())
-                .and_then(|area| area.intersect(&widget.rect().to_tsp()))
-                .is_some();
+            let visible = widget.style().visibility != crate::annotation::Visibility::Hidden
+                && media
+                    .to_tsp()
+                    .intersect(&crop.to_tsp())
+                    .and_then(|area| area.intersect(&widget.rect().to_tsp()))
+                    .is_some();
             self.sc
                 .validation_store()
                 .widgets

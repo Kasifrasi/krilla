@@ -39,16 +39,14 @@ fn circle(path: &mut PathBuilder, x: f32, y: f32, r: f32) {
 }
 
 pub(super) fn draw(
-    rect: Rect,
+    frame: Frame,
     radio: bool,
     checked: bool,
     sc: &mut SerializeContext,
     chunks: &mut ChunkContainer,
 ) -> KrillaResult<Stream> {
-    let (w, h) = (rect.width(), rect.height());
-    let bbox =
-        Rect::from_xywh(0.0, 0.0, w, h).ok_or(InvalidTextAppearance("invalid button bounds"))?;
-    let size = w.min(h);
+    let (w, h) = (frame.local.width(), frame.local.height());
+    let size = w.min(h) - 2.0 * frame.border_width();
     let (x, y) = ((w - size) * 0.5, (h - size) * 0.5);
     let mut path = PathBuilder::new();
     if radio {
@@ -84,12 +82,16 @@ pub(super) fn draw(
         .finish()
         .ok_or(InvalidTextAppearance("empty button outline"))?;
     let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
-    let mut surface = builder.surface_with_bbox(bbox);
+    let mut surface = builder.surface_with_bbox(frame.bounds);
+    frame.start(&mut surface, false);
     surface.set_fill(Some(Fill {
         rule: FillRule::EvenOdd,
         ..Default::default()
     }));
     surface.draw_path(&path);
+    frame.end(&mut surface);
     surface.finish();
-    Ok(builder.finish())
+    let mut stream = builder.finish();
+    stream.bbox = frame.bounds;
+    Ok(stream)
 }

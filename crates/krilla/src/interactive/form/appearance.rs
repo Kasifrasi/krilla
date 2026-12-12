@@ -1,6 +1,8 @@
 //! Automatic normal appearances for form widgets.
 
 mod comb;
+mod frame;
+use frame::Frame;
 mod style;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
@@ -84,7 +86,7 @@ impl FormField<Text> {
     fn draw_appearance(
         &self,
         style: TextWidgetStyle,
-        rect: Rect,
+        frame: Frame,
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
@@ -122,7 +124,7 @@ impl FormField<Text> {
         style.draw(
             content,
             self.kind.variable_text.text_alignment,
-            rect,
+            frame,
             sc,
             chunks,
         )
@@ -188,7 +190,7 @@ impl TextWidgetStyle {
         self,
         content: Content<'_>,
         alignment: TextAlignment,
-        rect: Rect,
+        frame: Frame,
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
@@ -200,20 +202,14 @@ impl TextWidgetStyle {
             fill,
             inset,
         } = self;
-        let (w, h) = (rect.width(), rect.height());
-        if !font_size.is_finite()
-            || font_size < 0.0
-            || !inset.is_finite()
-            || inset < 0.0
-            || w <= 2.0 * inset
-            || h <= 2.0 * inset
-        {
+        let bbox = frame.local;
+        let (w, h) = (bbox.width(), bbox.height());
+        if !font_size.is_finite() || font_size < 0.0 || !inset.is_finite() || inset < 0.0 {
             return Err(InvalidTextAppearance(
                 "invalid font size, inset or widget dimensions",
             ));
         }
-        let bbox =
-            Rect::from_xywh(0.0, 0.0, w, h).ok_or(InvalidTextAppearance("invalid bounds"))?;
+        let inset = inset.max(frame.border_width());
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
         let auto = font_size == 0.0;
@@ -310,16 +306,9 @@ impl TextWidgetStyle {
             runs.push((Point::from_xy(x, y), glyphs, line));
         }
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
-        let mut surface = builder.surface_with_bbox(bbox);
-        if button {
-            let mut background = PathBuilder::new();
-            background.push_rect(bbox);
-            surface.set_fill(Some(Fill {
-                paint: crate::color::rgb::Color::new(222, 229, 238).into(),
-                ..Fill::default()
-            }));
-            surface.draw_path(&background.finish().unwrap());
-        } else {
+        let mut surface = builder.surface_with_bbox(frame.bounds);
+        frame.start(&mut surface, button);
+        if !button {
             surface.start_variable_text();
         }
         surface.push_clip_path(&path, &FillRule::NonZero);
@@ -348,10 +337,11 @@ impl TextWidgetStyle {
         if !button {
             surface.end_variable_text();
         }
+        frame.end(&mut surface);
         surface.finish();
         let mut stream = builder.finish();
         // Ink outside the clip must not expand the Form XObject and rescale the widget.
-        stream.bbox = bbox;
+        stream.bbox = frame.bounds;
         Ok(stream)
     }
 }
@@ -470,7 +460,7 @@ pub(crate) fn prepare_widgets(
                 Automatic::Inherit => style::inherit(field)?,
                 style => style,
             };
-            let rect = widget.rect();
+            let frame = Frame::new(widget.rect(), widget.style())?;
             match (widget, style, field) {
                 (
                     WidgetAnnotationKind::Named(w),
@@ -480,7 +470,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::Caption(&caption),
                         TextAlignment::Center,
-                        rect,
+                        frame,
                         sc,
                         chunks,
                     )?);
@@ -489,7 +479,7 @@ pub(crate) fn prepare_widgets(
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Text(style),
                     FieldKind::Text(field),
-                ) => w.set_normal_stream(field.draw_appearance(*style, rect, sc, chunks)?),
+                ) => w.set_normal_stream(field.draw_appearance(*style, frame, sc, chunks)?),
                 (
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Text(style),
@@ -498,7 +488,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::List(&field.kind),
                         field.kind.variable_text.text_alignment,
-                        rect,
+                        frame,
                         sc,
                         chunks,
                     )?);
@@ -513,7 +503,7 @@ pub(crate) fn prepare_widgets(
                     w.set_normal_stream(style.draw(
                         Content::Text(text, false),
                         combo.variable_text.text_alignment,
-                        rect,
+                        frame,
                         sc,
                         chunks,
                     )?);
@@ -524,8 +514,8 @@ pub(crate) fn prepare_widgets(
                     FieldKind::Checkbox(_) | FieldKind::Radio(_),
                 ) => {
                     let radio = matches!(field, FieldKind::Radio(_));
-                    let off = toggle::draw(rect, radio, false, sc, chunks)?;
-                    let on = toggle::draw(rect, radio, true, sc, chunks)?;
+                    let off = toggle::draw(frame, radio, false, sc, chunks)?;
+                    let on = toggle::draw(frame, radio, true, sc, chunks)?;
                     w.set_normal_streams(off, on);
                 }
                 _ => return Err(InvalidTextAppearance("widget and field type do not match")),

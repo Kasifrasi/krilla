@@ -146,6 +146,8 @@ pub enum ValidationError {
     EmbeddedFile(EmbedError, Option<Location>),
     /// The PDF contains no tagging.
     MissingTagging,
+    /// A widget is hidden on screen or excluded from printing.
+    WidgetNotVisibleAndPrintable(Option<Location>),
     /// The PDF contains an annotation with a rollover or down appearance.
     AnnotationHasConditionalAppearance(Option<Location>),
     /// The PDF contains an action that can mutate the appearance of the document (e.g., multimedia
@@ -631,6 +633,7 @@ impl Archival {
                 | ValidationError::Transparency(_)
                 | ValidationError::ImageInterpolation(_)
                 | ValidationError::EmbeddedFile(EmbedError::Existence, _)
+                | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsDocumentJavaScript
@@ -680,6 +683,7 @@ impl Archival {
                 | ValidationError::RestrictedLicense(_)
                 | ValidationError::MissingDocumentDate
                 | ValidationError::ImageInterpolation(_)
+                | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsDocumentJavaScript
@@ -749,6 +753,7 @@ impl Archival {
                 | ValidationError::RestrictedLicense(_)
                 | ValidationError::MissingDocumentDate
                 | ValidationError::ImageInterpolation(_)
+                | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::EmbeddedPDF(_),
@@ -1302,6 +1307,7 @@ impl Accessibility {
                     EmbedError::Existence | EmbedError::MissingDate | EmbedError::MissingMimeType,
                     _,
                 )
+                | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsDocumentJavaScript
