@@ -7,6 +7,7 @@
 
 #[cfg(feature = "simple-text")]
 pub mod appearance;
+mod choices;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashSet};
@@ -38,67 +39,6 @@ pub(crate) struct AcroForm {
 }
 
 impl AcroForm {
-    // Check final selections once, before drawing any widgets. Fields with
-    // custom artwork or no widgets must obey the same rules.
-    pub(crate) fn validate_choices(&self) -> KrillaResult<()> {
-        use KrillaError::InvalidChoice;
-
-        fn check(
-            name: &str,
-            options: usize,
-            multiple: bool,
-            selected: &[usize],
-        ) -> KrillaResult<()> {
-            if !multiple && selected.len() > 1 {
-                return Err(InvalidChoice(format!(
-                    "{name:?} does not allow multiple selections"
-                )));
-            }
-            let mut seen = HashSet::new();
-            for &index in selected {
-                if index >= options {
-                    return Err(InvalidChoice(format!(
-                        "{name:?} has no option at index {index}"
-                    )));
-                }
-                if selected.len() > 1 && !seen.insert(index) {
-                    return Err(InvalidChoice(format!(
-                        "{name:?} repeats option index {index}"
-                    )));
-                }
-            }
-            Ok(())
-        }
-
-        fn visit(nodes: &[Node]) -> KrillaResult<()> {
-            for node in nodes {
-                match node {
-                    Node::Group(group) => visit(&group.fields)?,
-                    Node::Leaf(FieldKind::ListBox(field)) => {
-                        let list = &field.kind;
-                        let multiple = field.flags.contains(FieldFlags::MULTI_SELECT);
-                        for selected in [&list.value, &list.default_value] {
-                            check(&field.name, list.options.len(), multiple, selected)?;
-                        }
-                    }
-                    Node::Leaf(FieldKind::ComboBox(field)) => {
-                        let combo = &field.kind;
-                        for selected in [combo.value, combo.default_value] {
-                            check(&field.name, combo.options.len(), false, selected.as_slice())?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(())
-        }
-
-        if let Some(tree) = &self.field_tree {
-            visit(&tree.fields)?;
-        }
-        Ok(())
-    }
-
     // ISO 32000-1 §12.7.2, Table 218. /CO references terminal fields,
     // including fields without any widgets. Keep tree order unchanged.
     pub(crate) fn resolve_order(&mut self, sc: &mut SerializeContext) -> KrillaResult<Vec<Ref>> {
@@ -1119,6 +1059,7 @@ impl FormField<kind::ComboBox> {
     /// Keep in mind the caller has the responsibility of creating and
     /// applying the corresponding appearance stream.
     pub fn set_value(&mut self, value: Option<usize>) {
+        self.kind.custom_value = None;
         self.kind.value = value;
     }
 
@@ -1460,6 +1401,10 @@ pub mod kind {
     }
 
     impl ChoiceOption {
+        pub(super) fn label(&self) -> &str {
+            self.display_name.as_deref().unwrap_or(&self.value)
+        }
+
         /// Create a new choice option.
         pub fn new(value: String, display_name: Option<String>) -> Self {
             Self {
@@ -1480,6 +1425,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::listbox`](super::FormField::listbox).
     #[derive(Debug, Clone, Default)]
     pub struct ListBox {
+        pub(super) top_index: usize,
         pub(super) variable_text: VariableText,
         pub(super) value: Vec<usize>,
         pub(super) default_value: Vec<usize>,
@@ -1504,6 +1450,9 @@ pub mod kind {
             _: Self::PreSerializeData,
         ) {
             field.field_type(pdf_writer::types::FieldType::Choice);
+            if self.top_index != 0 {
+                field.choice_top_index(self.top_index as i32);
+            }
             field.choice_indices(self.value.iter().map(|i| *i as i32));
 
             let mut value = self.value.iter().map(|i| self.get_option_value(*i));
@@ -1532,6 +1481,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
+        pub(super) custom_value: Option<String>,
         pub(super) variable_text: VariableText,
         pub(super) value: Option<usize>,
         pub(super) default_value: Option<usize>,
@@ -1570,7 +1520,11 @@ pub mod kind {
                 field.choice_indices(self.value.map(|i| i as i32));
             }
 
-            let value = self.value.map(|i| self.get_option_value(i));
+            let value = self
+                .custom_value
+                .as_deref()
+                .map(TextStr)
+                .or_else(|| self.value.map(|i| self.get_option_value(i)));
             field.choice_value(value);
 
             let default_value = self.default_value.map(|i| self.get_option_value(i));
