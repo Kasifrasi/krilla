@@ -4,7 +4,7 @@ Design proposal for the [preparation checklist](TODO.md). No Rust API in this do
 
 ## Progress on the implementation branch
 
-The branch combines [automatic single-line appearances](../../crates/krilla/src/interactive/form/appearance.rs)
+The branch combines [automatic appearances](../../crates/krilla/src/interactive/form/appearance.rs)
 with embedded editing fonts and [form actions](../../tests/src/form/actions.rs).
 Automatic drawing requires the default `simple-text` feature. Script serialization
 and calculation order also compile without it. Krilla embeds trusted scripts
@@ -28,7 +28,7 @@ STORE=1 cargo test --locked --workspace
 python3 .github/validate_pdfs.py /path/to/verapdf
 ```
 
-Local verification with veraPDF 1.30.4 covered 57 positive PDFs and two
+Local verification with veraPDF 1.30.4 covered 58 positive PDFs and two
 intentional failures. CI uses the version pinned in the workflow.
 
 - Automatic appearances passed PDF/A-1a, 1b, 2a, 2b, 2u, 3a, 3b and 3u.
@@ -48,7 +48,7 @@ intentional failures. CI uses the version pinned in the workflow.
 
 Generate a fillable PDF with a validated quantity, a read-only subtotal and a formatted read-only total. On commit of quantity 3, a supporting reader should calculate 6 and 7, then display [7]. With scripting disabled, the original document must still show the supplied initial values.
 
-Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Start with automatic single-line text appearances, text field events and widget focus. Document scripts and opening actions are now available on the fork. Editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax remain separate proposals.
+Krilla already writes text fields, checkboxes, radio buttons, push buttons, list boxes, combo boxes and signature fields. Preserve their existing appearances, tagging, reset and submit behavior. Automatic drawing covers single-line and multiline text, checkboxes, radio buttons, push button captions, combo boxes and list boxes. Document scripts and opening actions are now available on the fork. Editing existing PDFs, XFA, signing, automatic formula evaluation and Typst syntax remain separate proposals.
 
 ## Reference behavior
 
@@ -93,7 +93,7 @@ document.set_field_tree(tree);
 document.set_calculation_order(vec!["subtotal".into(), "total".into()]);
 ```
 
-The fixture helper `js` calls `JavaScriptAction::new(source).unwrap()`. Production callers should propagate the error for scripts above 32,767 encoded bytes. Use typed optional script setters and matching with_* builders. Keep the existing public Action enum exhaustive for downstream users. Limit focus to scripts initially. Adding a general Action variant would also expose scripts on links and require a compatibility review. Store the order privately on AcroForm via Document so existing FieldTree { fields } literals keep compiling.
+The fixture helper `js` calls `JavaScriptAction::new(source).unwrap()`. Scripts above 32,767 encoded bytes use compressed UTF-16BE streams. Propagate construction errors for scripts beyond the supported stream length. Use typed optional script setters and matching with_* builders. Keep the existing public Action enum exhaustive for downstream users. Limit focus to scripts initially. Adding a general Action variant would also expose scripts on links and require a compatibility review. Store the order privately on AcroForm via Document so existing FieldTree { fields } literals keep compiling.
 
 ## Implementation sequence
 
@@ -129,7 +129,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 - [x] Run a pre-page pass using widget parent references to resolve the final text fields before serialize_pages writes the annotations. Capture each widget's rectangle and style at registration. Build its stream before annotation serialization and font finalization. Report unresolved widgets or missing fields as errors. Keep calculation-order resolution independent.
 - [x] Reuse the Stream and Surface path in forms_text_field, including start_variable_text and end_variable_text for /Tx marked content. Draw in local coordinates with a zero-origin /BBox sized to the widget. Apply the page transform only to /Rect. Clip to the inset area, balance graphics state, use font metrics for the baseline and measure shaped text for left, center and right alignment. Clip overflow at fixed size. Test empty, narrow and invalid rectangles.
 - [x] Write /AP /N as a Form XObject with resolvable local font resources. Keep /DA and AcroForm /DR valid for editing. Avoid /NeedAppearances true. An embedded subset used for static drawing cannot guarantee arbitrary future input. Use FormFont::Embedded for a separate, fully embedded editing font.
-- [ ] Keep multiline, comb and password fields on the explicit stream path until dedicated layout and masking tests exist. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
+- [x] Wrap multiline text at Unicode line breaks with shaped cluster fallback. Keep comb and password fields on the explicit stream path. Reject unsupported automatic modes. Never draw a password in clear text. Preserve existing button, choice and signature appearances.
 
 #### Acceptance tests for appearances
 
@@ -147,7 +147,7 @@ In PDFBox 3.0.8, [PDTextField.setValue](https://github.com/apache/pdfbox/blob/3.
 
 ### 3. Write scripts and separate the event owners
 
-- [x] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Defer stream support if large scripts cannot be handled in this patch and return a clear error for unsupported sizes.
+- [x] Implement one JavaScriptAction serializer. Preserve decoded text including Unicode, parentheses, backslashes and line endings. Test encoded length limits. Verify oversized scripts through PDFBox for all four action owners.
 - [x] In FormField::serialize_field write a single additional_actions dictionary only if a trigger exists. Keep field /V separate from /AA/V. Register ContainsAdditionalActions once per affected object with its location.
 - [x] In WidgetAnnotation serialization open one dictionary for both existing mouse press and new focus. Preserve Action::serialize error propagation. Clearing the last action must remove /AA. Test two widgets with different focus scripts on the same field.
 - [x] Land /K, /V, /F and /Fo together with tests. Expose /C only with step 4. Document that Krilla embeds supplied code and never evaluates it. Keep user-entered values separate from script source.
@@ -185,7 +185,7 @@ The application computes in integer cents and supplies initial values and format
 | Acrobat Reader | Pending | — | — | — | — |
 | Edge built-in viewer | Pending | — | — | — | — |
 | PDF.js 5.6.205 in Chromium 158, scripted events | Enabled | Raw 5, stored appearance [5] | 6 and 7, formatted [7]. Typing letters leaves 3 intact. | Raw 7 reloaded. Reopened display pending. | 110.00 to 110.01 persisted. Blank inputs cleared both results. |
-| Firefox PDF.js | Pending | — | — | — | — |
+| Firefox 153 PDF.js | Enabled | [5] | 6 and [7] | Financial fixture saved via PDF.js and reopened in Firefox | 25.20 to 25.21 updated 125.31 and 110.01. Both persisted. |
 
 Run each available setting separately and record unavailable controls. Inspect saved values independently of the visible text. Do not mark the reader matrix complete from structural tests.
 

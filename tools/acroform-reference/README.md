@@ -138,3 +138,28 @@ It does not drive the Firefox, Acrobat or Edge viewer UI.
 The two-stage funds request uses synthetic amounts, a decimal point and
 integer cents. It demonstrates the calculation order and blank handling.
 It is not a production currency parser or an end-to-end MyAutomationSuite test.
+
+### Optional Firefox viewer test
+
+Use the Playwright installation above and freshly generated trusted fixtures
+from `STORE=1 cargo test --locked --workspace`. Run from the repository root.
+
+```sh
+"$deps/node_modules/.bin/playwright" install firefox
+NODE_PATH="$deps/node_modules" node tools/acroform-reference/verify-firefox.cjs
+```
+
+The test drives the built-in Firefox viewer. It checks multiline text,
+checkboxes, radio buttons, combo and list selections, then edits a cost
+and waits for the calculated results. It saves through the viewer's internal
+PDF.js API and checks all three values in a new tab. The native save dialog
+and print preview still need manual testing.
+
+### Large scripts
+
+After generating the same fixtures, verify the decoded script contents for
+document, open, field and widget actions in ordinary PDF and PDF/A-4.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyScriptStreams.java store/snapshots/long_scripts*.pdf
+```
