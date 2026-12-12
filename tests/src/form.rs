@@ -771,3 +771,20 @@ fn automatic_push_button() {
         crate::write_snapshot_to_store("auto_push", &pdf);
     }
 }
+
+#[test]
+fn text_scrolling_is_independent_of_multiline() {
+    for (enabled, flags) in [(true, 1 << 12), (false, (1 << 12) | (1 << 23))] {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.start_page().finish();
+        let mut fields = FieldTree::new();
+        let mut field = FormField::text("notes".into())
+            .with_multiline(true)
+            .with_scrollable(false);
+        field.set_scrollable(enabled);
+        fields.push(field);
+        doc.set_field_tree(fields);
+        let pdf = doc.finish().unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains(&format!("/Ff {flags}\n")));
+    }
+}
