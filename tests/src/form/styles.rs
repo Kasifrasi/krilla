@@ -649,7 +649,6 @@ fn styled_calculation_uses_one_reference_and_an_explicit_editing_size() {
         "/AP ",
         "/AA ",
         "/C <<",
-        "/StructParent ",
     ] {
         assert!(object.contains(key), "{key} missing in {object}");
     }

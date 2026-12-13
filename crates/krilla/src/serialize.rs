@@ -936,7 +936,14 @@ impl SerializeContext {
             self.global_objects.forms.field_tree = tree;
         }
         let singles = self.global_objects.forms.single_widgets(&mut pages)?;
-        for (ref_, page) in pages {
+        for (ref_, mut page) in pages {
+            // Annotations reserve parent-tree keys before the caller can supply
+            // the tag tree. Drop unused keys before splitting off merged widgets.
+            if self.global_objects.tag_tree.is_none() {
+                for annotation in &mut page.annotations {
+                    annotation.struct_parent = None;
+                }
+            }
             page.serialize(self, chunk_container, ref_, &singles)?;
         }
 

@@ -1985,8 +1985,9 @@ pub mod kind {
     /// An option for a listbox or combobox.
     #[derive(Debug, Clone, Default)]
     pub struct ChoiceOption {
-        /// The export value of the option.
-        /// If display name is [`None`], this is used as the display name too.
+        /// The export value stored in `/V` or `/DV` when this option is selected
+        /// as the current or default value. It also serves as the label when
+        /// [`display_name`](Self::display_name) is [`None`].
         pub value: String,
         /// The user-facing name of the option.
         pub display_name: Option<String>,

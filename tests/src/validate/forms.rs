@@ -489,7 +489,7 @@ fn repeated_widgets_preserve_unaffected_profile() {
 fn annotation_references_are_unique_and_required() {
     use krilla::form::WidgetLayout;
     for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
-        let build = |count| {
+        let build = || {
             let mut doc = Document::new_with(settings_1());
             doc.set_widget_layout(layout);
             doc.start_page().finish();
@@ -501,6 +501,16 @@ fn annotation_references_are_unique_and_required() {
             let mut fields = FieldTree::new();
             fields.push(field);
             doc.set_field_tree(fields);
+            (doc, id)
+        };
+        let (doc, _) = build();
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Subtype /Widget"));
+        assert!(!text.contains("/StructParent "));
+
+        let tagged = |count| {
+            let (mut doc, id) = build();
             let mut group = TagGroup::new(Tag::Form);
             for _ in 0..count {
                 group.push(id);
@@ -510,7 +520,10 @@ fn annotation_references_are_unique_and_required() {
             doc.set_tag_tree(tags);
             doc
         };
-        build(1).finish().unwrap();
+        let pdf = tagged(1).finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/StructParent 0"));
+        assert!(text.contains("/ParentTree "));
         for (count, reason) in [
             (0, "missing annotation reference"),
             (2, "duplicate annotation reference"),
@@ -520,8 +533,8 @@ fn annotation_references_are_unique_and_required() {
                 annotation_index: 0,
                 reason,
             };
-            assert_eq!(build(count).finish().unwrap_err(), expected);
-            assert_eq!(build(count).finish_relaxed().unwrap_err(), expected);
+            assert_eq!(tagged(count).finish().unwrap_err(), expected);
+            assert_eq!(tagged(count).finish_relaxed().unwrap_err(), expected);
         }
     }
 }
