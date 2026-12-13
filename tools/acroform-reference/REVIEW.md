@@ -15,9 +15,9 @@ comparisons as independent verification. Never run untrusted PDF scripts.
 
 ## API and implementation review
 
-- Review exhaustive downstream matches on Action, BorderStyle, SubmissionFormat,
-  KrillaError and ValidationError. WidgetActions gained four page-event
-  fields. Use struct update syntax with Default for omitted entries. Decide
+- Review exhaustive downstream matches on Action, SubmissionFormat, FormFont,
+  Accessibility, KrillaError and ValidationError. BorderStyle and WidgetActions
+  are new relative to the fork base. Use struct update syntax with Default for omitted entries. Decide
   on the appropriate release boundary before publishing.
 - FieldGroup still accepts existing struct literals. Defaults are keyed by
   qualified group name. The closest /Ff replaces the entire inherited mask.
@@ -108,6 +108,41 @@ lists. With the two entries on the leaf, those public methods returned EUR
 and CHF. Poppler rendered both placements with the expected label in both
 files. For consumers relying on these accessors, set the two values on the
 leaf. Keep inheritance opt-in and avoid copying values to every child.
+
+## Manual review findings
+
+The following observations refer to `96cc140` compared with `b9351b2`.
+They are review items, independent of the passing workspace tests.
+
+| Priority | What to reproduce | Code and decision |
+| --- | --- | --- |
+| Medium | A radio group without widgets and with NoToggleToOff can have both V and DV equal to Off. Reproduced in PDF 1.7 and 2.0. | [validate_states](../../crates/krilla/src/interactive/form.rs) returns before checking the selection. Decide whether to reject this combination. See T226 and BT05. |
+| Medium | With the same script body, changing the catalog from a named script to an opening action can leave the file IDs unchanged. Changing only initial layer visibility does so too. | [ChunkContainer](../../crates/krilla/src/chunk_container.rs) hashes before writing the catalog. This ordering predates the branch. Review identity inputs separately from AcroForm conformance. |
+| Medium | The choice-label helper falls back to export strings when a simulated field returns the same selection in a different order than its indices. | [calculate_choice_labels](../../crates/krilla/src/interactive/form/selection.rs) compares positional pairs. Check inherited multi-select values with a duplicate-aware comparison. This result is from an isolated script probe, not a viewer test. |
+| Low | A hidden zero-size signature with explicit zero border width fails where the default border succeeds. Both widget layouts reproduce it. | [WidgetStyle](../../crates/krilla/src/interactive/annotation/style.rs) checks available space even for a zero-width border. See SG06. |
+| Review | The XFA namespace URI in the older table and its example differ by a trailing slash. | [xml](../../crates/krilla/src/interactive/form/rich_text.rs) uses the example spelling. Check T224.xmlns against consumers and the intended grammar. |
+
+### Fit with the existing crate
+
+The typed constructors, builder methods, version checks, serialization
+context and central validation follow the existing design. Keep the
+following moves separate from behavioral changes so reviewers can compare
+the output before and after each move.
+
+1. Existing directories with Rust submodules in the baseline generally use
+   `mod.rs`. The branch uses a sibling module file and directory for
+   interactive/{form,action,annotation}, form/appearance, text/cid and
+   document. This is valid Rust. Decide on consistency before moving files
+   and preserve public paths and both maps.
+2. Extract `kind` and `variable_text` from the large form module. Move
+   `prepare_fields` out of choices.rs into a private preflight module.
+   Review the order of ownership checks and expensive appearance work.
+3. Review the second script representation in WidgetAction and move shared
+   literal escaping closer to Action. Keep the Node fixture inside the
+   packaged crate but outside src when moving tests.
+4. Isolate the ordinary page font behavior in text/cid.rs in review.
+   License restrictions and full embedding can affect PDFs without forms.
+   Review PDF/UA-2 separately using the documented limits of Accessibility::UA2.
 
 ## Scope of further acceptance
 

@@ -2,6 +2,47 @@
 
 See the [ECMAScript checks](ECMASCRIPT.md) for mixed calculations, numeric helpers and saved appearances.
 
+## Reading the annotated requirements
+
+Start with [requirements.tsv](requirements.tsv) for the specification view,
+then join its comma-separated writer IDs to [writer.tsv](writer.tsv) for
+PDF objects, Rust declarations and test functions. Each row describes a
+single rule or closely related conditions in our own words. For example,
+follow `12.7.4.4`, `T231.I` to TX25 and inspect `ChoiceOption::ambiguous`
+alongside the linked selection tests. [REVIEW.md](REVIEW.md) records issues
+outside the key inventory, including limits on what a passing test proves.
+
+- The baseline is [PDF 1.7 §12.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=438).
+  The index includes all leaf subclauses and tables 218 to 251. Each
+  locator refers to that edition unless `pdf17` is a dash. A T prefix
+  identifies a table and the following suffix identifies a key, flag
+  or condition. Prose labels are local review handles. FDF and XFA are
+  explicit exclusions except for shared PDF features such as icon fit.
+- The second column is a navigation aid for [PDF 2.0](https://pdfa.org/resource/iso-32000-2/).
+  Corresponding tables 224 to 254 were cross-referenced using the
+  [Arlington table index](https://github.com/pdf-association/arlington-pdf-model/blob/cdc485e4238c55bbd6204f6fda31997245d54b71/Arlington-vs-ISO32K-Tables.xlsx).
+  It does not assert identical wording. Rows with a dash in `pdf17`
+  separately track [corrections and version-specific provisions](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html#127-forms).
+  An independent reading of the full 2020 text remains outstanding.
+  The older rich text tables have no one-to-one PDF 2.0 table match.
+- `reader` covers behavior after creation by a viewer, server, editor
+  or signer. `partial` includes caller obligations and deliberate subsets.
+  `check` flags unresolved review questions. A writer ID can be available
+  while a finer requirement remains partial. Counts describe different
+  units, never a percentage of ISO conformance.
+- Cross-cutting material such as §12.5 widgets, §12.6 events, external
+  references and tagging remains indexed by writer ID. This is a review of
+  AcroForm generation, not an inventory of every provision of those chapters.
+  The [profile notes](../../crates/krilla/src/configure/) address constrained
+  output separately. See [accessibility](ACCESSIBILITY.md) for user checks.
+
+Keep both maps in sync. The checker validates declaration names, unique
+addresses, the table crosswalk, and links to the regression suite. Preserve
+distinct locators for exceptions. Review the clause inventory digest only
+after comparing added and removed provisions. A declaration link is an
+entry point for review. It does not prove that the branch executes for every
+combination of flags or that all assertions cover every linked provision.
+
 ## Writer scope and evidence
 
 [writer.tsv](writer.tsv) maps behavior to ISO 32000 clauses, Arlington keys,
@@ -18,7 +59,7 @@ respectively. The references are starting points for review, including the
 [PDF 2.0 corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html).
 A lone clause identifies the cited provision, which may be version-specific.
 Use `Object.Key,OtherKey` for two keys of the same object. An asterisk is a
-literal Arlington array or dictionary entry. A dash means no applicable entry
+literal Arlington array or dictionary entry. Use `file.rs#name` for a declaration or `file.rs#Owner::method` for a method in a simple inherent impl. A dash means no applicable entry
 or no direct source or test link.
 
 | State | Meaning |
