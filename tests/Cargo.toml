@@ -12,7 +12,7 @@ visreg = ["krilla-macros/visreg", "dep:sitro"]
 
 [dependencies]
 krilla-svg = { workspace = true }
-krilla = { workspace = true, features = ["raster-images", "simple-text", "pdf"] }
+krilla = { workspace = true, features = ["raster-images", "simple-text", "pdf", "signature-policy"] }
 krilla-macros = { workspace = true }
 fontdb = { workspace = true }
 usvg = { workspace = true, features = ["fontdb"] }

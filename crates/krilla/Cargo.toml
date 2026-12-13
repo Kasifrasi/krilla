@@ -23,6 +23,8 @@ default = ["raster-images", "simple-text"]
 "simple-text" = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-linebreak", "dep:unicode-script"]
 # Allow for adding raster images to your document.
 "raster-images" = ["dep:png", "dep:zune-jpeg", "dep:gif", "dep:image-webp", "dep:imagesize", "dep:crc32fast"]
+# Compute SHA-2 digests of signature policy data in PDF 2.0 seed values.
+"signature-policy" = ["dep:sha2"]
 # Allow embedding pages from other PDF documents.
 "pdf" = ["dep:hayro-write"]
 
@@ -46,6 +48,7 @@ pdf-writer = { workspace = true }
 rayon = { workspace = true, optional = true }
 rustc-hash =  { workspace = true }
 harfrust = { workspace = true, optional = true }
+sha2 = { version = "0.10.9", default-features = false, optional = true }
 siphasher = { workspace = true }
 subsetter = { workspace = true }
 skrifa = { workspace = true }

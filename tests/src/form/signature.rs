@@ -671,3 +671,51 @@ fn hidden_signature_requires_a_zero_sized_rectangle() {
     let pdf = hidden(0., 0., None).unwrap();
     assert!(unsigned(&pdf).contains("/F 2\n"));
 }
+
+#[test]
+fn signature_policy_bytes_are_hashed_before_serialization() {
+    use krilla::form::seed::{PolicyHash, PolicyHashName, SignatureEncoding};
+    let seed = |algorithm, representation, bytes: &[u8]| {
+        SignatureSeed::new().with_signature_policy_bytes(
+            "1.2.3".into(),
+            vec!["1.2.3.4".into()],
+            algorithm,
+            representation,
+            bytes,
+        )
+    };
+    assert!(matches!(
+        seed(PolicyHash::Sha256, PolicyHashName::Digest, b""),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    assert!(seed(
+        PolicyHash::Sha256,
+        PolicyHashName::SubFilter(SignatureEncoding::Pkcs7Sha1),
+        b"abc"
+    )
+    .is_err());
+    // SHA-2 short-message known answers. The policy data itself is not a PDF entry.
+    let answers = [
+        (PolicyHash::Sha256, "SHA256", "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"),
+        (PolicyHash::Sha384, "SHA384", "CB00753F45A35E8BB5A03D699AC65007272C32AB0EDED1631A8B605A43FF5BED8086072BA1E7CC2358BAECA134C825A7"),
+        (PolicyHash::Sha512, "SHA512", "DDAF35A193617ABACC417349AE20413112E6FA4E89A97EA20A9EEEE64B55D39A2192992A274FC1A836BA3C23A3FEEBBD454D4423643CE80E2A9AC94FA54CA49F"),
+    ];
+    for (algorithm, name, digest) in answers {
+        for (representation, expected) in [
+            (PolicyHashName::Digest, name),
+            (
+                PolicyHashName::SubFilter(SignatureEncoding::Cades),
+                "ETSI.CAdES.detached",
+            ),
+        ] {
+            let seed = seed(algorithm, representation, b"abc").unwrap();
+            let field = signature().without_lock().with_seed(Some(seed));
+            let pdf = example(crate::settings_25(), WidgetLayout::Separate, field).unwrap();
+            let data = unsigned(&pdf);
+            assert!(data.contains(&format!("/SignaturePolicyHashAlgorithm /{expected}\n")));
+            assert!(data.contains(&format!("/SignaturePolicyHashValue <{digest}>")));
+            assert!(data.contains("/SignaturePolicyCommitmentType [(1.2.3.4)]"));
+            assert!(!data.contains("/SubFilter "));
+        }
+    }
+}

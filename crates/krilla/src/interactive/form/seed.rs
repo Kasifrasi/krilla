@@ -17,6 +17,19 @@ pub enum SignatureDigest {
     Ripemd160,
 }
 
+/// Hash algorithm for a PDF 2.0 signature policy. Independent of the
+/// [signature digest](SignatureDigest) chosen by the future signer.
+#[cfg(feature = "signature-policy")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyHash {
+    /// SHA-256.
+    Sha256,
+    /// SHA-384.
+    Sha384,
+    /// SHA-512.
+    Sha512,
+}
+
 /// Signature subfilters offered to the signing application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignatureEncoding {
@@ -32,6 +45,32 @@ pub enum SignatureEncoding {
     /// explicit [SignatureType]. For a timestamp on a regular signature,
     /// use [SignatureSeed::with_timestamp] instead.
     Rfc3161,
+}
+
+impl SignatureEncoding {
+    fn pdf_name(self) -> &'static str {
+        match self {
+            Self::Pkcs7 => "adbe.pkcs7.detached",
+            Self::Pkcs7Sha1 => "adbe.pkcs7.sha1",
+            Self::X509RsaSha1 => "adbe.x509.rsa_sha1",
+            Self::Cades => "ETSI.CAdES.detached",
+            Self::Rfc3161 => "ETSI.RFC3161",
+        }
+    }
+}
+
+/// Representation of `/SignaturePolicyHashAlgorithm` agreed with the signer.
+/// PDF 2.0 Table 238 references Table 260, in which several hash algorithms
+/// share a subfilter. Neither convention changes the bytes being hashed.
+#[cfg(feature = "signature-policy")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyHashName {
+    /// Write the digest name directly, such as `/SHA256`.
+    Digest,
+    /// Write a Table 260 subfilter name, as expected by the Arlington model.
+    /// The policy or the signer must separately identify the hash algorithm.
+    /// PDF 2.0 disallows the two deprecated SHA-1 encodings here.
+    SubFilter(SignatureEncoding),
 }
 
 /// Minimum seed dictionary capability of a signing application.
@@ -197,6 +236,51 @@ impl SignatureSeed {
         self
     }
 
+    /// Compute the hash of a PDF 2.0 signature policy and replace the
+    /// [policy and its commitments](Self::with_signature_policy).
+    ///
+    /// Supply exactly the octets defined by the policy specification for
+    /// CAdES `sigPolicyHash` (ETSI EN 319 122-1, §5.2.9). Apply any required
+    /// canonicalization first. The bytes are hashed verbatim and are neither
+    /// retained nor embedded. This does not sign the PDF.
+    ///
+    /// Choose the hash function and its [PDF representation](PolicyHashName)
+    /// independently. This choice does not modify the signer's seed preferences.
+    /// For other algorithm names or a digest computed by an external
+    /// provider, use [Self::with_hashed_signature_policy].
+    #[cfg(feature = "signature-policy")]
+    pub fn with_signature_policy_bytes(
+        self,
+        oid: String,
+        commitment_types: Vec<String>,
+        algorithm: PolicyHash,
+        representation: PolicyHashName,
+        policy: &[u8],
+    ) -> KrillaResult<Self> {
+        use sha2::{Digest, Sha256, Sha384, Sha512};
+
+        if policy.is_empty() {
+            return Err(KrillaError::InvalidWidget("empty signature policy data"));
+        }
+        let (name, digest) = match algorithm {
+            PolicyHash::Sha256 => ("SHA256", Sha256::digest(policy).to_vec()),
+            PolicyHash::Sha384 => ("SHA384", Sha384::digest(policy).to_vec()),
+            PolicyHash::Sha512 => ("SHA512", Sha512::digest(policy).to_vec()),
+        };
+        let name = match representation {
+            PolicyHashName::Digest => name,
+            PolicyHashName::SubFilter(
+                SignatureEncoding::Pkcs7Sha1 | SignatureEncoding::X509RsaSha1,
+            ) => {
+                return Err(KrillaError::InvalidWidget(
+                    "deprecated signature policy subfilter",
+                ));
+            }
+            PolicyHashName::SubFilter(encoding) => encoding.pdf_name(),
+        };
+        Ok(self.with_hashed_signature_policy(oid, commitment_types, name.into(), digest))
+    }
+
     /// Replace the [signature policy](Self::with_signature_policy) and include
     /// its precomputed digest (PDF 2.0, ISO 32000-2 Table 238).
     ///
@@ -205,7 +289,8 @@ impl SignatureSeed {
     /// signature subfilters for the spelling of algorithm names. Krilla writes
     /// the supplied name without inferring one from the signing preferences.
     /// Krilla checks byte lengths for the PDF digest names it recognizes.
-    /// The caller must compute the digest over the correct policy data.
+    /// The optional `signature-policy` feature also provides
+    /// `with_signature_policy_bytes` to compute SHA-2 digests in Krilla.
     pub fn with_hashed_signature_policy(
         mut self,
         oid: String,
@@ -412,13 +497,7 @@ impl SignatureSeed {
         if let Some((encodings, _)) = &self.encodings {
             seed.insert(Name(b"SubFilter"))
                 .array()
-                .items(encodings.iter().map(|s| match s {
-                    SignatureEncoding::Pkcs7 => Name(b"adbe.pkcs7.detached"),
-                    SignatureEncoding::Pkcs7Sha1 => Name(b"adbe.pkcs7.sha1"),
-                    SignatureEncoding::X509RsaSha1 => Name(b"adbe.x509.rsa_sha1"),
-                    SignatureEncoding::Cades => Name(b"ETSI.CAdES.detached"),
-                    SignatureEncoding::Rfc3161 => Name(b"ETSI.RFC3161"),
-                }));
+                .items(encodings.iter().map(|s| Name(s.pdf_name().as_bytes())));
         }
         if let Some((reasons, _)) = &self.reasons {
             seed.insert(Name(b"Reasons"))
