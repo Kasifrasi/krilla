@@ -2,6 +2,55 @@
 
 See the [ECMAScript checks](ECMASCRIPT.md) for mixed calculations, numeric helpers and saved appearances.
 
+## Writer scope and evidence
+
+[writer.tsv](writer.tsv) maps behavior to ISO 32000 clauses, Arlington keys,
+implementation files and existing Rust cases. Use the map to review **new
+AcroForm output**. It covers the field tree, values and appearances, widgets,
+actions and unsigned signature fields. Adjacent authoring options have AD IDs.
+Reader behavior, existing PDF updates, cryptographic operations and standalone
+data files are outside this review. A submit or import instruction stored in a
+PDF is still a writer feature.
+
+One row describes a behavior, sometimes across multiple field types. A single
+key such as Ff can participate in many rows. Clause pairs refer to 1.7 and 2.0
+respectively. The references are starting points for review, including the
+[PDF 2.0 corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html).
+A lone clause identifies the cited provision, which may be version-specific.
+Use `Object.Key,OtherKey` for two keys of the same object. An asterisk is a
+literal Arlington array or dictionary entry. A dash means no applicable entry
+or no direct source or test link.
+
+| State | Meaning |
+| --- | --- |
+| yes | The described writer behavior is available. |
+| partial | The assessment identifies a narrower supported subset. |
+| gap | A meaningful authoring option is unavailable. This need not make exported PDFs invalid. |
+| check | Interpretation or implementation needs independent review. |
+| omit | Deliberate scope boundary, alternative encoding or inapplicable entry. |
+
+From the repository root, run the offline consistency check with Python 3.
+For the optional independent comparison, point `--model` to a local
+[Arlington checkout](https://github.com/pdf-association/arlington-pdf-model/tree/cdc485e4238c55bbd6204f6fda31997245d54b71).
+The checker reads both TSV editions and compares their key union. The reviewed
+tables and selected cross-references are listed in the script. It does not
+evaluate Arlington predicates or claim to cover every sentence of ISO 32000.
+
+```sh
+python3 tools/acroform-reference/check-writer.py
+cargo test --locked --color never -p tests > writer-tests.log &&
+  python3 tools/acroform-reference/check-writer.py --log writer-tests.log --model /path/to/arlington-pdf-model
+```
+
+A test link denotes evidence for the stated behavior, sometimes only its
+supported subset. Only `--log` checks for a passing run. Supply a fresh log
+from the same revision. For new rules, reuse an existing assertion when
+possible. Add a case only for a distinct output or failure mode. If changing
+the inventory, inspect the model difference before updating the fingerprint.
+Treat [structural validation](STRUCTURE.md) and profile checks separately.
+
+## PDFBox reference
+
 Use Java 17+ and the [Apache PDFBox 3.0.8 standalone jar](https://pdfbox.apache.org/download).
 From the repository root, with the jar available in the working directory:
 
