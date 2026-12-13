@@ -223,6 +223,32 @@ fn long_values_use_streams_only_above_the_encoded_limit() {
 }
 
 #[test]
+fn archival_inline_values_use_the_encoded_byte_length() {
+    // Three UTF-8 bytes per character, but only two in the PDF string.
+    let value = "अ".repeat(10923);
+    let reset = "अ".repeat(16382);
+    let font = Font::new(NOTO_SANS.clone(), 0).unwrap();
+    let style = TextFieldStyle::new(font, FontSize::Auto).unwrap();
+    for (settings, field, has_rich_value) in [
+        (
+            crate::settings_19(),
+            FormField::text("notes".into()).with_value(Some(value.clone())),
+            false,
+        ),
+        (settings_7(), rich(&value), true),
+    ] {
+        let field = field
+            .with_text_style(&style)
+            .with_default_value(Some(reset.clone()));
+        let pdf = finish(settings, field, false).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(&format!("/V <FEFF{}>", "0905".repeat(10923))));
+        assert!(text.contains(&format!("/DV <FEFF{}>", "0905".repeat(16382))));
+        assert_eq!(text.contains("/RV <FEFF"), has_rich_value);
+    }
+}
+
+#[test]
 fn inherited_long_values_are_checked_and_written_once() {
     let grouped = |version_arg| {
         let mut doc = Document::new_with(version(version_arg));
@@ -330,6 +356,42 @@ fn rich_faces_sizes_and_baselines_match_the_widget() {
         ((origins[1].1 - origins[0].1).abs() - 4.).abs() < 0.001,
         "{ap}"
     );
+}
+
+#[test]
+fn rtl_alignment_uses_the_first_logical_span() {
+    let font = Font::new(crate::NOTO_SANS_ARABIC.clone(), 0).unwrap();
+    let style = TextFieldStyle::new(font, FontSize::Fixed(14.)).unwrap();
+    let normal = RichTextStyle::default();
+    let right = normal.with_paragraph_alignment(TextAlignment::Right);
+    // A paragraph-only difference must not interrupt Arabic joining.
+    // With different colors, the last logical span is painted first.
+    for (last, expected_runs) in [
+        (normal, 1),
+        (normal.with_color(rgb::Color::new(0, 0, 255)), 2),
+    ] {
+        let value = RichText::new().with_span("بب", right).with_span("ب", last);
+        let mut field = FormField::text("rtl".into())
+            .with_text_style(&style)
+            .with_rich_value(Some(value));
+        let mut doc = Document::new_with(settings_1());
+        let mut page = doc.start_page();
+        let widget = field.new_widget_styled(wh_to_rect(200., 30.));
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let origins: Vec<f32> = text
+            .lines()
+            .filter(|line| line.ends_with(" Tm"))
+            .map(|line| line.split_whitespace().nth(4).unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(origins.len(), expected_runs, "{origins:?}");
+        assert!(origins.iter().all(|x| *x > 150.), "{origins:?}");
+    }
 }
 
 #[test]

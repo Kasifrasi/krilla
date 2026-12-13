@@ -92,6 +92,8 @@ impl SignatureSeed {
     }
 
     /// Specify a signature handler by its PDF name, excluding the leading slash.
+    /// The caller must supply a handler name that follows ISO 32000 Annex E.
+    /// Krilla does not check the registration of developer prefixes.
     pub fn with_handler(mut self, handler: String, required: bool) -> Self {
         self.handler = Some((handler, required));
         self
@@ -221,6 +223,8 @@ impl SignatureSeed {
 
     /// Specify subject distinguished names (PDF 1.7 or later). Each attribute
     /// of every dictionary must match when the constraint is required.
+    /// Use attribute names such as `CN` or dotted-decimal OIDs such as `2.5.4.3`.
+    /// The caller is responsible for choosing recognized attribute identifiers.
     pub fn with_subject_names(
         mut self,
         names: Vec<BTreeMap<String, String>>,
@@ -232,6 +236,8 @@ impl SignatureSeed {
 
     /// Supply an ASCII credential enrollment URL. The default browser handler
     /// ignores the required bit. Only a custom handler (PDF 1.7+) can require it.
+    /// The caller must supply custom names in accordance with ISO 32000 Annex E.
+    /// Krilla does not check the registration of developer prefixes.
     pub fn with_certificate_url(
         mut self,
         url: String,
@@ -462,6 +468,14 @@ fn valid_oid(oid: &str) -> bool {
         })
 }
 
+fn valid_subject_attribute(key: &str) -> bool {
+    if key.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
+    } else {
+        valid_oid(key)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SignaturePolicy {
     oid: String,
@@ -539,11 +553,7 @@ impl CertificateSeed {
         if let Some((names, _)) = &self.names {
             if names.is_empty()
                 || names.iter().any(|name| {
-                    name.is_empty()
-                        || name.keys().any(|key| {
-                            key.is_empty()
-                                || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.')
-                        })
+                    name.is_empty() || name.keys().any(|key| !valid_subject_attribute(key))
                 })
             {
                 return Err(InvalidWidget("invalid certificate subject name"));

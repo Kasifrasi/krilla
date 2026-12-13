@@ -943,9 +943,11 @@ fn comb_and_password_appearances() {
         .map(|l| l.split_whitespace().nth(4).unwrap().parse().unwrap())
         .collect();
     assert_eq!(offsets.len(), 9);
+    // Six cells share the content box after the two-point inset on each side.
+    let cell = (180. - 4.) / 6.;
     for i in 0..3 {
-        assert!((offsets[i + 3] - offsets[i] - 30.0).abs() < 0.001);
-        assert!((offsets[i + 6] - offsets[i] - 90.0).abs() < 0.001);
+        assert!((offsets[i + 3] - offsets[i] - cell).abs() < 0.001);
+        assert!((offsets[i + 6] - offsets[i] - 3. * cell).abs() < 0.001);
     }
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("auto_comb_password", &pdf);

@@ -197,9 +197,15 @@ impl<'f> Layout<'f> {
             while styles.first().is_some_and(|s| s.end <= base + start) {
                 styles = &styles[1..];
             }
+            // Paragraph settings affect line placement, not shaping. Keep
+            // joining and ligatures intact across paragraph-only style changes.
             let style = styles
                 .first()
-                .map_or_else(RichTextStyle::default, |s| s.style);
+                .map_or_else(RichTextStyle::default, |s| RichTextStyle {
+                    alignment: None,
+                    paragraph: Default::default(),
+                    ..s.style
+                });
             let font = styles
                 .first()
                 .and_then(|s| s.font.as_ref())

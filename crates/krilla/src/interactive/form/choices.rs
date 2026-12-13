@@ -92,19 +92,21 @@ impl FormField<kind::ListBox> {
 }
 
 impl FormField<kind::ComboBox> {
-    /// Replace the selected index with free text. Requires [Self::set_edit].
+    /// Replace the selected index with free text. Free text requires [Self::set_edit].
+    /// Passing `None` clears the local value and allows inheritance.
     pub fn set_custom_value(&mut self, text: Option<String>) {
         self.kind.value = None;
         self.kind.custom_value = text;
     }
-    /// Replace the selected index with free text. Requires [Self::set_edit].
+    /// Set the [current free text](Self::set_custom_value).
     pub fn with_custom_value(mut self, text: Option<String>) -> Self {
         self.set_custom_value(text);
         self
     }
 
     /// Replace the reset selection with free text without changing the current
-    /// value. Requires [Self::set_edit]. Pass `None` to clear the reset value.
+    /// value. Free text requires [Self::set_edit]. Passing `None` clears the
+    /// local reset value, so a group default still applies if present.
     pub fn set_custom_default_value(&mut self, text: Option<String>) {
         self.kind.default_value = None;
         self.kind.custom_default_value = text;

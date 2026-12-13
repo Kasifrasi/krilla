@@ -242,7 +242,7 @@ fn signing_preferences_follow_pdf_versions() {
         )
     };
     let advisory = SignatureSeed::new()
-        .with_handler("Example.Handler".into(), false)
+        .with_handler("XXHandler".into(), false)
         .with_parser_version(SeedVersion::Pdf15, false)
         .with_encodings(vec![Encoding::Pkcs7], false);
     let pdf = build(PdfVersion::Pdf15, advisory.clone()).unwrap();
@@ -254,7 +254,7 @@ fn signing_preferences_follow_pdf_versions() {
         .split_once("endobj")
         .unwrap()
         .0;
-    assert!(seed.contains("/Filter /Example.Handler") && seed.contains("/V 1\n"));
+    assert!(seed.contains("/Filter /XXHandler") && seed.contains("/V 1\n"));
     assert!(!seed.contains("/Ff "));
     let timestamp = advisory
         .with_timestamp("https://example.org/tsa".into(), true)
@@ -272,7 +272,7 @@ fn signing_preferences_follow_pdf_versions() {
     assert!(data.contains("/TimeStamp <<") && data.contains("/URL (https://example.org/tsa)"));
     assert!(data.contains("/Ff 1\n") && data.contains("/LegalAttestation [(Confirmed)]"));
     let required = timestamp
-        .with_handler("Example.Handler".into(), true)
+        .with_handler("XXHandler".into(), true)
         .with_parser_version(SeedVersion::Pdf17, true)
         .with_legal_attestations(vec!["Confirmed".into()], true)
         .with_revocation_info(true, true);
@@ -305,10 +305,17 @@ fn certificate_preferences_are_independent_of_signing_preferences() {
         .with_subject_certificates(vec![vec![0x30, 3, 4, 1, 0x82]], true)
         .with_issuer_certificates(vec![vec![0x30, 3, 4, 1, 0x83]], false)
         .with_certificate_policies(vec!["1.2.3.4".into()], true)
-        .with_subject_names(vec![[("CN".into(), "Example".into())].into()], true)
+        .with_subject_names(
+            vec![[
+                ("CN".into(), "Example".into()),
+                ("2.5.4.10".into(), "Example Org".into()),
+            ]
+            .into()],
+            true,
+        )
         .with_certificate_url(
             "https://example.org/enroll".into(),
-            Some("Example.Enroll".into()),
+            Some("XXEnroll".into()),
             true,
         )
         .with_reasons(vec!["Reviewed".into()], true);
@@ -323,8 +330,9 @@ fn certificate_preferences_are_independent_of_signing_preferences() {
         "/OID [(1.2.3.4)]",
         "/SubjectDN [",
         "/CN (Example)",
+        "/2.5.4.10 (Example Org)",
         "/URL (https://example.org/enroll)",
-        "/URLType /Example.Enroll",
+        "/URLType /XXEnroll",
     ] {
         assert!(cert.contains(entry), "{entry} missing in {cert}");
     }
@@ -514,6 +522,13 @@ fn invalid_and_unavailable_seed_constraints_are_rejected() {
         crate::settings_1(),
         SignatureSeed::new().with_signature_policy("1.2.3".into(), vec![]),
     );
+    for key in ["1.40", "3.1", "2..5", "2.05.4", "1.2x", "."] {
+        bad(
+            crate::settings_25(),
+            SignatureSeed::new()
+                .with_subject_names(vec![[(key.into(), "Example".into())].into()], true),
+        );
+    }
     for seed in [
         SignatureSeed::new(),
         SignatureSeed::new().with_handler("bad\0name".into(), true),

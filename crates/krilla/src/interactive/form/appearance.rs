@@ -283,7 +283,7 @@ impl TextWidgetStyle {
         let lines = match content {
             Content::Comb(text, count) => {
                 let characters = layout::comb_cells(text);
-                cells = Some(comb::layout(count, characters.len(), alignment, bbox)?);
+                cells = Some(comb::layout(count, characters.len(), alignment, clip)?);
                 characters.into_iter().map(|s| layout.shape(s)).collect()
             }
             Content::List(list) => {
@@ -356,7 +356,9 @@ impl TextWidgetStyle {
                         0.,
                         clip.width(),
                         i as f32 * line_height,
-                        line[0].style.alignment,
+                        // Paragraph properties belong to the first logical
+                        // span, which can be painted last in an RTL line.
+                        layout.span_at(0).and_then(|span| span.style.alignment),
                     )
                 };
                 let x = inset
