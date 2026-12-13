@@ -407,12 +407,27 @@ impl From<LinkAction> for Action {
 
 impl LinkAction {
     /// Create a new link action that will open a URI when clicked.
+    ///
+    /// Absolute and relative references are accepted. Supply an ASCII host
+    /// and escape reserved delimiters used as data. Krilla preserves existing
+    /// escapes and percent-encodes spaces, control bytes and non-ASCII UTF-8 bytes.
     pub fn new(uri: String) -> Self {
-        Self { uri }
+        // ISO 32000-1, Table 206 requires 7-bit ASCII. A URI action can
+        // also be a relative reference, unlike a SubmitForm URL file spec.
+        if uri.bytes().all(|b| b.is_ascii_graphic()) {
+            return Self { uri };
+        }
+        let mut encoded = String::with_capacity(uri.len());
+        for b in uri.bytes() {
+            if b.is_ascii_graphic() {
+                encoded.push(b as char);
+            } else {
+                push_percent_encoded(&mut encoded, b);
+            }
+        }
+        Self { uri: encoded }
     }
-}
 
-impl LinkAction {
     fn serialize(&self, action: &mut pdf_writer::writers::Action) {
         action
             .action_type(ActionType::Uri)
@@ -456,6 +471,8 @@ pub struct SubmitFormAction {
     /// Absolute URL for the reader. Supply an ASCII host and escape reserved
     /// delimiters within data. Export preserves existing percent escapes and
     /// encodes spaces and non-ASCII path and query text as UTF-8 bytes.
+    /// Fragments and bracketed IP literals in submission URLs require PDF
+    /// 2.0. Use %23 for a literal number sign in data in any PDF version.
     pub url: String,
     /// Which fields to submit.
     pub fields: ActionFieldFilter,
@@ -495,7 +512,20 @@ impl SubmitFormAction {
         use crate::configure::PdfVersion;
         use KrillaError::InvalidSubmitForm;
 
-        let url = encode_url(&self.url).map_err(InvalidSubmitForm)?;
+        let mut url = encode_url(&self.url).map_err(InvalidSubmitForm)?;
+        if version < PdfVersion::Pdf20 {
+            // ISO 32000-1, 7.11.5 uses RFC 1738. Escaping a fragment
+            // separator or IP delimiters as data would change the target.
+            // encode_url already escaped any brackets outside the authority.
+            if url.contains(['#', '[', ']']) {
+                return Err(InvalidSubmitForm(
+                    "fragments and IP literals in submission URLs require PDF 2.0",
+                ));
+            }
+            if url.contains('~') {
+                url = url.replace('~', "%7E");
+            }
+        }
         let (mut flags, options) = self.format.flags();
         if flags.contains(FormActionFlags::EMBED_FORM) && version < PdfVersion::Pdf15 {
             return Err(InvalidSubmitForm("EmbedForm requires PDF 1.5"));
@@ -526,7 +556,7 @@ impl SubmitFormAction {
     }
 }
 
-// ISO 32000-1 §7.11.5 requires an ASCII URL. Preserve URI separators
+// Encode generic ASCII URLs following RFC 3986. Preserve URI separators
 // and existing escapes so that e.g. %2F does not turn into a path separator.
 pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
     let (scheme, rest) = url.split_once(':').ok_or("expected an absolute URL")?;
@@ -567,13 +597,17 @@ pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
         if i < path_start || url_char(c) || b":/?#@%".contains(&c) {
             encoded.push(c as char);
         } else {
-            const HEX: &[u8] = b"0123456789ABCDEF";
-            encoded.push('%');
-            encoded.push(HEX[(c >> 4) as usize] as char);
-            encoded.push(HEX[(c & 15) as usize] as char);
+            push_percent_encoded(&mut encoded, c);
         }
     }
     Ok(encoded)
+}
+
+fn push_percent_encoded(encoded: &mut String, byte: u8) {
+    const HEX: &[u8] = b"0123456789ABCDEF";
+    encoded.push('%');
+    encoded.push(HEX[(byte >> 4) as usize] as char);
+    encoded.push(HEX[(byte & 15) as usize] as char);
 }
 
 // RFC 3986 §§2.2–2.3, unreserved characters and sub-delimiters.
@@ -640,13 +674,16 @@ impl From<SubmitFormAction> for Action {
 /// regardless of this filter.
 #[derive(Debug, Clone, Default, Hash, Eq, PartialEq)]
 pub enum ActionFieldFilter {
-    /// Target all fields in the document. Convenience variant for an empty [`ActionFieldFilter::Exclude`] variant.
+    /// Omit the `/Fields` entry to target all eligible fields. For FDF submission,
+    /// omitting this entry also excludes pushbuttons.
     #[default]
     All,
     /// Target only the fields with the given fully qualified names.
     /// An empty list selects no fields.
     Include(Vec<String>),
     /// Target all fields in the document except the ones with the given fully qualified names.
+    /// Even an empty list writes `/Fields []`, so the FDF rule for an omitted
+    /// list does not apply.
     Exclude(Vec<String>),
 }
 

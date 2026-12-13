@@ -194,6 +194,22 @@ fn submit_urls_and_options_are_checked_at_export() {
     for url in [
         "https://[::1]:8080/a",
         "https://[v1.future]/",
+        "https://example.invalid/path#fragment",
+    ] {
+        let action = SubmitFormAction::new(url.into());
+        assert!(matches!(
+            export(crate::settings_1(), action.clone()),
+            Err(KrillaError::InvalidSubmitForm(_))
+        ));
+        export(crate::settings_25(), action).unwrap();
+    }
+    for (settings, tilde) in [(crate::settings_1(), "%7E"), (crate::settings_25(), "~")] {
+        let action = SubmitFormAction::new("https://example.invalid/~p%23?q=~".into());
+        let pdf = export(settings, action).unwrap();
+        assert!(String::from_utf8_lossy(&pdf)
+            .contains(&format!("https://example.invalid/{tilde}p%23?q={tilde}")));
+    }
+    for url in [
         "https://a:b@example.invalid/",
         "mailto:a@example.invalid",
         "file:///tmp/test",
@@ -201,7 +217,7 @@ fn submit_urls_and_options_are_checked_at_export() {
         export(crate::settings_1(), SubmitFormAction::new(url.into())).unwrap();
     }
     let pdf = export(
-        crate::settings_1(),
+        crate::settings_25(),
         SubmitFormAction::new("https://[::1]/a[b]?x[]=1#[]".into()),
     )
     .unwrap();

@@ -121,6 +121,10 @@ impl LayerPolicy {
 pub(crate) struct WidgetLayers(BTreeMap<String, (Ref, bool)>);
 
 impl WidgetLayers {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn write_groups(&self, chunk: &mut pdf_writer::Chunk) {
         for (name, &(id, _)) in &self.0 {
             let mut group = chunk.indirect(id).dict();
