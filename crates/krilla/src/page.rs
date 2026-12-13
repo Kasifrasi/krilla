@@ -442,35 +442,91 @@ pub(crate) struct InternalPage {
     pub annotations: Vec<Annotation>,
 }
 
+fn page_stream(
+    mut stream: Stream,
+    sc: &mut SerializeContext,
+) -> (Ref, ResourceDictionary, Deferred<Chunk>) {
+    for validation_error in stream.validation_errors {
+        sc.register_validation_error(validation_error)
+    }
+    let stream_ref = sc.new_ref();
+    let serialize_settings = sc.serialize_settings().clone();
+    let stream_resources = std::mem::take(&mut stream.resource_dictionary);
+    let mut chunk = sc.new_chunk();
+    let stream_chunk = Deferred::new(move || {
+        let page_stream =
+            FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
+                .finish(&serialize_settings.clone());
+        let mut stream = chunk.stream(stream_ref, page_stream.encoded_data());
+        page_stream.write_filters(stream.deref_mut());
+        stream.finish();
+        chunk
+    });
+    (stream_ref, stream_resources, stream_chunk)
+}
+
+// A template is a page dictionary with a different type and no parent.
+// pdf-writer's Page writer always inserts /Type /Page.
+impl crate::resource::ResourcesExt for pdf_writer::Dict<'_> {
+    fn resources(&mut self) -> pdf_writer::writers::Resources<'_> {
+        self.insert(pdf_writer::Name(b"Resources")).start()
+    }
+
+    fn set_resources(&mut self, resources_ref: Ref) {
+        self.pair(pdf_writer::Name(b"Resources"), resources_ref);
+    }
+}
+
+pub(crate) fn write_page_template(
+    sc: &mut SerializeContext,
+    chunks: &mut ChunkContainer,
+    size: Size,
+    draw: impl FnOnce(&mut Surface<'_>),
+) -> Ref {
+    use pdf_writer::Name;
+
+    // Templates live outside the page tree and cannot own page identifiers.
+    let builder = ContentBuilder::new(page_root_transform(size.height()), false, sc);
+    let mut stream = Stream::empty();
+    let mut surface = Surface::new(
+        sc,
+        chunks,
+        builder,
+        Transform::identity(),
+        None,
+        Box::new(|content, _| stream = content),
+    );
+    draw(&mut surface);
+    surface.finish();
+
+    let (contents, resources, stream_chunk) = page_stream(stream, sc);
+    chunks.streams.pages.push(stream_chunk);
+    let id = sc.new_ref();
+    let mut template = chunks.non_stream.pages.indirect(id).dict();
+    template.pair(Name(b"Type"), Name(b"Template"));
+    template.pair(
+        Name(b"MediaBox"),
+        pdf_writer::Rect::new(0.0, 0.0, size.width(), size.height()),
+    );
+    template.pair(Name(b"Contents"), contents);
+    resources.to_pdf_resources(
+        &mut template,
+        sc,
+        &mut chunks.non_stream.resource_dictionaries,
+    );
+    id
+}
+
 impl InternalPage {
     pub(crate) fn new(
-        mut stream: Stream,
+        stream: Stream,
         sc: &mut SerializeContext,
         annotations: Vec<Annotation>,
         struct_parent: Option<i32>,
         page_settings: PageSettings,
         page_index: usize,
     ) -> Self {
-        for validation_error in stream.validation_errors {
-            sc.register_validation_error(validation_error)
-        }
-
-        let stream_ref = sc.new_ref();
-        let serialize_settings = sc.serialize_settings().clone();
-        let stream_resources = std::mem::take(&mut stream.resource_dictionary);
-        let mut chunk = sc.new_chunk();
-
-        let stream_chunk = Deferred::new(move || {
-            let page_stream =
-                FilterStreamBuilder::new_from_content_stream(&stream.content, &serialize_settings)
-                    .finish(&serialize_settings.clone());
-
-            let mut stream = chunk.stream(stream_ref, page_stream.encoded_data());
-            page_stream.write_filters(stream.deref_mut());
-
-            stream.finish();
-            chunk
-        });
+        let (stream_ref, stream_resources, stream_chunk) = page_stream(stream, sc);
 
         Self {
             stream_resources,

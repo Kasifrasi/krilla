@@ -1,11 +1,13 @@
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, Settings, XmpWriter};
 
 use crate::action::JavaScriptAction;
 use crate::configure::{PdfVersion, ValidationError};
-use crate::document::{DocumentEvent, DocumentRequirement};
+use crate::document::{
+    name_tree_key, DocumentEvent, DocumentRequirement, RequirementHandler, RequirementOptions,
+};
 use crate::error::{KrillaError, KrillaResult};
 use crate::interchange::metadata::Metadata;
 use crate::metadata::PageLayout;
@@ -17,9 +19,11 @@ type DChunk = Deferred<Chunk>;
 /// Collects all chunks that we create while building
 /// the PDF and then writes them out in an orderly manner.
 pub(crate) struct ChunkContainer {
+    pub(crate) named_pages: BTreeMap<Vec<u8>, Ref>,
+    pub(crate) page_templates: BTreeMap<Vec<u8>, Ref>,
     pub(crate) document_scripts: BTreeMap<Vec<u8>, JavaScriptAction>,
     pub(crate) open_action: Option<JavaScriptAction>,
-    pub(crate) requirements: BTreeSet<DocumentRequirement>,
+    pub(crate) requirements: BTreeMap<DocumentRequirement, RequirementOptions>,
     pub(crate) document_actions: BTreeMap<DocumentEvent, JavaScriptAction>,
     pub(crate) streams: StreamChunks,
     pub(crate) mixed: MixedChunks,
@@ -72,8 +76,10 @@ impl ChunkContainer {
     pub(crate) fn new(sc: &SerializeContext) -> Self {
         Self {
             document_scripts: BTreeMap::new(),
+            named_pages: BTreeMap::new(),
+            page_templates: BTreeMap::new(),
             open_action: None,
-            requirements: BTreeSet::new(),
+            requirements: BTreeMap::new(),
             document_actions: BTreeMap::new(),
             streams: StreamChunks {
                 scripts: sc.new_chunk(),
@@ -246,7 +252,8 @@ impl ChunkContainer {
             sc.register_validation_error(ValidationError::ContainsDocumentRequirements);
             let id = remapped_ref.bump();
             let mut array = pdf.indirect(id).array();
-            for requirement in self.requirements {
+            let output_version = sc.serialize_settings().pdf_version();
+            for (requirement, options) in self.requirements {
                 let (version, name) = match requirement {
                     DocumentRequirement::EnableJavaScripts => {
                         (PdfVersion::Pdf17, Name(b"EnableJavaScripts"))
@@ -255,14 +262,58 @@ impl ChunkContainer {
                         (PdfVersion::Pdf20, Name(b"AcroFormInteract"))
                     }
                 };
-                if sc.serialize_settings().pdf_version() < version {
+                if output_version < version {
                     return Err(KrillaError::UnsupportedRequirement(requirement));
                 }
-                array
-                    .push()
-                    .dict()
-                    .pair(Name(b"Type"), Name(b"Requirement"))
+                // ISO 32000-1, 12.10.1 explicitly forbids RH in PDF 1.7.
+                if output_version < PdfVersion::Pdf20 && options != RequirementOptions::default() {
+                    return Err(KrillaError::InvalidRequirement(
+                        "version, penalty and handlers require PDF 2.0",
+                    ));
+                }
+                let mut dict = array.push().dict();
+                dict.pair(Name(b"Type"), Name(b"Requirement"))
                     .pair(Name(b"S"), name);
+                if let Some(version) = options.version {
+                    let name = match version {
+                        PdfVersion::Pdf14 => Name(b"1.4"),
+                        PdfVersion::Pdf15 => Name(b"1.5"),
+                        PdfVersion::Pdf16 => Name(b"1.6"),
+                        PdfVersion::Pdf17 => Name(b"1.7"),
+                        PdfVersion::Pdf20 => Name(b"2.0"),
+                    };
+                    dict.pair(Name(b"V"), name);
+                }
+                if let Some(penalty) = options.penalty {
+                    if penalty > 100 {
+                        return Err(KrillaError::InvalidRequirement(
+                            "penalty must be between 0 and 100",
+                        ));
+                    }
+                    dict.pair(Name(b"Penalty"), i32::from(penalty));
+                }
+                if !options.handlers.is_empty() {
+                    let mut handlers = dict.insert(Name(b"RH")).array();
+                    for handler in options.handlers {
+                        let mut entry = handlers.push().dict();
+                        entry.pair(Name(b"Type"), Name(b"ReqHandler"));
+                        match handler {
+                            RequirementHandler::NoOp => {
+                                entry.pair(Name(b"S"), Name(b"NoOp"));
+                            }
+                            RequirementHandler::JavaScript(name) => {
+                                let key = name_tree_key(&name)
+                                    .filter(|key| self.document_scripts.contains_key(key))
+                                    .ok_or(KrillaError::InvalidRequirement(
+                                        "handler must name a registered document script",
+                                    ))?;
+                                entry
+                                    .pair(Name(b"S"), Name(b"JS"))
+                                    .pair(Name(b"Script"), Str(&key));
+                            }
+                        }
+                    }
+                }
             }
             Some(id)
         };
@@ -398,7 +449,12 @@ impl ChunkContainer {
         let write_embedded_files = self.non_stream.embedded_files.len() != 0
             || validators.requires_embedded_files_when_empty();
 
-        if !named_destinations.is_empty() || write_embedded_files || !scripts.is_empty() {
+        if !named_destinations.is_empty()
+            || write_embedded_files
+            || !scripts.is_empty()
+            || !self.named_pages.is_empty()
+            || !self.page_templates.is_empty()
+        {
             // Cannot use pdf-writer API here because it requires Ref's, while
             // we write our destinations directly into the array.
             let mut names = catalog.names();
@@ -426,6 +482,22 @@ impl ChunkContainer {
 
                 dest_name_entries.finish();
                 dest_name_tree.finish();
+            }
+
+            if !self.named_pages.is_empty() {
+                let mut tree = names.pages();
+                let mut entries = tree.names();
+                for (key, id) in &self.named_pages {
+                    entries.insert(Str(key), remapper[id]);
+                }
+            }
+
+            if !self.page_templates.is_empty() {
+                let mut tree = names.templates();
+                let mut entries = tree.names();
+                for (key, id) in &self.page_templates {
+                    entries.insert(Str(key), remapper[id]);
+                }
             }
 
             if !scripts.is_empty() {
