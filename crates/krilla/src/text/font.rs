@@ -387,6 +387,9 @@ impl Deref for YokeData {
 pub(crate) struct FontInfo {
     index: u32,
     checksum: u32,
+    // Permission checks must survive a stale checksum adjustment. The same
+    // fsType can have different meanings in different OS/2 versions.
+    embedding: Option<(u16, u16)>,
     data_len: usize,
     // `location` is derived from `var_coords`, but we need to store `var_coords` it explicitly
     // so we can later pass it to the subsetter.
@@ -503,6 +506,9 @@ impl FontInfo {
             index,
             data_len,
             checksum,
+            embedding: os_2
+                .as_ref()
+                .map(|table| (table.version(), table.fs_type())),
             var_coords: var_coords
                 .iter()
                 .map(|v| (v.0, FiniteF32::new(v.1).unwrap_or_default()))
