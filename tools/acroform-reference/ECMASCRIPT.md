@@ -174,5 +174,19 @@ In Firefox 153 the PDF.js saveDocument call during an active edit stored
 00:00 but retained the 09:05 appearance. Moving focus first produced 00:00
 in both places. Compare the viewer's own save command and print workflow
 in Acrobat Reader and PDFium. Keep this failure separate from the exporter
-tests. Next, exercise change/changeEx and currentValueIndices with editable
-choices (J19 and J23) and compare reset and recalculation (J18).
+tests.
+
+## Selection, document methods and combined actions
+
+The [choice event tests](CHOICE_EVENTS.md) cover J19 and J23. Check the
+reported selection as well as /I and /V after a save. The [reset tests](RESETS.md)
+cover J09, J17 and J18 and exercise document functions, formatting and field
+access. Both reports distinguish successful edits from observed viewer limits.
+Use [the viewer checks](VIEWER_CHECKS.md) for all 13 copies of one field.
+
+A sequence created with `Action::then` preserves order. One subsequent action
+uses a dictionary and several use an array. A scripted group reset in a chain
+goes through the same resolution as a standalone action. Script payloads can
+still use streams. Check the PDF profile against every member of the sequence.
+Widget page events PO, PC, PV and PI are distinct from page open and close.
+See [review notes](REVIEW.md) for remaining acceptance work.

@@ -7,6 +7,7 @@
 
 #[cfg(feature = "simple-text")]
 pub mod appearance;
+mod buttons;
 mod choices;
 mod defaults;
 pub use defaults::{FieldGroupDefaults, GroupFieldType};
@@ -58,6 +59,7 @@ pub(crate) struct AcroForm {
     default_alignment: Option<TextAlignment>,
     #[cfg(feature = "simple-text")]
     pub(crate) fallback_fonts: Vec<crate::text::Font>,
+    has_signature_field: bool,
     pub(crate) strict_appearances: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
@@ -69,14 +71,14 @@ pub(crate) struct AcroForm {
 
 // A document can interleave imported pages and native pages. Keep the actual
 // widget here instead of indexing the native page vector by document page.
-type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a WidgetAnnotationKind)>;
+type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a mut WidgetAnnotationKind)>;
 
 impl AcroForm {
     // Resolve only after all pages are complete. A later page can add another
     // widget for the same field, making the merged representation invalid.
     pub(crate) fn single_widgets(
-        &self,
-        pages: &[(Ref, crate::page::InternalPage)],
+        &mut self,
+        pages: &mut [(Ref, crate::page::InternalPage)],
     ) -> KrillaResult<HashMap<AnnotationIdentifier, Ref>> {
         use crate::annotation::AnnotationType;
         use KrillaError::InvalidWidget;
@@ -85,8 +87,8 @@ impl AcroForm {
         // checks as automatic ones, even without the simple-text feature.
         let mut pending = HashMap::new();
         for (_, page) in pages {
-            for (index, annotation) in page.annotations.iter().enumerate() {
-                let AnnotationType::Widget(widget) = &annotation.annotation_type else {
+            for (index, annotation) in page.annotations.iter_mut().enumerate() {
+                let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
                     continue;
                 };
                 let parent = match widget {
@@ -105,50 +107,57 @@ impl AcroForm {
         }
 
         fn collect(
-            nodes: &[Node],
-            form: &AcroForm,
+            nodes: &mut [Node],
+            layout: WidgetLayout,
+            strict: bool,
             pending: &mut PendingWidgets<'_>,
             singles: &mut HashMap<AnnotationIdentifier, Ref>,
         ) -> KrillaResult<()> {
             for node in nodes {
                 match node {
-                    Node::Group(group) => collect(&group.fields, form, pending, singles)?,
-                    Node::Leaf(field) => {
-                        let layout = form.widget_layout;
-                        let strict = form.strict_appearances;
-                        match field {
-                            FieldKind::Text(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::PushButton(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                            FieldKind::Checkbox(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                            FieldKind::Radio(f) => {
-                                f.validate_states(pending)?;
-                                f.resolve_widgets(layout, pending, singles, false)?;
-                            }
-                            FieldKind::ListBox(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::ComboBox(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::Signature(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                        }
+                    Node::Group(group) => {
+                        collect(&mut group.fields, layout, strict, pending, singles)?
                     }
+                    Node::Leaf(field) => match field {
+                        FieldKind::Text(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::PushButton(f) => {
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                        FieldKind::Checkbox(f) => {
+                            f.prepare_states(pending)?;
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                        FieldKind::Radio(f) => {
+                            f.validate_states(pending)?;
+                            f.prepare_exports(pending)?;
+                            f.resolve_widgets(layout, pending, singles, false)?;
+                        }
+                        FieldKind::ListBox(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::ComboBox(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::Signature(f) => {
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                    },
                 }
             }
             Ok(())
         }
 
         let mut singles = HashMap::new();
-        if let Some(tree) = &self.field_tree {
-            collect(&tree.fields, self, &mut pending, &mut singles)?;
+        if let Some(tree) = &mut self.field_tree {
+            collect(
+                &mut tree.fields,
+                self.widget_layout,
+                self.strict_appearances,
+                &mut pending,
+                &mut singles,
+            )?;
         }
         if !pending.is_empty() {
             return Err(InvalidWidget("widget has no field in the field tree"));
@@ -220,6 +229,7 @@ impl AcroForm {
             sc,
             chunk_container,
             rd_builder: &mut self.rd_builder,
+            has_signature_field: &mut self.has_signature_field,
         });
     }
 
@@ -241,6 +251,12 @@ impl AcroForm {
                 .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
+        }
+
+        // ISO 32000-1, Table 219 counts unsigned signature fields too.
+        // No signature bytes have been written, so leave AppendOnly clear.
+        if self.has_signature_field {
+            form.sig_flags(pdf_writer::types::SigFlags::SIGNATURES_EXIST);
         }
 
         if !order.is_empty() {
@@ -276,6 +292,7 @@ impl Default for AcroForm {
             default_alignment: None,
             #[cfg(feature = "simple-text")]
             fallback_fonts: Vec::new(),
+            has_signature_field: false,
             strict_appearances: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
@@ -477,7 +494,10 @@ impl FieldKind {
             Self::Text(f) => f.serialize_field(sc, chunk_container, parent_ref),
             Self::ListBox(f) => f.serialize_field(sc, chunk_container, parent_ref),
             Self::ComboBox(f) => f.serialize_field(sc, chunk_container, parent_ref),
-            Self::Signature(f) => f.serialize_field(sc, chunk_container, parent_ref),
+            Self::Signature(f) => {
+                f.kind.validate(sc)?;
+                f.serialize_field(sc, chunk_container, parent_ref)
+            }
         }
     }
 }
@@ -727,7 +747,7 @@ impl FormField<kind::Checkbox> {
         Self {
             name,
             kind: Checkbox {
-                checked,
+                checked: checked.then_some(0),
                 ..Default::default()
             },
             ..Default::default()
@@ -736,7 +756,7 @@ impl FormField<kind::Checkbox> {
 
     /// Set whether the checkbox is checked by default.
     pub fn set_default_checked(&mut self, checked: Option<bool>) {
-        self.kind.default_checked = checked;
+        self.kind.default_checked = checked.unwrap_or(false).then_some(0);
     }
 
     /// Set whether the checkbox is checked by default.
@@ -759,7 +779,7 @@ impl FormField<kind::Checkbox> {
         WidgetAnnotation::dual(
             self.owner.clone(),
             rect,
-            self.kind.checked,
+            self.kind.checked.is_some(),
             "Off".to_string(),
             off_appearance,
             "Yes".to_string(),
@@ -1476,7 +1496,9 @@ impl FormField<kind::ComboBox> {
 }
 
 impl FormField<kind::Signature> {
-    /// Create a signature field.
+    /// Create an unsigned signature field. This adds a placeholder for a
+    /// signer, without a signature value, certificate or byte range.
+    /// The default lock covers all fields on PDF 1.5+ and is omitted on PDF 1.4.
     /// The field name must not contain any period character (`.`).
     pub fn signature(name: String) -> Self {
         Self {
@@ -1486,15 +1508,45 @@ impl FormField<kind::Signature> {
     }
 
     /// Set which fields to lock when the document is signed via this signature field.
-    /// Default: all fields.
+    /// Explicit locks require PDF 1.5+. Names must refer to fields or groups
+    /// in the final tree, including their full path from the root.
     pub fn set_lock_field_filter(&mut self, field_filter: kind::SignatureLockFieldFilter) {
-        self.kind.field_filter = field_filter;
+        self.kind.lock = kind::SignatureLock::Explicit(field_filter);
     }
 
     /// Set which fields to lock when the document is signed via this signature field.
-    /// Default: all fields.
+    /// See [Self::set_lock_field_filter].
     pub fn with_lock_field_filter(mut self, field_filter: kind::SignatureLockFieldFilter) -> Self {
         self.set_lock_field_filter(field_filter);
+        self
+    }
+
+    /// Omit the optional signature field lock dictionary, including any
+    /// document permissions. Use [Self::set_lock_field_filter] to re-enable it.
+    pub fn clear_lock(&mut self) {
+        self.kind.lock = kind::SignatureLock::Disabled;
+        self.kind.permissions = None;
+    }
+
+    /// Omit the lock dictionary. See [Self::clear_lock].
+    pub fn without_lock(mut self) -> Self {
+        self.clear_lock();
+        self
+    }
+
+    /// Set the changes permitted after signing (`/Lock` → `/P`, PDF 2.0).
+    /// Requires an enabled lock. Pass `None` to omit the entry. This does
+    /// not change field flags or apply any restrictions before signing.
+    pub fn set_lock_permissions(&mut self, permissions: Option<kind::SignaturePermissions>) {
+        self.kind.permissions = permissions;
+    }
+
+    /// Set permissions after signing. See [Self::set_lock_permissions].
+    pub fn with_lock_permissions(
+        mut self,
+        permissions: Option<kind::SignaturePermissions>,
+    ) -> Self {
+        self.set_lock_permissions(permissions);
         self
     }
 
@@ -1643,8 +1695,7 @@ pub(crate) trait SerializableField {
 
 /// Field kind structs.
 pub mod kind {
-    use pdf_writer::{types::CheckBoxState, Finish, Name, TextStr};
-    use pdf_writer::{types::FieldType, Ref};
+    use pdf_writer::{types::FieldType, Finish, Name, Ref, TextStr};
 
     use crate::chunk_container::ChunkContainer;
     use crate::configure::PdfVersion;
@@ -1674,8 +1725,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::checkbox`](super::FormField::checkbox).
     #[derive(Debug, Clone, Default)]
     pub struct Checkbox {
-        pub(super) checked: bool,
-        pub(super) default_checked: Option<bool>,
+        pub(super) checked: Option<usize>,
+        pub(super) default_checked: Option<usize>,
+        pub(super) on_name: Option<String>,
+        pub(super) export_values: Option<Vec<String>>,
     }
 
     impl SerializableField for Checkbox {
@@ -1687,20 +1740,14 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = if self.checked {
-                CheckBoxState::Yes
-            } else {
-                CheckBoxState::Off
-            };
-            let default_value = if self.default_checked.unwrap_or(false) {
-                CheckBoxState::Yes
-            } else {
-                CheckBoxState::Off
-            };
-
+            let value = self.state_name(self.checked);
+            let default = self.state_name(self.default_checked);
             field
-                .checkbox_value(value)
-                .checkbox_default_value(default_value);
+                .pair(Name(b"V"), Name(value.as_bytes()))
+                .pair(Name(b"DV"), Name(default.as_bytes()));
+            if let Some(values) = &self.export_values {
+                field.button_options(values.iter().map(|value| TextStr(value)));
+            }
         }
     }
 
@@ -1708,6 +1755,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::radio`](super::FormField::radio).
     #[derive(Debug, Clone, Default)]
     pub struct Radio {
+        pub(super) export_values: Option<Vec<String>>,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
     }
@@ -1735,6 +1783,9 @@ pub mod kind {
             field
                 .radio_value(Name(value))
                 .radio_default_value(Name(default_value));
+            if let Some(values) = &self.export_values {
+                field.button_options(values.iter().map(|value| TextStr(value)));
+            }
         }
     }
 
@@ -1970,11 +2021,59 @@ pub mod kind {
         }
     }
 
-    /// A signature field.
+    /// Document changes permitted after signing (ISO 32000-2, Table 236).
+    #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
+    pub enum SignaturePermissions {
+        /// No changes.
+        NoChanges,
+        /// Fill forms, instantiate page templates and sign.
+        FillAndSign,
+        /// Also create, delete and modify annotations.
+        Annotations,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    pub(super) enum SignatureLock {
+        #[default]
+        Automatic,
+        Disabled,
+        Explicit(SignatureLockFieldFilter),
+    }
+
+    /// An unsigned signature field.
     /// Create a field of this type via [`FormField::signature`](super::FormField::signature).
     #[derive(Debug, Clone, Default)]
     pub struct Signature {
-        pub(super) field_filter: SignatureLockFieldFilter,
+        pub(super) lock: SignatureLock,
+        pub(super) permissions: Option<SignaturePermissions>,
+    }
+
+    impl Signature {
+        pub(super) fn validate(&self, sc: &SerializeContext) -> crate::error::KrillaResult<()> {
+            use crate::error::KrillaError::InvalidWidget;
+            let version = sc.serialize_settings().pdf_version();
+            if let SignatureLock::Explicit(filter) = &self.lock {
+                if version < PdfVersion::Pdf15 {
+                    return Err(InvalidWidget("signature field locks require PDF 1.5"));
+                }
+                match filter {
+                    SignatureLockFieldFilter::All => {}
+                    SignatureLockFieldFilter::Include(names)
+                    | SignatureLockFieldFilter::Exclude(names) => {
+                        sc.validate_action_fields(names)?
+                    }
+                }
+            }
+            if self.permissions.is_some() {
+                if version < PdfVersion::Pdf20 {
+                    return Err(InvalidWidget("signature lock permissions require PDF 2.0"));
+                }
+                if matches!(self.lock, SignatureLock::Disabled) {
+                    return Err(InvalidWidget("signature permissions require a field lock"));
+                }
+            }
+            Ok(())
+        }
     }
 
     impl SerializableField for Signature {
@@ -1986,19 +2085,32 @@ pub mod kind {
             sc: &mut SerializeContext,
             chunk_container: &mut ChunkContainer,
         ) -> Self::PreSerializeData {
-            if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-                let lock_dict_ref = sc.new_ref();
-                let mut lock_dict = chunk_container
-                    .non_stream
-                    .fields
-                    .signature_field_lock(lock_dict_ref);
+            use pdf_writer::types::AccessPermissions;
+            let filter = match &self.lock {
+                SignatureLock::Disabled => return None,
+                SignatureLock::Automatic
+                    if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15 =>
+                {
+                    return None
+                }
+                SignatureLock::Automatic => &SignatureLockFieldFilter::All,
+                SignatureLock::Explicit(filter) => filter,
+            };
 
-                self.field_filter.serialize(&mut lock_dict);
-
-                Some(lock_dict_ref)
-            } else {
-                None
+            let lock_dict_ref = sc.new_ref();
+            let mut lock_dict = chunk_container
+                .non_stream
+                .fields
+                .signature_field_lock(lock_dict_ref);
+            filter.serialize(&mut lock_dict);
+            if let Some(permissions) = self.permissions {
+                lock_dict.access_permissions(match permissions {
+                    SignaturePermissions::NoChanges => AccessPermissions::NoChanges,
+                    SignaturePermissions::FillAndSign => AccessPermissions::FillAndSign,
+                    SignaturePermissions::Annotations => AccessPermissions::Annotations,
+                });
             }
+            Some(lock_dict_ref)
         }
 
         fn serialize_field<'a>(
@@ -2238,7 +2350,7 @@ pub mod variable_text {
 }
 
 // Visit all fields in a field tree
-// Used to pre-process variable text fields.
+// Prepare variable text resources and detect signature fields.
 trait Visit {
     fn visit(&mut self, context: &mut VisitContext);
 }
@@ -2247,6 +2359,7 @@ struct VisitContext<'a> {
     sc: &'a mut SerializeContext,
     chunk_container: &'a mut ChunkContainer,
     rd_builder: &'a mut ResourceDictionaryBuilder,
+    has_signature_field: &'a mut bool,
 }
 
 impl Visit for FieldTree {
@@ -2274,6 +2387,7 @@ impl Visit for FieldKind {
     fn visit(&mut self, context: &mut VisitContext) {
         #[allow(clippy::single_match)]
         match self {
+            FieldKind::Signature(_) => *context.has_signature_field = true,
             FieldKind::Text(form_field) => form_field.kind.variable_text.visit(context),
             FieldKind::ListBox(form_field) => form_field.kind.variable_text.visit(context),
             FieldKind::ComboBox(form_field) => form_field.kind.variable_text.visit(context),

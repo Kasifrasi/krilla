@@ -1,5 +1,6 @@
 mod actions;
 mod activation;
+mod button_values;
 mod choice_actions;
 mod embedded_font;
 mod fallback;
@@ -12,9 +13,11 @@ mod radio_states;
 mod reset;
 mod selection;
 mod sequences;
+mod signature;
 mod styles;
 mod targets;
 mod values;
+mod widget_options;
 
 use krilla::action::{
     ActionFieldFilter, HttpMethod, ResetFormAction, SubmissionFormat, SubmitFormAction,

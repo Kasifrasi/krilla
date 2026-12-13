@@ -17,7 +17,7 @@ pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
     Inherit,
     Toggle(ToggleSymbol),
-    Button(String, Box<TextWidgetStyle>),
+    Button(Box<TextWidgetStyle>),
 }
 
 use std::collections::HashMap;
@@ -124,6 +124,7 @@ impl FormField<Text> {
 
 impl FormField<super::kind::PushButton> {
     /// Create a button with a centered caption on a light background.
+    /// The caption is also written to the widget’s `/MK/CA` entry.
     /// Rollover and pressed states can still be supplied manually.
     pub fn new_widget_auto(
         &self,
@@ -132,8 +133,8 @@ impl FormField<super::kind::PushButton> {
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<crate::annotation::NamedAppearanceStream> {
         let mut widget = self.new_widget(rect, Stream::empty());
-        widget.auto_style = Some(Automatic::Button(caption, Box::new(style)));
-        widget
+        widget.auto_style = Some(Automatic::Button(Box::new(style)));
+        widget.with_normal_caption(caption)
     }
 }
 
@@ -500,11 +501,11 @@ pub(crate) fn prepare_widgets(
             match (widget, style, field) {
                 (
                     WidgetAnnotationKind::Named(w),
-                    Automatic::Button(caption, style),
+                    Automatic::Button(style),
                     FieldKind::PushButton(_),
                 ) => {
                     w.set_normal_stream(style.draw(
-                        Content::Caption(&caption),
+                        Content::Caption(w.normal_caption().unwrap_or_default()),
                         TextAlignment::Center,
                         false,
                         frame,

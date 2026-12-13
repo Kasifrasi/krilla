@@ -7,8 +7,11 @@
 //! the page with a link, and "widget annotations", which are part of interactive forms.
 
 mod events;
+mod options;
 mod style;
 pub use events::{WidgetAction, WidgetActions};
+pub use options::WidgetHighlight;
+use options::WidgetOptions;
 pub use style::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
 
 use pdf_writer::types::{AnnotationFlags, HighlightEffect};
@@ -68,10 +71,15 @@ impl From<LinkAnnotation> for Annotation {
 }
 
 impl From<WidgetAnnotationKind> for Annotation {
-    fn from(widget: WidgetAnnotationKind) -> Self {
+    fn from(mut widget: WidgetAnnotationKind) -> Self {
+        let alt = match &mut widget {
+            WidgetAnnotationKind::Simple(w) => w.options.contents.take(),
+            WidgetAnnotationKind::Named(w) => w.options.contents.take(),
+            WidgetAnnotationKind::DualState(w) => w.options.contents.take(),
+        };
         Self {
             annotation_type: AnnotationType::Widget(widget),
-            alt: None,
+            alt,
             struct_parent: None,
             location: None,
         }
@@ -349,6 +357,7 @@ pub struct WidgetAnnotation<T> {
     pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
     rect: Rect,
     appearance: T,
+    options: WidgetOptions,
     activation: Option<Box<WidgetAction>>,
     actions: Option<Box<WidgetActions>>,
     pub(crate) parent: Option<Ref>,
@@ -443,6 +452,7 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            options: WidgetOptions::default(),
             activation: None,
             actions: None,
             parent: None,
@@ -503,6 +513,7 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            options: WidgetOptions::default(),
             activation: None,
             actions: None,
             parent: None,
@@ -541,6 +552,12 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
     /// The on-state name in /AP and whether /AS points to it.
     pub(crate) fn on_state(&self) -> (&str, bool) {
         (&self.appearance.on.name, self.appearance.value)
+    }
+
+    /// Resolve /AP and /AS together after the field's /Kids order is known.
+    pub(crate) fn set_on_state(&mut self, name: String, active: bool) {
+        self.appearance.on.name = name;
+        self.appearance.value = active;
     }
 
     #[cfg(feature = "simple-text")]
@@ -583,6 +600,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            options: WidgetOptions::default(),
             activation: None,
             actions: None,
             parent: None,
@@ -693,9 +711,10 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         }
 
         self.style.validate(self.rect)?;
-        self.style.write(&mut annotation, sc, location);
+        self.options
+            .write(&mut annotation, sc, location, self.style)?;
 
-        T::serialize_appearance(&mut annotation, appearance_refs);
+        T::serialize_appearance(&mut annotation, appearance_refs, self.options.highlight);
 
         let parent_ref = self
             .parent
@@ -720,6 +739,7 @@ pub(crate) struct MergedWidget {
     struct_parent: Option<i32>,
     alt: Option<String>,
     pub(crate) location: Option<Location>,
+    options: WidgetOptions,
     activation: Option<Box<WidgetAction>>,
     pub(crate) actions: Option<Box<WidgetActions>>,
 }
@@ -741,17 +761,24 @@ impl MergedWidget {
             )?;
         }
         widget.rect(self.rect.to_pdf_rect()).page(self.page);
-        self.style.write(&mut widget, sc, self.location);
+        self.options
+            .write(&mut widget, sc, self.location, self.style)?;
         match self.appearance {
-            WidgetAppearance::Simple(refs) => {
-                SimpleAppearanceStream::serialize_appearance(&mut widget, refs)
-            }
-            WidgetAppearance::Named(refs) => {
-                NamedAppearanceStream::serialize_appearance(&mut widget, refs)
-            }
-            WidgetAppearance::DualState(refs) => {
-                DualStateAppearanceStream::serialize_appearance(&mut widget, refs)
-            }
+            WidgetAppearance::Simple(refs) => SimpleAppearanceStream::serialize_appearance(
+                &mut widget,
+                refs,
+                self.options.highlight,
+            ),
+            WidgetAppearance::Named(refs) => NamedAppearanceStream::serialize_appearance(
+                &mut widget,
+                refs,
+                self.options.highlight,
+            ),
+            WidgetAppearance::DualState(refs) => DualStateAppearanceStream::serialize_appearance(
+                &mut widget,
+                refs,
+                self.options.highlight,
+            ),
         }
         if let Some(parent) = self.struct_parent {
             widget.struct_parent(parent);
@@ -778,19 +805,22 @@ impl Annotation {
         let style = widget.style();
         style.validate(rect)?;
         let location = self.location;
-        let (appearance, activation, actions) = match widget {
+        let (appearance, options, activation, actions) = match widget {
             WidgetAnnotationKind::Simple(w) => (
                 WidgetAppearance::Simple(w.appearance.register_refs(sc, chunks, location)),
+                w.options,
                 w.activation,
                 w.actions,
             ),
             WidgetAnnotationKind::Named(w) => (
                 WidgetAppearance::Named(w.appearance.register_refs(sc, chunks, location)),
+                w.options,
                 w.activation,
                 w.actions,
             ),
             WidgetAnnotationKind::DualState(w) => (
                 WidgetAppearance::DualState(w.appearance.register_refs(sc, chunks, location)),
+                w.options,
                 w.activation,
                 w.actions,
             ),
@@ -803,6 +833,7 @@ impl Annotation {
             struct_parent: self.struct_parent,
             location,
             alt: self.alt,
+            options,
             activation,
             actions: actions.filter(|a| **a != WidgetActions::default()),
         })
@@ -879,6 +910,7 @@ trait SerializableAppearance {
     fn serialize_appearance(
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
+        highlight: WidgetHighlight,
     );
 }
 
@@ -1001,10 +1033,9 @@ impl SerializableAppearance for SimpleAppearanceStream {
     fn serialize_appearance(
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
+        highlight: WidgetHighlight,
     ) {
-        if refs.down.is_some() {
-            annotation.highlight(HighlightEffect::Push);
-        }
+        highlight.write(annotation, refs.down.is_some());
 
         let mut appearance = annotation.appearance();
         appearance.normal().stream(refs.normal);
@@ -1039,14 +1070,13 @@ impl SerializableAppearance for NamedAppearanceStream {
     fn serialize_appearance(
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
+        highlight: WidgetHighlight,
     ) {
         let name = Name(refs.name.as_bytes());
         annotation.appearance_state(name);
 
         let ap_refs = refs.appearance;
-        if ap_refs.down.is_some() {
-            annotation.highlight(HighlightEffect::Push);
-        }
+        highlight.write(annotation, ap_refs.down.is_some());
 
         let mut appearance = annotation.appearance();
         appearance.normal().streams().pair(name, ap_refs.normal);
@@ -1081,15 +1111,17 @@ impl SerializableAppearance for DualStateAppearanceStream {
     fn serialize_appearance(
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
+        highlight: WidgetHighlight,
     ) {
         let off_name = Name(refs.off.name.as_bytes());
         let on_name = Name(refs.on.name.as_bytes());
 
         annotation.appearance_state(if refs.value { on_name } else { off_name });
 
-        if refs.off.appearance.down.is_some() || refs.on.appearance.down.is_some() {
-            annotation.highlight(HighlightEffect::Push);
-        }
+        highlight.write(
+            annotation,
+            refs.off.appearance.down.is_some() || refs.on.appearance.down.is_some(),
+        );
 
         let mut appearance = annotation.appearance();
         appearance
@@ -1100,22 +1132,39 @@ impl SerializableAppearance for DualStateAppearanceStream {
         if refs.off.appearance.rollover.is_some() || refs.on.appearance.rollover.is_some() {
             let mut dict = appearance.rollover().streams();
 
-            if let Some(ref_) = refs.off.appearance.rollover {
-                dict.pair(off_name, ref_);
-            }
-            if let Some(ref_) = refs.on.appearance.rollover {
-                dict.pair(on_name, ref_);
-            }
+            // Keep both states addressable even when only one has custom
+            // artwork. Reuse its counterpart from /N (ISO 32000-1, Table 168).
+            dict.pair(
+                off_name,
+                refs.off
+                    .appearance
+                    .rollover
+                    .unwrap_or(refs.off.appearance.normal),
+            )
+            .pair(
+                on_name,
+                refs.on
+                    .appearance
+                    .rollover
+                    .unwrap_or(refs.on.appearance.normal),
+            );
         }
         if refs.off.appearance.down.is_some() || refs.on.appearance.down.is_some() {
             let mut dict = appearance.alternate().streams();
 
-            if let Some(ref_) = refs.off.appearance.down {
-                dict.pair(off_name, ref_);
-            }
-            if let Some(ref_) = refs.on.appearance.down {
-                dict.pair(on_name, ref_);
-            }
+            // Keep both states addressable even when only one has custom
+            // artwork. Reuse its counterpart from /N (ISO 32000-1, Table 168).
+            dict.pair(
+                off_name,
+                refs.off
+                    .appearance
+                    .down
+                    .unwrap_or(refs.off.appearance.normal),
+            )
+            .pair(
+                on_name,
+                refs.on.appearance.down.unwrap_or(refs.on.appearance.normal),
+            );
         }
     }
 }

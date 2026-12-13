@@ -349,8 +349,7 @@ the corresponding normal appearance text from the saved copy. PDF.js
 5.6.205 passed both sandbox fixtures in Chromium 158. Chromium 143 lacked
 Map.getOrInsertComputed, so that version could not run the sandbox check.
 
-Next, build a standalone fixture with 12 line calculations and a final sum,
-plus one editable currency field with 13 widgets across two pages. Exercise
-edits at both ends and a custom value outside the list. Compare each saved
-appearance with the field value. Check Acrobat Reader and Edge separately
-and keep manual printing and accessibility checks open.
+The [two-page fixture](../../crates/krilla/examples/repeated_choice.rs)
+now includes twelve line calculations and a total. See [viewer results](VIEWER_CHECKS.md)
+and [review and release gates](REVIEW.md) for the next checks. Earlier
+counts above describe historical runs.

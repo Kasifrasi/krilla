@@ -1,0 +1,188 @@
+use super::*;
+use krilla::configure::{ConfigurationBuilder, PdfVersion};
+use krilla::error::{KrillaError, KrillaResult};
+use krilla::form::kind::{Signature, SignatureLockFieldFilter as Filter, SignaturePermissions};
+use krilla::form::WidgetLayout;
+use krilla::SerializeSettings;
+
+fn signature() -> FormField<Signature> {
+    FormField::signature("approval".into())
+}
+
+fn example(
+    settings: SerializeSettings,
+    layout: WidgetLayout,
+    mut signature: FormField<Signature>,
+) -> KrillaResult<Vec<u8>> {
+    let mut doc = Document::new_with(settings);
+    doc.set_metadata(crate::metadata_2());
+    doc.set_widget_layout(layout);
+    let mut page = doc.start_page();
+    let stream = square_stream(page.surface().stream_builder(), blue_fill(1.0));
+    let widget = signature.new_widget(wh_to_rect(10.0, 10.0), stream);
+    page.add_widget_annotation(&mut signature, widget.into());
+    page.finish();
+
+    let mut fields = FieldTree::new();
+    let mut approvals = FieldGroup::new("approvals".into());
+    approvals.push(signature);
+    fields.push(approvals);
+    // Declare the targets after the signature. Groups and leaves are names
+    // in the same fully qualified namespace as form action targets.
+    let mut data = FieldGroup::new("data".into());
+    data.push(FormField::checkbox("paid".into(), false));
+    fields.push(data);
+    doc.set_field_tree(fields);
+    doc.finish()
+}
+
+fn unsigned(pdf: &[u8]) -> std::borrow::Cow<'_, str> {
+    let text = String::from_utf8_lossy(pdf);
+    assert_eq!(text.matches("/SigFlags ").count(), 1);
+    assert!(text.contains("/SigFlags 1\n"));
+    let field = text
+        .split("/T (approval)")
+        .nth(1)
+        .unwrap()
+        .split("endobj")
+        .next()
+        .unwrap();
+    assert!(field.contains("/FT /Sig"));
+    assert!(!field.contains("/V "));
+    assert!(!text.contains("/ByteRange"));
+    assert!(!text.contains("/Type /Sig\n"));
+    text
+}
+
+#[test]
+fn detects_nested_unsigned_fields_with_and_without_locks() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let pdf = example(crate::settings_1(), layout, signature().without_lock()).unwrap();
+        assert!(!unsigned(&pdf).contains("/Lock "));
+        assert!(!unsigned(&pdf).contains("/SigFieldLock"));
+        for (filter, action, fields) in [
+            (Filter::All, "All", None),
+            (
+                Filter::Include(vec!["data.paid".into()]),
+                "Include",
+                Some("[(data.paid)]"),
+            ),
+            (
+                Filter::Exclude(vec!["data".into()]),
+                "Exclude",
+                Some("[(data)]"),
+            ),
+            (Filter::Include(vec![]), "Include", Some("[]")),
+            (Filter::Exclude(vec![]), "Exclude", Some("[]")),
+        ] {
+            let field = signature().without_lock().with_lock_field_filter(filter);
+            let pdf = example(crate::settings_1(), layout, field).unwrap();
+            let text = unsigned(&pdf);
+            assert!(text.contains("/Lock "));
+            let lock = text
+                .split("/Type /SigFieldLock")
+                .nth(1)
+                .unwrap()
+                .split("endobj")
+                .next()
+                .unwrap();
+            assert!(lock.contains(&format!("/Action /{action}")));
+            assert_eq!(lock.contains("/Fields "), fields.is_some());
+            if let Some(fields) = fields {
+                assert!(lock.contains(&format!("/Fields {fields}")));
+            }
+            assert!(!lock.contains("/P "));
+        }
+    }
+}
+
+#[test]
+fn rejects_missing_or_partial_lock_targets() {
+    for target in ["paid", "data.Paid", "", "missing"] {
+        for filter in [Filter::Include, Filter::Exclude] {
+            let field = signature().with_lock_field_filter(filter(vec![target.into()]));
+            assert_eq!(
+                example(crate::settings_1(), WidgetLayout::MergeSingle, field).err(),
+                Some(KrillaError::UnknownActionField(target.into()))
+            );
+        }
+    }
+}
+
+#[test]
+fn locks_are_versioned_and_never_silently_discarded() {
+    let layout = WidgetLayout::Separate;
+    let pdf = example(crate::settings_17(), layout, signature()).unwrap();
+    assert!(!unsigned(&pdf).contains("/Lock "));
+    let field = signature().with_lock_field_filter(Filter::All);
+    assert!(matches!(
+        example(crate::settings_17(), layout, field),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let mut settings = crate::settings_1();
+    settings.configuration = ConfigurationBuilder::new()
+        .with_version(PdfVersion::Pdf15)
+        .finish()
+        .unwrap();
+    let pdf = example(settings, layout, signature()).unwrap();
+    assert!(unsigned(&pdf).contains("/Action /All"));
+    let permission = Some(SignaturePermissions::FillAndSign);
+    for (settings, field) in [
+        (crate::settings_1(), signature()),
+        (crate::settings_25(), signature().without_lock()),
+    ] {
+        assert!(matches!(
+            example(settings, layout, field.with_lock_permissions(permission)),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+    let field = signature().with_lock_permissions(permission).without_lock();
+    let pdf = example(crate::settings_25(), layout, field).unwrap();
+    assert!(!unsigned(&pdf).contains("/Lock "));
+}
+
+#[test]
+fn document_permissions_are_in_the_indirect_lock_only() {
+    for (permissions, value) in [
+        (SignaturePermissions::NoChanges, 1),
+        (SignaturePermissions::FillAndSign, 2),
+        (SignaturePermissions::Annotations, 3),
+    ] {
+        let field = signature()
+            .with_lock_field_filter(Filter::Include(vec!["data.paid".into()]))
+            .with_lock_permissions(Some(permissions));
+        let pdf = example(crate::settings_26(), WidgetLayout::MergeSingle, field).unwrap();
+        let text = unsigned(&pdf);
+        let lock = text
+            .split("/Type /SigFieldLock")
+            .nth(1)
+            .unwrap()
+            .split("endobj")
+            .next()
+            .unwrap();
+        assert!(lock.contains("/Action /Include"));
+        assert!(lock.contains("/Fields [(data.paid)]"));
+        assert!(lock.contains(&format!("/P {value}\n")));
+        if value == 2 && crate::STORE.is_some() {
+            crate::write_snapshot_to_store("unsigned_signature_A4", &pdf);
+        }
+    }
+}
+
+#[test]
+fn signature_hint_depends_on_fields_even_without_widgets() {
+    for count in 0..=2 {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.start_page().finish();
+        let mut fields = FieldTree::new();
+        fields.push(FormField::checkbox("paid".into(), false));
+        for n in 0..count {
+            fields.push(FormField::signature(format!("sign_{n}")));
+        }
+        doc.set_field_tree(fields);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/SigFlags ").count(), usize::from(count > 0));
+        assert_eq!(text.matches("/FT /Sig").count(), count);
+    }
+}
