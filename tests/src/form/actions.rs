@@ -614,3 +614,65 @@ fn widget_action_sets_are_local_and_replaceable() {
         crate::write_snapshot_to_store("widget_events", &pdf);
     }
 }
+
+#[test]
+fn field_sequences_start_with_scripts_and_validate_followups() {
+    use krilla::action::{Action, HideAction};
+    use krilla::form::FieldEvent;
+    let build = |name: &str| {
+        let mut doc = Document::new_with(settings_1());
+        let mut fields = FieldTree::new();
+        let mut f = FormField::text("value".into()).with_action_sequence(
+            FieldEvent::Keystroke,
+            js("obsolete"),
+            HideAction::new("absent".into(), false),
+        );
+        f.set_action_keystroke(None);
+        f.set_action_sequence(FieldEvent::Validate, js("event.rc = true;"), js("void 0;"));
+        let next = Action::from(HideAction::new(name.into(), false)).then(js("void 1;"));
+        f.set_action_sequence(FieldEvent::Calculate, js("event.value = 7;"), next);
+        let mut page = doc.start_page();
+        let style = TextWidgetStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), 10.);
+        let widget = f.new_widget_auto(wh_to_rect(50., 20.), style);
+        page.add_widget_annotation(&mut f, widget.into());
+        page.finish();
+        fields.push(f);
+        doc.set_field_tree(fields);
+        doc.set_calculation_order(vec!["value".into()]);
+        doc.finish()
+    };
+    assert!(matches!(
+        build("missing"),
+        Err(KrillaError::UnknownActionField(_))
+    ));
+    let pdf = build("value").unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("field_sequence", &pdf);
+    }
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/CO ["));
+    assert!(!text.contains("obsolete"));
+    let owner = text
+        .split("endobj")
+        .find(|s| s.contains("/T (value)") && s.contains("/AA "))
+        .unwrap();
+    let mut rest = owner;
+    for key in [
+        "/V <<",
+        "/S /JavaScript",
+        "/JS (event.rc = true;)",
+        "/Next <<",
+        "/JS (void 0;)",
+        "/C <<",
+        "/S /JavaScript",
+        "/JS (event.value = 7;)",
+        "/Next [",
+        "/S /Hide",
+        "/JS (void 1;)",
+    ] {
+        rest = rest
+            .split_once(key)
+            .unwrap_or_else(|| panic!("missing {key} in {owner}"))
+            .1;
+    }
+}

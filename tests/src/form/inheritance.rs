@@ -32,6 +32,7 @@ fn nested_text_and_document_defaults() {
             .with_text_alignment(TextAlignment::Left)
             .with_read_only(false)
             .with_value(Some("local".into()))
+            .with_max_length(Some(5))
             .with_alt_name(Some("Second".into()));
         for (i, field) in [&mut first, &mut second].into_iter().enumerate() {
             let rect = Rect::from_xywh(25., 25. + 50. * i as f32, 130., 24.).unwrap();
@@ -44,6 +45,7 @@ fn nested_text_and_document_defaults() {
         nested.push(
             FormField::text("blank".into())
                 .with_value(Some(String::new()))
+                .with_max_length(Some(0))
                 .with_default_value(Some(String::new())),
         );
         outer.push(nested);
@@ -55,12 +57,21 @@ fn nested_text_and_document_defaults() {
         doc.set_field_group_defaults(
             "order.section".into(),
             FieldGroupDefaults::new()
+                .with_max_length(6)
+                .with_appearance(VariableAppearance {
+                    font_size: 11.,
+                    ..editing()
+                })
+                .with_text_alignment(TextAlignment::Center)
                 .with_required(true)
                 .with_text_default_value("child".into()),
         );
         doc.set_field_group_defaults(
             "order".into(),
             FieldGroupDefaults::new()
+                .with_alt_name("Order details".into())
+                .with_mapping_name("order_data".into())
+                .with_max_length(8)
                 .with_read_only(true)
                 .with_text_value("shared".into())
                 .with_text_default_value("parent".into()),
@@ -74,22 +85,32 @@ fn nested_text_and_document_defaults() {
         assert!(text.contains("/Q 2"));
         let top = object(&text, "order");
         assert!(top.contains("/DA (/ff0 0 Tf)"));
+        assert!(top.contains("/MaxLen 8"));
+        for key in ["/TU (Order details)", "/TM (order_data)"] {
+            assert!(top.contains(key));
+            assert_eq!(text.matches(key).count(), 1);
+        }
         for key in ["/FT /Tx", "/V (shared)", "/DV (parent)", "/Ff 1"] {
             assert!(top.contains(key), "{key} in {top}");
         }
         let section = object(&text, "section");
-        assert!(!section.contains("/DA "));
+        assert!(section.contains("/MaxLen 6"));
+        assert!(section.contains("/DA (/ff0 11 Tf)"));
+        assert!(section.contains("/Q 1"));
+        assert!(text.contains("/f0 11 Tf"));
+        assert!(!text.contains("/ff1 "));
         assert!(section.contains("/Ff 3"));
         assert!(section.contains("/DV (child)"));
         let first = object(&text, "first");
-        for key in ["/FT ", "/Ff ", "/V ", "/DV ", "/DA ", "/Q "] {
+        for key in ["/FT ", "/Ff ", "/V ", "/DV ", "/DA ", "/Q ", "/MaxLen "] {
             assert!(!first.contains(key), "{key} in {first}");
         }
         let second = object(&text, "second");
-        for key in ["/V (local)", "/Ff 2", "/Q 0"] {
+        for key in ["/V (local)", "/Ff 2", "/Q 0", "/MaxLen 5"] {
             assert!(second.contains(key), "{key} in {second}");
         }
         assert!(object(&text, "blank").contains("/V ()"));
+        assert!(object(&text, "blank").contains("/MaxLen 0"));
         assert!(object(&text, "blank").contains("/DV ()"));
         assert!(object(&text, "outer").contains("/Ff 4097"));
         if crate::STORE.is_some() && layout == WidgetLayout::MergeSingle {
@@ -103,6 +124,17 @@ fn inheritance_requires_compatible_field_kinds_and_known_groups() {
     for (name, defaults) in [
         ("missing", FieldGroupDefaults::new()),
         ("x.y", FieldGroupDefaults::new().with_required(true)),
+        ("x", FieldGroupDefaults::new().with_max_length(5)),
+        (
+            "x",
+            FieldGroupDefaults::new().with_appearance(VariableAppearance::default()),
+        ),
+        (
+            "x",
+            FieldGroupDefaults::new()
+                .with_field_type(GroupFieldType::Button)
+                .with_text_alignment(TextAlignment::Left),
+        ),
         (
             "x",
             FieldGroupDefaults::new().with_text_value("text".into()),
@@ -134,20 +166,67 @@ fn inheritance_requires_compatible_field_kinds_and_known_groups() {
 }
 
 #[test]
+fn group_limit_applies_before_comb_layout_and_leaf_overrides() {
+    let build = |limit, local| {
+        let mut doc = Document::new_with(crate::settings_1());
+        let mut page = doc.start_page();
+        let mut code = FormField::text("code".into())
+            .with_value(Some("AB".into()))
+            .with_max_length(local)
+            .with_comb(true);
+        let widget = code.new_widget_auto(wh_to_rect(100., 24.), text_style());
+        page.add_widget_annotation(&mut code, widget.into());
+        page.finish();
+        let mut group = FieldGroup::new("x".into());
+        group.push(code);
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults("x".into(), FieldGroupDefaults::new().with_max_length(limit));
+        doc.finish()
+    };
+    let pdf = build(2, None).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(object(&text, "x").contains("/MaxLen 2"));
+    assert!(!object(&text, "code").contains("/MaxLen "));
+    assert!(matches!(
+        build(1, None),
+        Err(KrillaError::InvalidTextAppearance(_))
+    ));
+    build(1, Some(2)).unwrap();
+    assert!(matches!(
+        build(-1, Some(2)),
+        Err(KrillaError::InvalidFieldDefaults(_))
+    ));
+}
+
+#[test]
 fn inheritance_preserves_type_specific_flags_and_local_appearance() {
     let mut doc = Document::new_with(crate::settings_1());
     doc.start_page().finish();
     let mut group = FieldGroup::new("x".into());
-    group.push(FormField::combobox("combo".into()).with_edit(true));
-    group.push(
+    let mut child = FieldGroup::new("child".into());
+    child.push(FormField::combobox("combo".into()).with_edit(true));
+    child.push(
         FormField::listbox("list".into())
+            .with_text_alignment(TextAlignment::Left)
             .with_export(true)
             .with_appearance(VariableAppearance::default()),
     );
+    group.push(child);
     doc.set_field_tree(FieldTree {
         fields: vec![group.into()],
     });
     doc.set_form_default_appearance(editing());
+    doc.set_field_group_defaults(
+        "x.child".into(),
+        FieldGroupDefaults::new()
+            .with_appearance(VariableAppearance {
+                font_size: 9.,
+                ..editing()
+            })
+            .with_text_alignment(TextAlignment::Right),
+    );
     doc.set_field_group_defaults(
         "x".into(),
         FieldGroupDefaults::new()
@@ -166,8 +245,12 @@ fn inheritance_preserves_type_specific_flags_and_local_appearance() {
         .unwrap()
         .0;
     assert_eq!(text.matches(&format!("/DA {default})")).count(), 2);
+    let child = object(&text, "child");
+    assert!(child.contains(" 9 Tf)") && child.contains("/Q 2"));
     assert!(object(&text, "combo").contains("/Ff 393220"));
     assert!(!object(&text, "combo").contains("/DA "));
+    assert!(!object(&text, "combo").contains("/Q "));
+    assert!(object(&text, "list").contains("/Q 0"));
     assert!(object(&text, "list").contains("/Ff 0"));
     assert!(object(&text, "list").contains("/DA "));
     assert!(!object(&text, "list").contains(default));
