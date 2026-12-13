@@ -52,14 +52,36 @@ def check_button(pdf, widget, flags, name):
                     require(args[0] != "/Tx", f"{name}: variable text in a button")
 
 
+def templates(tree):
+    """Hidden form pages live in the Templates name tree outside /Pages."""
+    for child in tree.get("/Kids", []):
+        yield from templates(child.get_object())
+    entries = tree.get("/Names", [])
+    require(len(entries) % 2 == 0, "odd number of template name entries")
+    for ref in entries[1::2]:
+        require(isinstance(ref, IndirectObject), "direct template dictionary")
+        page = ref.get_object()
+        require(page.get("/Type") == "/Template" and "/Parent" not in page
+                and "/B" not in page, "invalid hidden page dictionary")
+        yield page
+
+
 def check(pdf):
     counts = Counter()
     root = pdf.trailer["/Root"]
     owners = [root]
     annots = {}
-    for page in pdf.pages:
+    pages = list(pdf.pages)
+    if "/Names" in root and "/Templates" in root["/Names"]:
+        visible = {page.indirect_reference for page in pages}
+        for page in templates(root["/Names"]["/Templates"]):
+            require(page.indirect_reference not in visible, "template in page tree")
+            pages.append(page)
+            counts["hidden templates"] += 1
+    for page in pages:
         owners.append(page)
         for ref in page.get("/Annots", []):
+            require(ref not in annots, "annotation assigned to multiple pages")
             annots[ref] = page.indirect_reference
             owners.append(ref.get_object())
 

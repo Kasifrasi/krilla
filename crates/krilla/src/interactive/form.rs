@@ -35,11 +35,11 @@ use crate::{
         variable_text::{TextAlignment, VariableAppearance, VariableAppearanceData, VariableText},
     },
     geom::Rect,
+    page::{PageTarget, WidgetId},
     resource::ResourceDictionaryBuilder,
     serialize::SerializeContext,
     stream::Stream,
     surface::Location,
-    tagging::AnnotationIdentifier,
 };
 
 /// How terminal fields and their widget annotations are stored in the PDF.
@@ -74,7 +74,7 @@ pub(crate) struct AcroForm {
 
 // A document can interleave imported pages and native pages. Keep the actual
 // widget here instead of indexing the native page vector by document page.
-type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a mut WidgetAnnotationKind)>;
+type PendingWidgets<'a> = HashMap<WidgetId, (Ref, &'a mut WidgetAnnotationKind)>;
 
 impl AcroForm {
     // Resolve only after all pages are complete. A later page can add another
@@ -82,7 +82,7 @@ impl AcroForm {
     pub(crate) fn single_widgets(
         &mut self,
         pages: &mut [(Ref, crate::page::InternalPage)],
-    ) -> KrillaResult<HashMap<AnnotationIdentifier, Ref>> {
+    ) -> KrillaResult<HashMap<WidgetId, Ref>> {
         use crate::annotation::AnnotationType;
         use KrillaError::InvalidWidget;
 
@@ -102,10 +102,7 @@ impl AcroForm {
                 .ok_or(InvalidWidget(
                     "register widgets with Page::add_widget_annotation",
                 ))?;
-                pending.insert(
-                    AnnotationIdentifier::new(page.page_index, index),
-                    (parent, widget),
-                );
+                pending.insert(WidgetId(page.target, index), (parent, widget));
             }
         }
 
@@ -114,7 +111,7 @@ impl AcroForm {
             layout: WidgetLayout,
             strict: bool,
             pending: &mut PendingWidgets<'_>,
-            singles: &mut HashMap<AnnotationIdentifier, Ref>,
+            singles: &mut HashMap<WidgetId, Ref>,
         ) -> KrillaResult<()> {
             for node in nodes {
                 match node {
@@ -661,7 +658,7 @@ pub struct FormField<T> {
     inherit_type: bool,
     inherit_flags: bool,
     pub(crate) identifier: Option<Ref>,
-    pub(crate) annotations: Vec<AnnotationIdentifier>,
+    pub(crate) annotations: Vec<WidgetId>,
     kind: T,
     actions: Option<Box<FieldActions>>,
     location: Option<Location>,
@@ -693,7 +690,7 @@ impl<T> FormField<T> {
         &self,
         default: WidgetLayout,
         pending: &mut PendingWidgets<'_>,
-        singles: &mut HashMap<AnnotationIdentifier, Ref>,
+        singles: &mut HashMap<WidgetId, Ref>,
         check_variable_text: bool,
     ) -> KrillaResult<()> {
         for id in &self.annotations {
@@ -1788,7 +1785,8 @@ impl<T: SerializableField> FormField<T> {
             if self
                 .annotations
                 .iter()
-                .any(|id| widgets.get(id).is_some_and(|w| w.visible && !w.has_alt))
+                .filter_map(|id| id.tag())
+                .any(|id| widgets.get(&id).is_some_and(|w| w.visible && !w.has_alt))
             {
                 sc.register_validation_error(ValidationError::MissingFieldAltName(self.location));
             }
@@ -1807,7 +1805,10 @@ impl<T: SerializableField> FormField<T> {
             && field_actions.is_some()
             && sc.accessibility() == Some(crate::configure::Accessibility::UA2)
         {
-            if let Some(info) = sc.validation_store().widgets.get_mut(&self.annotations[0]) {
+            if let Some(info) = self.annotations[0]
+                .tag()
+                .and_then(|id| sc.validation_store().widgets.get_mut(&id))
+            {
                 info.has_additional_actions = true;
             }
         }
@@ -1863,9 +1864,9 @@ impl<T: SerializableField> FormField<T> {
         }
 
         if !self.annotations.is_empty() {
-            let annotations = self.annotations.iter().map(|identifier| {
-                let page_annotations = sc.page_infos()[identifier.page_index].annotations();
-                page_annotations[identifier.annot_index].0
+            let annotations = self.annotations.iter().map(|identifier| match *identifier {
+                WidgetId(PageTarget::Visible(i), j) => sc.page_infos()[i].annotations()[j].0,
+                WidgetId(PageTarget::Template(id), j) => sc.template_annotations[&id][j],
             });
             field.children(annotations);
         }

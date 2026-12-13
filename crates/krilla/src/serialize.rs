@@ -29,7 +29,7 @@ use crate::interchange::tagging::{
     AnnotationIdentifier, IdentifierType, PageTagIdentifier, TagTree, XObjectTagIdentifier,
     XObjectTags,
 };
-use crate::page::{InternalPage, PageLabel, PageLabelContainer};
+use crate::page::{InternalPage, PageLabel, PageLabelContainer, PageTarget, WidgetId};
 #[cfg(feature = "pdf")]
 use crate::pdf::{PdfDocument, PdfSerializerContext};
 use crate::resource;
@@ -312,7 +312,8 @@ pub(crate) struct SerializeContext {
     field_targets: HashMap<String, FieldTarget>,
     // Widget names (/NM) are local to a page. Hide actions can target a
     // placement on a later page, including a widget merged into its field.
-    named_widgets: HashMap<usize, HashMap<String, Ref>>,
+    named_widgets: HashMap<PageTarget, HashMap<String, Ref>>,
+    pub(crate) template_annotations: HashMap<Ref, Vec<Ref>>,
     pub(crate) widget_layers: crate::annotation::WidgetLayers,
     // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
@@ -371,6 +372,7 @@ impl SerializeContext {
             page_tree_ref,
             field_targets: HashMap::new(),
             named_widgets: HashMap::new(),
+            template_annotations: HashMap::new(),
             widget_layers: Default::default(),
             merged_widgets: HashMap::new(),
             page_infos: vec![],
@@ -533,7 +535,7 @@ impl SerializeContext {
         &self.field_targets
     }
 
-    pub(crate) fn named_widget_ref(&self, page: usize, name: &str) -> KrillaResult<Ref> {
+    pub(crate) fn named_widget_ref(&self, page: PageTarget, name: &str) -> KrillaResult<Ref> {
         self.named_widgets
             .get(&page)
             .and_then(|widgets| widgets.get(name))
@@ -692,6 +694,10 @@ impl SerializeContext {
     }
 
     pub(crate) fn register_page(&mut self, page: InternalPage) {
+        if let PageTarget::Template(id) = page.target {
+            self.global_objects.pages.push((id, page));
+            return;
+        }
         let ref_ = self.new_ref();
         self.page_infos.push(PageInfo::Krilla {
             ref_,
@@ -960,9 +966,9 @@ impl SerializeContext {
                 let Some(name) = annotation.annotation_name() else {
                     continue;
                 };
-                let key = AnnotationIdentifier::new(page.page_index, index);
+                let key = WidgetId(page.target, index);
                 let id = singles.get(&key).copied().unwrap_or_else(|| self.new_ref());
-                let widgets = self.named_widgets.entry(page.page_index).or_default();
+                let widgets = self.named_widgets.entry(page.target).or_default();
                 if widgets.insert(name.to_owned(), id).is_some() {
                     return Err(KrillaError::InvalidWidget(
                         "duplicate annotation name on the same page",

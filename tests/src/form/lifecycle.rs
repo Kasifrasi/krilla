@@ -171,11 +171,20 @@ fn archival_diagnostics() {
                 PageEvent::Open,
                 Some(ImportDataAction::new("values.fdf").unwrap().into()),
             );
+            doc.register_interactive_page_template(
+                "Extra",
+                krilla::geom::Size::from_wh(200., 100.).unwrap(),
+                |p| {
+                    p.set_open_action(js("/* template */"));
+                },
+            )
+            .unwrap();
             doc.set_requirement(DocumentRequirement::EnableJavaScripts, declare);
             doc
         };
         let errors = validation_errors(build().finish());
-        assert_eq!(errors.len(), 4 + usize::from(declare));
+        assert_eq!(errors.len(), 5 + usize::from(declare));
+        assert!(errors.contains(&ValidationError::ContainsTemplateActions));
         assert_eq!(
             errors.contains(&ValidationError::ContainsDocumentRequirements),
             declare
@@ -189,7 +198,7 @@ fn archival_diagnostics() {
         assert!(report.iter().all(|(_, v)| v.archival() == Some(profile)));
         let text = String::from_utf8_lossy(&pdf);
         assert!(!text.contains("pdfaid:part"));
-        assert_eq!(text.matches("/AA ").count(), 3);
+        assert_eq!(text.matches("/AA ").count(), 4);
     }
 }
 

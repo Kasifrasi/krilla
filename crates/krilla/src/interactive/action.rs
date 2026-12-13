@@ -296,7 +296,9 @@ impl HideTarget {
                 obj.primitive(TextStr(name));
             }
             Self::Widget { page_index, name } => {
-                obj.primitive(sc.named_widget_ref(*page_index, name)?);
+                obj.primitive(
+                    sc.named_widget_ref(crate::page::PageTarget::Visible(*page_index), name)?,
+                );
             }
         }
         Ok(())

@@ -24,7 +24,7 @@ use crate::interchange::embed::EmbeddedFile;
 use crate::interchange::metadata::Metadata;
 use crate::interchange::outline::Outline;
 use crate::interchange::tagging::TagTree;
-use crate::page::{Page, PageSettings};
+use crate::page::{Page, PageSettings, PageTarget};
 #[cfg(feature = "pdf")]
 use crate::pdf::PdfDocument;
 use crate::serialize::{SerializeContext, SerializeSettings};
@@ -143,7 +143,7 @@ impl Document {
         Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            page_index,
+            PageTarget::Visible(page_index),
             PageSettings::default(),
         )
     }
@@ -154,7 +154,7 @@ impl Document {
         Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            page_index,
+            PageTarget::Visible(page_index),
             page_settings,
         )
     }
@@ -177,6 +177,7 @@ impl Document {
     /// The surface uses ordinary page coordinates. This creates static artwork
     /// without widgets, page actions or structure tags. The template occupies
     /// no page index. Instantiating it is left to the reader.
+    /// See [Self::register_interactive_page_template] for widgets and page events.
     ///
     /// Returns `None` without invoking `draw` for an empty, oversized or
     /// already registered page or template name.
@@ -187,13 +188,35 @@ impl Document {
         size: crate::geom::Size,
         draw: impl FnOnce(&mut crate::surface::Surface<'_>),
     ) -> Option<()> {
+        self.register_interactive_page_template(name, size, |page| draw(&mut page.surface()))
+    }
+
+    /// Register a hidden form page with artwork, widgets and optional page actions.
+    ///
+    /// Add the widgets' fields to the document field tree exactly as for visible
+    /// pages. A field may have placements on both kinds of page. Templates do
+    /// not occupy a page index or participate in the visible structure tree.
+    /// A reader instantiates the template and handles any field renaming.
+    ///
+    /// Returns `None` without invoking `build` for invalid or duplicate names.
+    #[must_use]
+    pub fn register_interactive_page_template(
+        &mut self,
+        name: &str,
+        size: crate::geom::Size,
+        build: impl FnOnce(&mut Page<'_>),
+    ) -> Option<()> {
         let key = self.available_page_name(name)?;
-        let id = crate::page::write_page_template(
+        let settings = PageSettings::from_wh(size.width(), size.height())?;
+        let id = self.serializer_context.new_ref();
+        let mut page = Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            size,
-            draw,
+            PageTarget::Template(id),
+            settings,
         );
+        build(&mut page);
+        page.finish();
         self.chunk_container.page_templates.insert(key, id);
         Some(())
     }
