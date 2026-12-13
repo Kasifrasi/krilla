@@ -12,7 +12,10 @@ mod choices;
 mod defaults;
 pub use defaults::{FieldGroupDefaults, GroupFieldType};
 pub mod format;
+pub mod rich_text;
+pub mod seed;
 mod selection;
+mod text_stream;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -242,12 +245,25 @@ impl AcroForm {
     ) -> KrillaResult<()> {
         let mut chunk = sc.new_chunk();
         let mut form = chunk.indirect(root_ref).start::<Form>();
+        let appearance = self
+            .default_appearance
+            .as_ref()
+            .map(|appearance| appearance.serialize(sc, chunk_container, &mut self.rd_builder));
 
         if let Some(field_tree) = &self.field_tree {
             let fields = field_tree
                 .fields
                 .iter()
-                .map(|node| node.serialize_node(sc, chunk_container, None, &self.groups, ""))
+                .map(|node| {
+                    node.serialize_node(
+                        sc,
+                        chunk_container,
+                        None,
+                        &self.groups,
+                        "",
+                        appearance.as_deref(),
+                    )
+                })
                 .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
@@ -263,9 +279,8 @@ impl AcroForm {
             form.calculation_order(order);
         }
 
-        if let Some(appearance) = &self.default_appearance {
-            let buf = appearance.serialize(sc, chunk_container, &mut self.rd_builder);
-            form.default_appearance(pdf_writer::Str(&buf));
+        if let Some(appearance) = &appearance {
+            form.default_appearance(pdf_writer::Str(appearance));
         }
         if let Some(alignment) = self.default_alignment {
             form.quadding(alignment.into());
@@ -314,6 +329,15 @@ pub struct FieldTree {
     pub fields: Vec<Node>,
 }
 
+// Scripts can be serialized after the field tree has been consumed. Keep just
+// the information needed to resolve references and check selection bounds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldTarget {
+    Group,
+    Terminal,
+    Choice { count: usize, multiple: bool },
+}
+
 impl FieldTree {
     /// Create a new field tree.
     pub fn new() -> Self {
@@ -327,22 +351,40 @@ impl FieldTree {
 
     // A group and a terminal field share the same namespace. Keep the
     // qualified names for ResetForm and SubmitForm, including group targets.
-    fn validate_names(&self) -> KrillaResult<HashSet<String>> {
-        fn visit(nodes: &[Node], prefix: &str, names: &mut HashSet<String>) -> KrillaResult<()> {
+    fn validate_names(&self) -> KrillaResult<HashMap<String, FieldTarget>> {
+        fn visit(
+            nodes: &[Node],
+            prefix: &str,
+            names: &mut HashMap<String, FieldTarget>,
+        ) -> KrillaResult<()> {
             for node in nodes {
-                let name = match node {
-                    Node::Group(group) => &group.name,
+                let (name, target) = match node {
+                    Node::Group(group) => (&group.name, FieldTarget::Group),
                     Node::Leaf(field) => match field {
-                        FieldKind::Text(f) => &f.name,
-                        FieldKind::PushButton(f) => &f.name,
-                        FieldKind::Checkbox(f) => &f.name,
-                        FieldKind::Radio(f) => &f.name,
-                        FieldKind::ListBox(f) => &f.name,
-                        FieldKind::ComboBox(f) => &f.name,
-                        FieldKind::Signature(f) => &f.name,
+                        FieldKind::Text(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::PushButton(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::Checkbox(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::Radio(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::ListBox(f) => (
+                            &f.name,
+                            FieldTarget::Choice {
+                                count: f.kind.options.len(),
+                                multiple: f.flags.contains(FieldFlags::MULTI_SELECT),
+                            },
+                        ),
+                        FieldKind::ComboBox(f) => (
+                            &f.name,
+                            FieldTarget::Choice {
+                                count: f.kind.options.len(),
+                                multiple: false,
+                            },
+                        ),
+                        FieldKind::Signature(f) => (&f.name, FieldTarget::Terminal),
                     },
                 };
-                if name.is_empty() || name.contains('.') || !names.insert(format!("{prefix}{name}"))
+                if name.is_empty()
+                    || name.contains('.')
+                    || names.insert(format!("{prefix}{name}"), target).is_some()
                 {
                     return Err(KrillaError::InvalidFieldName(format!("{prefix}{name}")));
                 }
@@ -357,7 +399,7 @@ impl FieldTree {
             }
             Ok(())
         }
-        let mut names = HashSet::new();
+        let mut names = HashMap::new();
         visit(&self.fields, "", &mut names)?;
         Ok(names)
     }
@@ -393,20 +435,39 @@ impl FieldGroup {
         parent_ref: Option<Ref>,
         defaults: &BTreeMap<String, FieldGroupDefaults>,
         prefix: &str,
+        mut appearance: Option<&[u8]>,
     ) -> KrillaResult<Ref> {
         let ref_ = sc.new_ref();
         let path = format!("{prefix}{}", self.name);
         let prefix = format!("{path}.");
+        // The AcroForm is not a field's /Parent. Provide an inheritable /DA
+        // once at the first typed variable-text group (ISO 32000-1, Table 222).
+        let local = defaults.get(&path);
+        let group_appearance = local
+            .filter(|defaults| defaults.defines_variable_text())
+            .and_then(|_| appearance.take());
         let children: Vec<_> = self
             .fields
             .iter()
-            .map(|node| node.serialize_node(sc, chunk_container, Some(ref_), defaults, &prefix))
+            .map(|node| {
+                node.serialize_node(
+                    sc,
+                    chunk_container,
+                    Some(ref_),
+                    defaults,
+                    &prefix,
+                    appearance,
+                )
+            })
             .collect::<KrillaResult<_>>()?;
 
         let mut field = chunk_container.non_stream.fields.form_field(ref_);
         field.partial_name(TextStr(&self.name)).children(children);
-        if let Some(defaults) = defaults.get(&path) {
-            defaults.write(&mut field);
+        if let Some(defaults) = local {
+            defaults.write(&mut field, sc, &mut chunk_container.streams.field_values);
+        }
+        if let Some(appearance) = group_appearance {
+            field.vartext_default_appearance(pdf_writer::Str(appearance));
         }
 
         if let Some(parent_ref) = parent_ref {
@@ -436,11 +497,17 @@ impl Node {
         parent_ref: Option<Ref>,
         defaults: &BTreeMap<String, FieldGroupDefaults>,
         prefix: &str,
+        appearance: Option<&[u8]>,
     ) -> KrillaResult<Ref> {
         match self {
-            Self::Group(field_group) => {
-                field_group.serialize_group(sc, chunk_container, parent_ref, defaults, prefix)
-            }
+            Self::Group(field_group) => field_group.serialize_group(
+                sc,
+                chunk_container,
+                parent_ref,
+                defaults,
+                prefix,
+                appearance,
+            ),
             Self::Leaf(field_kind) => field_kind.serialize_field(sc, chunk_container, parent_ref),
         }
     }
@@ -632,6 +699,12 @@ impl<T> FormField<T> {
             }
         }
         Ok(())
+    }
+
+    /// The field's alternative name (/TU), if supplied. A producer can reuse
+    /// this text for /Contents when it describes the individual widget.
+    pub fn alt_name(&self) -> Option<&str> {
+        self.alt_name.as_deref()
     }
 
     /// Set the alternative name of the field.
@@ -1044,6 +1117,7 @@ impl FormField<kind::Text> {
         use unicode_segmentation::UnicodeSegmentation;
         use KrillaError::InvalidTextAppearance;
 
+        self.validate_rich_text(version)?;
         // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
         if self.kind.max_length.is_some_and(|n| n < 0) {
             return Err(InvalidTextAppearance("MaxLen cannot be negative"));
@@ -1074,6 +1148,9 @@ impl FormField<kind::Text> {
         // never prefill a password. Do not copy sensitive text into errors.
         let password = self.flags.contains(FieldFlags::PASSWORD);
         let values = self.kind.value.iter().chain(&self.kind.default_value);
+        for value in values.clone() {
+            text_stream::check(version, value)?;
+        }
         #[cfg(feature = "simple-text")]
         let values = values.chain(self.kind.display_value.iter().filter(|_| comb || password));
         for value in values {
@@ -1182,8 +1259,11 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears any display override. Custom streams must be updated by the caller.
+    /// Clears rich text and display overrides. Custom streams must be updated by the caller.
+    /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn set_value(&mut self, value: Option<String>) {
+        self.flags.remove(FieldFlags::RICH_TEXT);
+        self.kind.rich_spans = None;
         #[cfg(feature = "simple-text")]
         {
             self.kind.display_value = None;
@@ -1192,7 +1272,8 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears any display override. Custom streams must be updated by the caller.
+    /// Clears rich text and display overrides. Custom streams must be updated by the caller.
+    /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn with_value(mut self, value: Option<String>) -> Self {
         self.set_value(value);
         self
@@ -1589,7 +1670,9 @@ impl<T: SerializableField> FormField<T> {
         }
         // ISO 14289-1 §7.18.1 applies per visible widget. A hidden or
         // cropped sibling cannot make another widget's description optional.
-        if self.alt_name.as_ref().is_none_or(String::is_empty) && sc.validates_accessibility() {
+        if self.alt_name.as_ref().is_none_or(String::is_empty)
+            && sc.accessibility() == Some(crate::configure::Accessibility::UA1)
+        {
             let widgets = &sc.validation_store().widgets;
             if self
                 .annotations
@@ -1607,6 +1690,16 @@ impl<T: SerializableField> FormField<T> {
         let widget = sc.merged_widgets.remove(&root_ref);
         let widget_actions = widget.as_ref().and_then(|w| w.actions.as_deref());
         let field_actions = self.actions.as_ref().filter(|a| !a.is_empty());
+        // In the merged layout even field events are in the annotation's
+        // /AA dictionary. PDF/UA-2 requires /Contents on that widget.
+        if widget.is_some()
+            && field_actions.is_some()
+            && sc.accessibility() == Some(crate::configure::Accessibility::UA2)
+        {
+            if let Some(info) = sc.validation_store().widgets.get_mut(&self.annotations[0]) {
+                info.has_additional_actions = true;
+            }
+        }
         // A merged field and annotation can only have one /AA dictionary.
         if field_actions.is_some() || widget_actions.is_some() {
             let mut aa = field.additional_actions();
@@ -1702,7 +1795,7 @@ pub mod kind {
     use crate::serialize::SerializeContext;
 
     use super::variable_text::VariableText;
-    use super::SerializableField;
+    use super::{rich_text, text_stream, SerializableField};
 
     /// A push button.
     /// Create a field of this type via [`FormField::push_button`](super::FormField::push_button).
@@ -1793,6 +1886,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::text`](super::FormField::text).
     #[derive(Debug, Clone, Default)]
     pub struct Text {
+        pub(super) rich_spans: Option<Vec<rich_text::Span>>,
         #[cfg(feature = "simple-text")]
         pub(super) display_value: Option<String>,
         pub(super) variable_text: VariableText,
@@ -1805,24 +1899,55 @@ pub mod kind {
 
     impl SerializableField for Text {
         const FIELD_TYPE: FieldType = FieldType::Text;
-        type PreSerializeData = ();
+        type PreSerializeData = text_stream::Prepared;
+
+        fn pre_serialize(
+            &self,
+            sc: &mut SerializeContext,
+            chunks: &mut ChunkContainer,
+        ) -> Self::PreSerializeData {
+            let version = sc.serialize_settings().pdf_version();
+            let mut prepare =
+                |s: &str| text_stream::prepare(s, sc, &mut chunks.streams.field_values);
+            let value = self
+                .value
+                .as_deref()
+                .filter(|_| !self.inherit_value)
+                .and_then(&mut prepare);
+            let reset = self
+                .default_value
+                .as_deref()
+                .filter(|_| !self.inherit_default_value)
+                .and_then(&mut prepare);
+            let rich = self.rich_spans.as_ref().map(|spans| {
+                let xml = rich_text::xml(self.value.as_deref().unwrap_or_default(), spans, version);
+                let stream = prepare(&xml);
+                (xml, stream)
+            });
+            text_stream::Prepared { value, reset, rich }
+        }
 
         fn serialize_field<'a>(
             &self,
             field: &mut pdf_writer::writers::Field<'a>,
-            _: Self::PreSerializeData,
+            data: Self::PreSerializeData,
         ) {
             if let Some(value) = self.value.as_ref().filter(|_| !self.inherit_value) {
-                field.text_value(TextStr(value));
+                text_stream::write(field, Name(b"V"), value, data.value);
             }
             if let Some(value) = self
                 .default_value
                 .as_ref()
                 .filter(|_| !self.inherit_default_value)
             {
-                field.text_default_value(TextStr(value));
+                text_stream::write(field, Name(b"DV"), value, data.reset);
             }
-
+            if let Some((xml, stream)) = data.rich {
+                field.vartext_default_style(TextStr(rich_text::default_style(
+                    self.variable_text.text_alignment,
+                )));
+                text_stream::write(field, Name(b"RV"), &xml, stream);
+            }
             if let Some(len) = self.max_length {
                 field.text_max_len(len);
             }
@@ -2045,6 +2170,7 @@ pub mod kind {
     #[derive(Debug, Clone, Default)]
     pub struct Signature {
         pub(super) lock: SignatureLock,
+        pub(super) seed: Option<Box<super::seed::SignatureSeed>>,
         pub(super) permissions: Option<SignaturePermissions>,
     }
 
@@ -2052,6 +2178,9 @@ pub mod kind {
         pub(super) fn validate(&self, sc: &SerializeContext) -> crate::error::KrillaResult<()> {
             use crate::error::KrillaError::InvalidWidget;
             let version = sc.serialize_settings().pdf_version();
+            if let Some(seed) = &self.seed {
+                seed.validate(version)?;
+            }
             if let SignatureLock::Explicit(filter) = &self.lock {
                 if version < PdfVersion::Pdf15 {
                     return Err(InvalidWidget("signature field locks require PDF 1.5"));
@@ -2078,7 +2207,7 @@ pub mod kind {
 
     impl SerializableField for Signature {
         const FIELD_TYPE: FieldType = FieldType::Signature;
-        type PreSerializeData = Option<Ref>;
+        type PreSerializeData = (Option<Ref>, Option<Ref>);
 
         fn pre_serialize(
             &self,
@@ -2086,12 +2215,17 @@ pub mod kind {
             chunk_container: &mut ChunkContainer,
         ) -> Self::PreSerializeData {
             use pdf_writer::types::AccessPermissions;
+            let seed = self.seed.as_ref().map(|seed| {
+                let id = sc.new_ref();
+                seed.write(id, chunk_container);
+                id
+            });
             let filter = match &self.lock {
-                SignatureLock::Disabled => return None,
+                SignatureLock::Disabled => return (None, seed),
                 SignatureLock::Automatic
                     if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15 =>
                 {
-                    return None
+                    return (None, seed)
                 }
                 SignatureLock::Automatic => &SignatureLockFieldFilter::All,
                 SignatureLock::Explicit(filter) => filter,
@@ -2110,14 +2244,17 @@ pub mod kind {
                     SignaturePermissions::Annotations => AccessPermissions::Annotations,
                 });
             }
-            Some(lock_dict_ref)
+            (Some(lock_dict_ref), seed)
         }
 
         fn serialize_field<'a>(
             &self,
             field: &mut pdf_writer::writers::Field<'a>,
-            lock_dict_ref: Self::PreSerializeData,
+            (lock_dict_ref, seed): Self::PreSerializeData,
         ) {
+            if let Some(id) = seed {
+                field.pair(Name(b"SV"), id);
+            }
             if let Some(_ref) = lock_dict_ref {
                 field.signature_field_lock(_ref);
             };
@@ -2315,7 +2452,10 @@ pub mod variable_text {
         /// The complete font is shared across fields, independently of any subsets
         /// used for page content or a widget's initial appearance. This increases
         /// file size but lets readers use characters absent from the initial value.
-        /// Collections, variable fonts and CFF outlines are unsupported.
+        /// A TrueType collection embeds only the selected face. Variable TrueType
+        /// and CFF2 fonts become static TrueType instances containing all glyphs
+        /// and the original Unicode map. Instances omit advanced layout tables.
+        /// Static CFF and variable fonts that forbid subsetting are unsupported.
         /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
         /// when finishing the document.
         Embedded(Font),

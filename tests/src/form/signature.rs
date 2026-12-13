@@ -186,3 +186,109 @@ fn signature_hint_depends_on_fields_even_without_widgets() {
         assert_eq!(text.matches("/FT /Sig").count(), count);
     }
 }
+
+use krilla::form::seed::{SignatureDigest as Digest, SignatureEncoding as Encoding, SignatureSeed};
+
+#[test]
+fn seed_constraints_do_not_require_a_lock_or_a_signature() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let seed = SignatureSeed::new()
+            .with_digests(vec![Digest::Sha256, Digest::Sha384, Digest::Sha512], true)
+            .with_encodings(vec![Encoding::Pkcs7], false)
+            .with_reasons(vec![".".into()], true)
+            .with_key_usage(vec!["1".into(), "X1".into()], true);
+        let field = signature().without_lock().with_seed(Some(seed));
+        let pdf = example(crate::settings_1(), layout, field).unwrap();
+        let data = unsigned(&pdf);
+        assert!(data.contains("/SV ") && !data.contains("/Lock "));
+        let seed = data
+            .split("/Type /SV\n")
+            .nth(1)
+            .unwrap()
+            .split("endobj")
+            .next()
+            .unwrap();
+        for entry in [
+            "/Type /SVCert",
+            "/KeyUsage [(1) (X1)]",
+            "/Ff 32",
+            "/Ff 72",
+            "/Reasons [(.)]",
+            "/SubFilter [/adbe.pkcs7.detached]",
+            "/DigestMethod [/SHA256 /SHA384 /SHA512]",
+        ] {
+            assert!(seed.contains(entry), "{entry} in {seed}");
+        }
+    }
+}
+
+#[test]
+fn invalid_and_unavailable_seed_constraints_are_rejected() {
+    let bad = |settings, seed| {
+        let field = signature().with_seed(Some(seed));
+        assert!(matches!(
+            example(settings, WidgetLayout::Separate, field),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    };
+    bad(
+        crate::settings_17(),
+        SignatureSeed::new().with_digests(vec![Digest::Sha256], true),
+    );
+    bad(
+        crate::settings_1(),
+        SignatureSeed::new().with_encodings(vec![Encoding::Cades], true),
+    );
+    for seed in [
+        SignatureSeed::new(),
+        SignatureSeed::new().with_digests(vec![], true),
+        SignatureSeed::new().with_encodings(vec![], false),
+        SignatureSeed::new().with_reasons(vec![".".into(), "yes".into()], true),
+        SignatureSeed::new().with_reasons(vec![String::new()], true),
+        SignatureSeed::new().with_key_usage(vec!["10X2".into()], true),
+        SignatureSeed::new().with_key_usage(vec!["1111111111".into()], false),
+    ] {
+        bad(crate::settings_25(), seed);
+    }
+}
+
+#[test]
+fn visible_empty_signature_with_seed_and_lock() {
+    use krilla::form::appearance::TextWidgetStyle;
+    let mut doc = Document::new_with(crate::settings_26());
+    doc.set_metadata(crate::metadata_2());
+    let mut page = doc.start_page();
+    let mut field = signature()
+        .with_alt_name(Some("Approval".into()))
+        .with_seed(Some(
+            SignatureSeed::new()
+                .with_encodings(vec![Encoding::Cades], true)
+                .with_digests(vec![Digest::Sha256], true)
+                .with_reasons(vec!["Approved".into(), "Reviewed".into()], false)
+                .with_key_usage(vec!["1".into()], true),
+        ));
+    let widget = field.new_widget_auto(
+        Rect::from_xywh(50., 50., 200., 36.).unwrap(),
+        "Sign here".into(),
+        TextWidgetStyle::new(Font::new(crate::NOTO_SANS.clone(), 0).unwrap(), 0.),
+    );
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    let pdf = doc.finish().unwrap();
+    let data = unsigned(&pdf);
+    for entry in [
+        "/AP ",
+        "/SubFilter [/ETSI.CAdES.detached]",
+        "/Ff 66",
+        "/SV ",
+        "/Lock ",
+    ] {
+        assert!(data.contains(entry), "{entry}");
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("seed_A4", &pdf);
+    }
+}

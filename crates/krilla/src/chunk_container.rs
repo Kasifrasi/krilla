@@ -29,6 +29,7 @@ pub(crate) struct ChunkContainer {
 
 pub(crate) struct StreamChunks {
     pub(crate) scripts: Chunk,
+    pub(crate) field_values: Chunk,
     pub(crate) fonts: Vec<Chunk>,
     pub(crate) shading_functions: Vec<Chunk>,
     pub(crate) patterns: Vec<Chunk>,
@@ -74,6 +75,7 @@ impl ChunkContainer {
             document_actions: BTreeMap::new(),
             streams: StreamChunks {
                 scripts: sc.new_chunk(),
+                field_values: sc.new_chunk(),
                 fonts: vec![],
                 shading_functions: vec![],
                 patterns: vec![],
@@ -514,6 +516,7 @@ impl Visit for StreamChunks {
         self.icc_profiles.visit(sc, f)?;
         self.x_objects.visit(sc, f)?;
         self.scripts.visit(sc, f)?;
+        self.field_values.visit(sc, f)?;
         self.images.visit(sc, f)?;
 
         Ok(())

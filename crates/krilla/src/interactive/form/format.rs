@@ -286,6 +286,60 @@ impl JavaScriptAction {
     }
 }
 
+// Restrict both helpers to common mask positions and literal separators.
+fn checked_mask(mask: &str) -> KrillaResult<String> {
+    let slot = |c: char| matches!(c, '9' | 'A' | 'X');
+    if !mask.chars().any(slot)
+        || !mask
+            .chars()
+            .all(|c| slot(c) || matches!(c, '-' | ' ' | '.' | '/' | '(' | ')' | '+'))
+    {
+        return Err(KrillaError::InvalidScriptArgument(
+            "expected a mask with 9, A or X positions and simple separators",
+        ));
+    }
+    Ok(literal(mask))
+}
+
+impl JavaScriptAction {
+    /// Format a code using the reader's `util.printx` function. Use `9` for
+    /// a digit, `A` for a letter or `X` for an alphanumeric character.
+    /// Literal separators are spaces, hyphens, periods, slashes, parentheses
+    /// and plus signs. For example, `999-999` displays `001234` as `001-234`.
+    /// Store identifiers as strings to preserve leading zeroes.
+    pub fn format_mask(mask: &str) -> KrillaResult<Self> {
+        Self::new(format!(
+            r#"if (event.value != null && event.value !== "" && typeof util !== "undefined" && typeof util.printx === "function") event.value = util.printx({}, String(event.value));"#,
+            checked_mask(mask)?
+        ))
+    }
+
+    /// Ask the reader to apply `AFSpecial_KeystrokeEx` with the same mask
+    /// language as [Self::format_mask]. Readers may insert separators into
+    /// the stored value. For unformatted digits see [Self::keystroke_digits].
+    pub fn keystroke_mask(mask: &str) -> KrillaResult<Self> {
+        Self::new(format!("AFSpecial_KeystrokeEx({});", checked_mask(mask)?))
+    }
+
+    /// Display a stored calendar date in another pattern with the reader's
+    /// `util.scand` and `util.printd`. Only convert exact round trips so a
+    /// lenient parser cannot silently display a different date. Leave blank
+    /// and malformed values unchanged. Validate input separately.
+    pub fn format_date_as(input: DateFormat, output: DateFormat) -> KrillaResult<Self> {
+        Self::new(format!(
+            r#"(function (e) {{
+  if (!e.value || typeof util === "undefined" ||
+      typeof util.scand !== "function" || typeof util.printd !== "function") return;
+  var date = util.scand("{input}", String(e.value));
+  if (date && isFinite(date.getTime()) && util.printd("{input}", date) === String(e.value))
+    e.value = util.printd("{output}", date);
+}})(event);"#,
+            input = input.pattern(),
+            output = output.pattern()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

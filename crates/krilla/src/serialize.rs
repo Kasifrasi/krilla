@@ -15,7 +15,7 @@ use crate::color::{CieBasedColorSpace, DeviceColorSpace, SpecialColorSpace};
 use crate::configure::validate::ValidationStore;
 use crate::configure::{Configuration, PdfVersion, ValidationError, ValidationReport, Validators};
 use crate::error::{KrillaError, KrillaResult, LimitError};
-use crate::form::{AcroForm, FieldTree};
+use crate::form::{AcroForm, FieldTarget, FieldTree};
 use crate::geom::Size;
 use crate::graphics::color::{rgb, ColorSpace, DEVICE_CMYK, DEVICE_GRAY, DEVICE_RGB};
 use crate::graphics::icc::{ICCBasedColorSpace, ICCProfile};
@@ -309,7 +309,7 @@ pub(crate) struct SerializeContext {
     pub(crate) global_objects: GlobalObjects,
     // Actions can be written both on pages and later in merged widgets,
     // after the form has been taken out of global_objects.
-    field_names: HashSet<String>,
+    field_targets: HashMap<String, FieldTarget>,
     // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
     pub(crate) merged_widgets: HashMap<Ref, crate::annotation::MergedWidget>,
@@ -365,7 +365,7 @@ impl SerializeContext {
             global_objects: GlobalObjects::default(),
             cur_ref,
             page_tree_ref,
-            field_names: HashSet::new(),
+            field_targets: HashMap::new(),
             merged_widgets: HashMap::new(),
             page_infos: vec![],
             location: None,
@@ -519,20 +519,17 @@ impl SerializeContext {
             .clone()
     }
 
-    pub(crate) fn validates_accessibility(&self) -> bool {
-        self.serialize_settings
-            .validators()
-            .accessibility()
-            .is_some()
+    pub(crate) fn accessibility(&self) -> Option<crate::configure::Accessibility> {
+        self.serialize_settings.validators().accessibility()
     }
 
-    pub(crate) fn action_field_names(&self) -> &HashSet<String> {
-        &self.field_names
+    pub(crate) fn action_field_targets(&self) -> &HashMap<String, FieldTarget> {
+        &self.field_targets
     }
 
     pub(crate) fn validate_action_fields(&self, names: &[String]) -> KrillaResult<()> {
         for name in names {
-            if !self.field_names.contains(name) {
+            if !self.field_targets.contains_key(name) {
                 return Err(crate::error::KrillaError::UnknownActionField(name.clone()));
             }
         }
@@ -556,7 +553,7 @@ impl SerializeContext {
         self.serialize_destination_profiles(&mut chunk_container);
         self.serialize_page_label_tree(&mut chunk_container);
         self.serialize_outline(&mut chunk_container);
-        self.field_names = self
+        self.field_targets = self
             .global_objects
             .forms
             .prepare_fields(self.serialize_settings.pdf_version())?;
@@ -959,7 +956,9 @@ impl SerializeContext {
         if self.global_objects.forms.field_tree.is_some()
             || !self.global_objects.forms.calculation_order.is_empty()
         {
-            if !self.validation_store.widgets.is_empty() {
+            if self.accessibility() == Some(crate::configure::Accessibility::UA1)
+                && !self.validation_store.widgets.is_empty()
+            {
                 if let Some(tags) = self.global_objects.tag_tree.as_ref() {
                     tags.collect_widget_alts(&mut self.validation_store);
                 }

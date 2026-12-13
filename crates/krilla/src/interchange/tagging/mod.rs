@@ -79,6 +79,8 @@
 //!    - Use [`Page::add_widget_annotation`](crate::page::Page::add_widget_annotation) for each form widget, giving each returned
 //!      identifier its own [`Tag::Form`] parent. For PDF/UA-1, describe the field with
 //!      an alternate name or provide alternate text on each visible widget's parent.
+//!      For PDF/UA-2, supply each widget's `/Contents` or add a [`Tag::Lbl`] sibling.
+//!      Widgets with additional actions always need `/Contents` in PDF/UA-2.
 //!    - Use the `start_tagged` command on [`Surface`], which returns an [Identifier], and
 //!      indicates that all content drawn on the surface should be associated with that
 //!      identifier, until you call the `end_tagged` method. *Important*: Note that you cannot
@@ -1160,7 +1162,7 @@ impl TagGroup {
 
         attributes.finish();
 
-        validate_widget_tags(sc, Some(&self.tag), &children_refs);
+        validate_widget_tags(sc, Some(self), &children_refs);
         serialize_children(
             sc,
             elem_ref,
@@ -1324,24 +1326,40 @@ impl TagTree {
     }
 }
 
-// ISO 14289-1, 7.18.4. Check the actual children after dummy identifiers
-// have been removed. The automatically generated Document root has no TagKind.
+// Check references after removing dummy identifiers. The automatically
+// generated Document root has no parent group.
 fn validate_widget_tags(
     sc: &mut SerializeContext,
-    parent: Option<&TagKind>,
+    parent: Option<&TagGroup>,
     children: &[Reference],
 ) {
-    if !sc.validates_accessibility() {
+    use crate::configure::Accessibility;
+    let Some(profile) = sc.accessibility() else {
         return;
-    }
-    let form = parent.filter(|kind| matches!(kind, TagKind::Form(_)));
-    let mut has_widget = false;
+    };
+    let form = parent.filter(|group| matches!(group.tag, TagKind::Form(_)));
+    let labeled = profile == Accessibility::UA2 && form.is_some_and(|group| {
+        group.children.iter().any(|child| matches!(child,
+            Node::Group(label) if matches!(label.tag, TagKind::Lbl(_)) && !label.children.is_empty()))
+    });
+
+    let mut count = 0;
     for child in children {
         if let Reference::ContentIdentifier(IdentifierType::AnnotationIdentifier(id)) = child {
             if let Some(&widget) = sc.validation_store().widgets.get(id) {
-                has_widget = true;
-                if widget.visible && form.is_none() {
+                count += 1;
+                // The visibility exemption in ISO 14289-1, 7.18.4 does not
+                // apply to tagged PDF/UA-2 widgets (ISO 14289-2, 8.10.1).
+                if (widget.visible || profile == Accessibility::UA2) && form.is_none() {
                     sc.register_validation_error(ValidationError::WidgetOutsideForm(
+                        widget.location,
+                    ));
+                }
+                if profile == Accessibility::UA2
+                    && !widget.has_contents
+                    && (!labeled || widget.has_additional_actions)
+                {
+                    sc.register_validation_error(ValidationError::MissingAnnotationAltText(
                         widget.location,
                     ));
                 }
@@ -1349,10 +1367,14 @@ fn validate_widget_tags(
         }
     }
 
-    // Krilla does not emit a PrintField Role attribute on Form elements.
-    if let Some(tag) = form {
-        if children.len() != 1 || !has_widget {
-            sc.register_validation_error(ValidationError::InvalidFormTag(tag.location()));
+    if let Some(group) = form {
+        let invalid = match profile {
+            // Krilla does not emit a PrintField Role attribute.
+            Accessibility::UA1 => children.len() != 1 || count != 1,
+            Accessibility::UA2 => count > 1,
+        };
+        if invalid {
+            sc.register_validation_error(ValidationError::InvalidFormTag(group.tag.location()));
         }
     }
 }

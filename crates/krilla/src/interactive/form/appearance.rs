@@ -9,6 +9,7 @@ use unicode_bidi::ParagraphBidiInfo;
 mod style;
 mod toggle;
 use super::kind::{ComboBox, ListBox};
+use super::rich_text::{self, RichTextStyle, TextDecoration};
 pub use style::{FontSize, TextFieldStyle};
 pub use toggle::ToggleSymbol;
 use unicode_segmentation::UnicodeSegmentation;
@@ -18,6 +19,7 @@ pub(crate) enum Automatic {
     Inherit,
     Toggle(ToggleSymbol),
     Button(Box<TextWidgetStyle>),
+    Signature(String, Box<TextWidgetStyle>),
 }
 
 use std::collections::HashMap;
@@ -109,7 +111,11 @@ impl FormField<Text> {
             // The common field check already verified the cell count and content.
             Content::Comb(text, self.kind.max_length.unwrap() as usize)
         } else {
-            Content::Text(text, multiline)
+            Content::Text(
+                text,
+                multiline,
+                self.kind.rich_spans.as_deref().unwrap_or_default(),
+            )
         };
         style.draw(
             content,
@@ -135,6 +141,21 @@ impl FormField<super::kind::PushButton> {
         let mut widget = self.new_widget(rect, Stream::empty());
         widget.auto_style = Some(Automatic::Button(Box::new(style)));
         widget.with_normal_caption(caption)
+    }
+}
+
+impl FormField<super::kind::Signature> {
+    /// Draw a centered placeholder on an unsigned signature widget.
+    /// The label is static artwork. The field has no signature value.
+    pub fn new_widget_auto(
+        &self,
+        rect: Rect,
+        label: String,
+        style: TextWidgetStyle,
+    ) -> WidgetAnnotation<SimpleAppearanceStream> {
+        let mut widget = self.new_widget(rect, Stream::empty());
+        widget.auto_style = Some(Automatic::Signature(label, Box::new(style)));
+        widget
     }
 }
 
@@ -169,7 +190,7 @@ fn text_widget(
 }
 
 enum Content<'a> {
-    Text(&'a str, bool),
+    Text(&'a str, bool, &'a [rich_text::Span]),
     Comb(&'a str, usize),
     List(&'a ListBox),
     Caption(&'a str),
@@ -185,7 +206,7 @@ impl TextWidgetStyle {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
-        let multiline = matches!(content, Content::Text(_, true) | Content::List(_));
+        let multiline = matches!(content, Content::Text(_, true, _) | Content::List(_));
         let button = matches!(content, Content::Caption(_));
         let TextWidgetStyle {
             font,
@@ -219,7 +240,7 @@ impl TextWidgetStyle {
             .finish()
             .ok_or(InvalidTextAppearance("empty clip path"))?;
         let mut line_height = (layout.ascent - layout.descent) / layout.em * font_size;
-        if auto && matches!(content, Content::Text(_, true)) {
+        if auto && matches!(content, Content::Text(_, true, _)) {
             line_height = line_height.max(layout.bbox_height / layout.em * font_size);
         }
         let baseline = if multiline {
@@ -271,25 +292,28 @@ impl TextWidgetStyle {
                     .map(|option| layout.shape(option.label()))
                     .collect()
             }
-            Content::Text(text, true) => {
+            Content::Text(text, true, _) => {
                 normalized = text.replace("\r\n", "\n").replace('\t', " ");
                 let mut lines = Vec::new();
+                let mut offset = 0;
                 for paragraph in normalized.split(HARD_BREAKS) {
                     if lines.len() >= limit {
                         break;
                     }
                     wrap(
                         paragraph,
+                        offset,
                         &layout,
                         font_size,
                         clip.width(),
                         limit,
                         &mut lines,
                     );
+                    offset += paragraph.len() + 1;
                 }
                 lines
             }
-            Content::Text(text, false) | Content::Caption(text) => vec![layout.shape(text)],
+            Content::Text(text, false, _) | Content::Caption(text) => vec![layout.shape(text)],
         };
         let mut runs = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
@@ -342,10 +366,13 @@ impl TextWidgetStyle {
                 surface.draw_path(&highlight);
             }
         }
-        if inherit {
+        // A single editing color inside every BT would override span colors.
+        let styled = matches!(content, Content::Text(_, _, spans) if !spans.is_empty());
+        if inherit && (!styled || runs.is_empty()) {
             surface.set_widget_text(&font, font_size, &fill, runs.is_empty());
         }
-        surface.set_fill(Some(fill));
+        surface.set_fill(Some(fill.clone()));
+        let mut current_color = None;
         for (i, mut x, y, line) in runs {
             if let Some(cells) = &cells {
                 let mut cell = PathBuilder::new();
@@ -353,8 +380,32 @@ impl TextWidgetStyle {
                 surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
             }
             for run in line {
+                if current_color != run.style.color {
+                    current_color = run.style.color;
+                    let mut styled = fill.clone();
+                    if let Some(color) = current_color {
+                        styled.paint = color.into();
+                    }
+                    surface.set_fill(Some(styled));
+                }
                 let pos = Point::from_xy(x, y);
-                x += run.width(font_size);
+                let width = run.width(font_size);
+                if let Some(line) = run.style.decoration {
+                    let shift = match line {
+                        TextDecoration::Underline => 0.1,
+                        TextDecoration::LineThrough => -0.3,
+                    };
+                    if let Some(rect) =
+                        Rect::from_xywh(x, y + shift * font_size, width, font_size * 0.05)
+                    {
+                        let mut path = PathBuilder::new();
+                        path.push_rect(rect);
+                        if let Some(path) = path.finish() {
+                            surface.draw_path(&path);
+                        }
+                    }
+                }
+                x += width;
                 surface.draw_glyphs(pos, &run.glyphs, run.font, run.text, font_size, false);
             }
             if cells.is_some() {
@@ -378,6 +429,7 @@ impl TextWidgetStyle {
 // line so the new line boundaries participate in shaping.
 fn wrap<'a>(
     text: &'a str,
+    offset: usize,
     layout: &Layout<'_>,
     size: f32,
     width: f32,
@@ -386,7 +438,7 @@ fn wrap<'a>(
 ) {
     let paragraph = ParagraphBidiInfo::new(text, None);
     let mut glyphs = Vec::new();
-    for run in layout.shape_line(&paragraph, 0..text.len()) {
+    for run in layout.shape_line(&paragraph, offset, 0..text.len()) {
         for mut glyph in run.glyphs {
             glyph.text_range.start += run.offset;
             glyph.text_range.end += run.offset;
@@ -395,7 +447,7 @@ fn wrap<'a>(
     }
     let push = |lines: &mut Vec<Vec<Run<'a>>>, start: usize, end: usize| {
         let line = text[start..end].trim_end_matches(' ');
-        lines.push(layout.shape_line(&paragraph, start..start + line.len()));
+        lines.push(layout.shape_line(&paragraph, offset, start..start + line.len()));
     };
     glyphs.sort_by_key(|g| g.text_range().start);
     let mut breaks = unicode_linebreak::linebreaks(text).peekable();
@@ -450,7 +502,7 @@ fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>)
                     FieldKind::ComboBox(f) => f.identifier,
                     FieldKind::Checkbox(f) => f.identifier,
                     FieldKind::Radio(f) => f.identifier,
-                    _ => None,
+                    FieldKind::Signature(f) => f.identifier,
                 };
                 if let Some(id) = id {
                     fields.insert(id, field);
@@ -500,10 +552,29 @@ pub(crate) fn prepare_widgets(
             let frame = Frame::new(widget.rect(), widget.style())?;
             match (widget, style, field) {
                 (
+                    WidgetAnnotationKind::Simple(w),
+                    Automatic::Signature(label, style),
+                    FieldKind::Signature(_),
+                ) => {
+                    w.set_normal_stream(style.draw(
+                        Content::Caption(&label),
+                        TextAlignment::Center,
+                        false,
+                        frame,
+                        sc,
+                        chunks,
+                    )?);
+                }
+                (
                     WidgetAnnotationKind::Named(w),
                     Automatic::Button(style),
                     FieldKind::PushButton(_),
                 ) => {
+                    if w.has_icons() {
+                        return Err(crate::error::KrillaError::InvalidWidget(
+                            "button icons require a manual appearance",
+                        ));
+                    }
                     w.set_normal_stream(style.draw(
                         Content::Caption(w.normal_caption().unwrap_or_default()),
                         TextAlignment::Center,
@@ -545,7 +616,7 @@ pub(crate) fn prepare_widgets(
                         .as_deref()
                         .unwrap_or_else(|| combo.value.map_or("", |i| combo.options[i].label()));
                     w.set_normal_stream(style.draw(
-                        Content::Text(text, false),
+                        Content::Text(text, false, &[]),
                         combo.variable_text.text_alignment,
                         inherit,
                         frame,

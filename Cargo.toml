@@ -57,6 +57,7 @@ unicode-linebreak = "0.1.5"
 unicode-script = "0.5.8"
 unicode-segmentation = "1.13"
 usvg = { version = "0.51.0", default-features = false }
+write-fonts = "0.56.0"
 xmlwriter = "0.1.0"
 xmp-writer = { git = "https://github.com/LaurenzV/xmp-writer", rev = "a7be4a596d1c43f032b27ca1ded958b33c8cc038" }
 yoke = { version = "0.8.0", features = ["derive"] }

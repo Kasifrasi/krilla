@@ -143,7 +143,7 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             font.bbox_height
         };
     let width = match content {
-        Content::Text(text, true) => {
+        Content::Text(text, true, _) => {
             let text = text.replace("\r\n", "\n").replace('\t', " ");
             let leading = font.bbox_height.max(font.ascent - font.descent) / em;
             for points in (5..=12).rev() {
@@ -153,15 +153,18 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
                     continue;
                 }
                 let mut lines = Vec::new();
+                let mut offset = 0;
                 for paragraph in text.split(HARD_BREAKS) {
                     wrap(
                         paragraph,
+                        offset,
                         font,
                         size,
                         clip.width(),
                         rows.saturating_add(1),
                         &mut lines,
                     );
+                    offset += paragraph.len() + 1;
                     if lines.len() > rows {
                         break;
                     }
@@ -176,7 +179,7 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             }
             return 4.0;
         }
-        Content::Text(text, false) | Content::Caption(text) => advance(font, text),
+        Content::Text(text, false, _) | Content::Caption(text) => advance(font, text),
         Content::Comb(text, count) => {
             text.graphemes(true)
                 .map(|s| advance(font, s))

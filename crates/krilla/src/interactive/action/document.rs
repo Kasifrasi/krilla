@@ -1,8 +1,8 @@
 //! Typed actions for the reader's document and application objects.
 use std::collections::HashSet;
 
-use super::{JavaScriptAction, KrillaError, KrillaResult, Script, SerializeContext};
-use crate::form::format::literal;
+use super::{JavaScriptAction, KrillaError, KrillaResult, OperandKind, Script, SerializeContext};
+use crate::form::{format::literal, FieldTarget};
 
 impl JavaScriptAction {
     /// Ask the reader to recalculate in the document's
@@ -32,6 +32,7 @@ impl JavaScriptAction {
         }
         Ok(Self {
             script: Script::ResetFields,
+            operand_kind: OperandKind::Any,
             operands: fields.iter().map(|name| name.to_string()).collect(),
         })
     }
@@ -41,13 +42,11 @@ impl JavaScriptAction {
     /// Unknown names and groups cause an export error. The reader determines
     /// the value type and can omit unavailable fields.
     pub fn copy_field_value(field: &str) -> KrillaResult<Self> {
-        if field.is_empty() {
-            return Err(KrillaError::InvalidScriptArgument("expected a field name"));
-        }
-        Ok(Self {
-            script: Script::CopyFieldValue(field.into()),
-            operands: Box::default(),
-        })
+        Self::for_field(
+            field,
+            "if (f) event.value = f.value;",
+            OperandKind::Terminal,
+        )
     }
 
     /// Display a message on user activation, if the reader allows alerts.
@@ -70,38 +69,22 @@ impl JavaScriptAction {
     // only when the script depends on the completed field tree.
     pub(crate) fn resolve(&self, sc: &SerializeContext) -> KrillaResult<Option<Self>> {
         sc.validate_action_fields(&self.operands)?;
-        let fields = sc.action_field_names();
-        match &self.script {
-            Script::Inline(_) | Script::Stream(_) => return Ok(None),
-            Script::CopyFieldValue(field) => {
-                if !fields.contains(field) {
-                    return Err(KrillaError::UnknownActionField(field.clone()));
-                }
-                let prefix = format!("{field}.");
-                if fields.iter().any(|name| name.starts_with(&prefix)) {
-                    return Err(KrillaError::InvalidScriptArgument(
-                        "copy_field_value requires a terminal field",
-                    ));
-                }
-                return Self::new(format!(
-                    r#"(function (f) {{ if (f) event.value = f.value; }})(this.getField({}));"#,
-                    literal(field)
-                ))
-                .map(Some);
+        let fields = sc.action_field_targets();
+        if self.operand_kind != OperandKind::Any {
+            for name in &self.operands {
+                self.operand_kind.check(fields[name])?;
             }
-            Script::ResetFields => {}
         }
+        if !matches!(self.script, Script::ResetFields) {
+            return Ok(None);
+        }
+
         let wanted: HashSet<_> = self.operands.iter().map(String::as_str).collect();
-        // Every nonempty group has an immediate child. A prefix is a parent
-        // only at a period boundary: "line" must never reset "line2".
-        let groups: HashSet<_> = fields
-            .iter()
-            .filter_map(|name| name.rsplit_once('.').map(|(parent, _)| parent))
-            .collect();
+        // Compare only at a period boundary: "line" must never reset "line2".
         let mut selected: Vec<_> = fields
             .iter()
-            .map(String::as_str)
-            .filter(|name| !groups.contains(name))
+            .filter(|(_, target)| **target != FieldTarget::Group)
+            .map(|(name, _)| name.as_str())
             .filter(|name| {
                 wanted.contains(name)
                     || name

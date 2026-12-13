@@ -35,20 +35,34 @@ comparisons as independent verification. Never run untrusted PDF scripts.
 - Generated helper programs quote literals. Arbitrary trusted source is
   opaque. The library has no viewer, JavaScript runtime or network transport.
 
-## Remaining acceptance
+## Extended forms and verification
 
-1. Reproduce [selection](CHOICE_EVENTS.md), [reset](RESETS.md) and
-   [multiplacement](VIEWER_CHECKS.md) edits in desktop Acrobat Reader and
-   Edge. Include a focused edit, a committed edit and scripts disabled.
-   Inspect /V, /DV, /I, /AS and every normal appearance in a fresh process.
-2. Keep the paired choice interpretation for PDF 1.7 under review. Do not
-   change export values to compensate for a particular viewer. Use unique
-   single-string options where possible.
-3. Check printed pages on paper and keyboard navigation with a screen
-   reader. Record the OS, viewer and assistive technology versions, tab
-   order, field names, announced value and page visibility. A conforming
-   file alone cannot establish this behavior.
-4. Review optional follow-ups separately, including rich text, signature
-   seed values, button icons, additional editing font formats, PDF/UA-2 and
-   further ECMAScript methods. Existing PDF editing, cryptographic signing,
-   XFA and executing actions are outside this writer's test scope.
+- Review [field inheritance and validator discrepancies](STRUCTURE.md)
+  separately from [keyboard checks](ACCESSIBILITY.md). The latter exercise
+  focus and role queries. Spoken output and physical prints remain untested.
+- Review [ECMAScript helpers](ECMASCRIPT.md) with the tests in form/ecma.rs
+  and the isolated Node.js harness. Only the generated programs are run in
+  the harness. A PDF reader supplies the document, field, event and util APIs.
+- The rich_text tests cover structured paragraphs, RGB spans, underline and
+  strikeout. Check /RV, /V, /DS and /AP together. Long values use UTF-16BE
+  streams. Arbitrary XHTML and CSS imports are outside this subset.
+- In signature.rs verify that an unsigned placeholder, optional /SV constraints
+  and /Lock are independent. Verify /Cert key usage, reasons, digests and
+  encodings. Signing and certificate verification occur outside the writer.
+- In widget_options.rs check icon references in the same /MK as the caption.
+  Manual icons need matching authored appearances. The icon-only constructor
+  reuses its stream. PDF/A still rejects conditional appearances.
+- Embedded editing fonts now include TrueType collection faces and static
+  instances of variable TrueType and CFF2. Instancing preserves the glyphs
+  and Unicode mapping but drops advanced layout tables. Static CFF1 and
+  instancing fonts with a no-subsetting restriction remain unsupported.
+- PDF/UA-2 is experimental. See tests/src/validate/ua2.rs and the positive and
+  negative veraPDF checks. Full ISO 32005 containment and human assessment
+  remain separate from this profile's form checks.
+
+## Scope of further acceptance
+
+Desktop reader comparisons are deferred. Keep the paired choice interpretation
+for PDF 1.7 under review without adapting field values to a particular reader.
+Existing PDF editing, cryptographic signing, XFA and executing actions are
+outside the writer's scope.

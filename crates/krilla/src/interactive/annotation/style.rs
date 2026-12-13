@@ -152,6 +152,9 @@ impl WidgetStyle {
         {
             let mut mk = annotation.appearance_characteristics();
             if let Some(captions) = captions {
+                if let Some(icons) = &captions.icons {
+                    icons.write(&mut mk);
+                }
                 if let Some(text) = &captions.normal {
                     mk.normal_caption(TextStr(text));
                 }

@@ -69,13 +69,16 @@ fn nested_text_and_document_defaults() {
         doc.set_form_default_alignment(TextAlignment::Right);
         let pdf = doc.finish().unwrap();
         let text = String::from_utf8_lossy(&pdf);
-        assert_eq!(text.matches("/DA (").count(), 1);
+        // The document default and the first typed group share one font.
+        assert_eq!(text.matches("/DA (/ff0 0 Tf)").count(), 2);
         assert!(text.contains("/Q 2"));
         let top = object(&text, "order");
+        assert!(top.contains("/DA (/ff0 0 Tf)"));
         for key in ["/FT /Tx", "/V (shared)", "/DV (parent)", "/Ff 1"] {
             assert!(top.contains(key), "{key} in {top}");
         }
         let section = object(&text, "section");
+        assert!(!section.contains("/DA "));
         assert!(section.contains("/Ff 3"));
         assert!(section.contains("/DV (child)"));
         let first = object(&text, "first");
@@ -155,10 +158,54 @@ fn inheritance_preserves_type_specific_flags_and_local_appearance() {
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/FT /Ch").count(), 1);
     assert!(object(&text, "x").contains("/Ff 4"));
+    let default = object(&text, "x")
+        .split_once("/DA ")
+        .unwrap()
+        .1
+        .split_once(')')
+        .unwrap()
+        .0;
+    assert_eq!(text.matches(&format!("/DA {default})")).count(), 2);
     assert!(object(&text, "combo").contains("/Ff 393220"));
     assert!(!object(&text, "combo").contains("/DA "));
     assert!(object(&text, "list").contains("/Ff 0"));
     assert!(object(&text, "list").contains("/DA "));
+    assert!(!object(&text, "list").contains(default));
+}
+
+#[test]
+fn document_appearance_reaches_fields_without_a_typed_ancestor() {
+    let mut doc = Document::new_with(crate::settings_1());
+    doc.start_page().finish();
+    doc.set_form_default_appearance(VariableAppearance {
+        font_size: 14.0,
+        ..Default::default()
+    });
+    let mut mixed = FieldGroup::new("mixed".into());
+    mixed.push(FormField::checkbox("check".into(), false));
+    mixed.push(FormField::listbox("list".into()));
+    mixed.push(FormField::combobox("combo".into()));
+    let mut typed = FieldGroup::new("typed".into());
+    typed.push(FormField::text("inherited".into()));
+    typed.push(FormField::text("local".into()).with_appearance(VariableAppearance::default()));
+    mixed.push(typed);
+    doc.set_field_group_defaults(
+        "mixed.typed".into(),
+        FieldGroupDefaults::new().with_field_type(GroupFieldType::Text),
+    );
+    doc.set_field_tree(FieldTree {
+        fields: vec![FormField::text("top".into()).into(), mixed.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    for name in ["top", "list", "combo", "typed"] {
+        assert!(object(&text, name).contains("/DA (/ff0 14 Tf)"));
+    }
+    for name in ["mixed", "check", "inherited"] {
+        assert!(!object(&text, name).contains("/DA "));
+    }
+    assert!(object(&text, "local").contains("/DA (/ff0 0 Tf)"));
+    assert!(!text.contains("/ff1 "));
 }
 
 #[test]

@@ -126,13 +126,16 @@ pub enum ValidationError {
     MissingHeadingTitle,
     /// The document does not contain an outline.
     MissingDocumentOutline,
-    /// An annotation is missing an alt text.
+    /// An annotation lacks a required description. For PDF/UA-2 this also
+    /// covers widgets without a label or with additional actions that need
+    /// a nonempty `/Contents` entry (ISO 14289-2, 8.10.2.3).
     MissingAnnotationAltText(Option<Location>),
     /// A visible widget lacks both a field alternate name and alternate text on its parent.
     MissingFieldAltName(Option<Location>),
-    /// A visible widget is not a direct child of a Form structure element.
+    /// A widget that needs a Form structure element is not its direct child.
     WidgetOutsideForm(Option<Location>),
-    /// A Form structure element does not contain exactly one widget reference.
+    /// A Form structure element contains too many widgets, or in PDF/UA-1
+    /// does not contain exactly one widget and no other children.
     InvalidFormTag(Option<Location>),
     /// The date of the document is missing.
     // We need this because for some standards we need to add the
@@ -618,7 +621,7 @@ pub enum Archival {
 impl Archival {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
-            // ISO 14289-1, 7.18.4 applies only to the accessibility validator.
+            // ISO 14289-1, 7.18.4 and ISO 14289-2, 8.10.1 are accessibility rules.
             (_, ValidationError::WidgetOutsideForm(_) | ValidationError::InvalidFormTag(_)) => {
                 false
             }
@@ -1276,23 +1279,43 @@ pub enum Accessibility {
     ///
     /// [`TagKind`]: crate::interchange::tagging::TagKind
     UA1,
+    /// PDF/UA-2 (ISO 14289-2:2024, PDF 2.0). Experimental.
+    ///
+    /// Provide a title, a language, a logical reading order and accessible
+    /// alternatives. Place each widget in its own [Form](crate::tagging::Tag::Form)
+    /// structure element. Supply a descriptive
+    /// [contents entry](crate::annotation::WidgetAnnotation::with_contents)
+    /// or a [label](crate::tagging::Tag::Lbl) alongside the widget in that
+    /// element. Additional actions on the widget require contents even with
+    /// a label. A field tooltip alone does not meet these requirements.
+    ///
+    /// Selecting this profile enables PDF/UA-2 identification in the XMP.
+    /// The checks cover native forms and common accessibility requirements,
+    /// not the full ISO 32005 containment rules or the semantics of content.
+    /// Validate the resulting file independently and review it with assistive
+    /// technology before distributing it.
+    UA2,
 }
 
 impl Accessibility {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
+            (_, ValidationError::NoDocumentLanguage) => self == Self::UA2,
             (
-                Self::UA1,
+                _,
+                ValidationError::MissingHeadingTitle
+                | ValidationError::MissingDocumentOutline
+                | ValidationError::MissingFieldAltName(_),
+            ) => self == Self::UA1,
+            (
+                Self::UA1 | Self::UA2,
                 ValidationError::ContainsNotDefGlyph(_, _, _)
                 | ValidationError::NoCodepointMapping(_, _, _)
                 | ValidationError::InvalidCodepointMapping(_, _, _, _)
                 | ValidationError::RestrictedLicense(_)
                 | ValidationError::NoDocumentTitle
                 | ValidationError::MissingAltText(_)
-                | ValidationError::MissingHeadingTitle
-                | ValidationError::MissingDocumentOutline
                 | ValidationError::MissingAnnotationAltText(_)
-                | ValidationError::MissingFieldAltName(_)
                 | ValidationError::WidgetOutsideForm(_)
                 | ValidationError::InvalidFormTag(_)
                 | ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)
@@ -1306,7 +1329,7 @@ impl Accessibility {
                 ),
             ) => true,
             (
-                Self::UA1,
+                Self::UA1 | Self::UA2,
                 ValidationError::TooLongString
                 | ValidationError::TooLongName
                 | ValidationError::TooLongArray
@@ -1318,7 +1341,6 @@ impl Accessibility {
                 | ValidationError::MissingCMYKProfile
                 | ValidationError::InconsistentSeparationFallback(_)
                 | ValidationError::UnicodePrivateArea(_, _, _, _)
-                | ValidationError::NoDocumentLanguage
                 | ValidationError::Transparency(_)
                 | ValidationError::ImageInterpolation(_)
                 | ValidationError::EmbeddedFile(
@@ -1343,13 +1365,13 @@ impl Accessibility {
 
     fn requires_codepoint_mappings(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
     fn requires_display_doc_title(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
@@ -1359,7 +1381,7 @@ impl Accessibility {
 
     fn requires_xmp_metadata(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
@@ -1368,11 +1390,15 @@ impl Accessibility {
             Self::UA1 => {
                 xmp.pdfua_part(1);
             }
+            Self::UA2 => {
+                xmp.pdfua_part(2).pdfua_rev(2024);
+            }
         }
     }
 
     fn extension_schemas(self) -> Vec<Schema> {
-        // Needs to be updated if [`Self::write_xmp`] gains more properties.
+        // Only PDF/A-1 through PDF/A-3 require these extension schemas.
+        // None can be combined with PDF/UA-2, which requires PDF 2.0.
         vec![builtin_schema(XmpNamespace::PdfUAId).property(
             PropertyDescription::new(
                 "part",
@@ -1387,6 +1413,7 @@ impl Accessibility {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::UA1 => "PDF/UA-1",
+            Self::UA2 => "PDF/UA-2",
         }
     }
 
@@ -1395,6 +1422,7 @@ impl Accessibility {
         match self {
             // PDF/UA-1 requires Tagged PDF and XMP `/Metadata` streams, which both require PDF 1.4.
             Self::UA1 => Some(PdfVersion::Pdf14),
+            Self::UA2 => Some(PdfVersion::Pdf20),
         }
     }
 
@@ -1403,6 +1431,7 @@ impl Accessibility {
         match self {
             // PDF/UA-1 is specified against PDF 1.7.
             Self::UA1 => PdfVersion::Pdf17,
+            Self::UA2 => PdfVersion::Pdf20,
         }
     }
 }
@@ -1417,6 +1446,8 @@ pub(crate) struct WidgetValidation {
     pub(crate) visible: bool,
     pub(crate) location: Option<Location>,
     pub(crate) has_alt: bool,
+    pub(crate) has_contents: bool,
+    pub(crate) has_additional_actions: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

@@ -190,3 +190,56 @@ goes through the same resolution as a standalone action. Script payloads can
 still use streams. Check the PDF profile against every member of the sequence.
 Widget page events PO, PC, PV and PI are distinct from page open and close.
 See [review notes](REVIEW.md) for remaining acceptance work.
+
+## Field, widget and util helpers (J11–J14, J20–J23, J29)
+
+These methods on `JavaScriptAction` emit optional reader scripts. For instance,
+a button's activation can select a route, update a tooltip and move keyboard
+focus. Register a native initial selection and alternative name on the field
+as well. Keep the focus request in an explicit user action to avoid a loop.
+
+```rust
+use krilla::action::JavaScriptAction as Js;
+use krilla::annotation::WidgetAction;
+
+let action = WidgetAction::from(Js::select_choice_indices("route.stops", &[0, 2])?)
+    .then(Js::set_field_tooltip("route.code", "Six digits")?)
+    .then(Js::focus_field("route.code")?);
+let widget = button_widget.with_action_activate(Some(action));
+```
+
+| Purpose | Helper | Behavior and limits |
+| --- | --- | --- |
+| Focus and metadata | `focus_field`, `set_field_tooltip`, `set_field_read_only`, `set_field_required` | Operate on a terminal field. The reader chooses which widget receives focus. A read-only flag cannot protect the data against edits outside the UI. |
+| Visibility | `set_field_visibility` | Maps the four `Visibility` values to the reader's display constants. This affects the field's widgets together. Use native `HideAction` for script-free show/hide. |
+| Choice assignment | `select_choice_indices` | One index becomes a number. Several distinct indices become a numerically sorted array. Use the final PDF option order after sorting. The writer checks field kind, bounds and multiple-selection support at export. A scripted change to the option list after opening can invalidate these assumptions. |
+| Replacing selected text | `keystroke_digits` | Checks the proposed value with `selStart`, `selEnd` and `change`, then checks the entire value at commit. Allows deletion and empty text. With no offsets the length check waits for commit. |
+| Display and edit masks | `format_mask`, `keystroke_mask` | Calls `util.printx` or `AFSpecial_KeystrokeEx`. Supported positions are 9, A and X. Keep digit identifiers as strings. Test how each reader handles pasted separators and leading zeroes. |
+| Date display | `format_date_as` | Converts with `util.scand` and `util.printd` only when the date survives a round trip in the source pattern. Pair with separate calendar validation if needed. |
+| Required-field reminder | `calculate_missing_required` | Uses `numFields`, `getNthFieldName` and `getField` to enumerate unanswered required fields. Uses tooltips or names, skips the result itself and distinguishes a zero amount from a blank input. It never submits the form. |
+| Decimal totals | `calculate_amount_sum` | Sums whole cents with the reader's ordinary ECMAScript arithmetic. Use canonical decimal amounts such as `-1.05`. Blank values count as zero. Invalid inputs and unsafe intermediate totals produce an empty result. |
+
+Keep both calculation result fields in the explicit calculation order. For
+amounts, use a period and up to two fraction digits in the input value.
+Each field and intermediate sum must stay within ±9,007,199,254,740,991
+cents. Precision already lost by a reader before it exposes the field value
+cannot be recovered. Check imported values independently. Supply localized
+currency display through a separate format action.
+
+### Direct execution with synthetic data
+
+```sh
+cargo test --locked -p tests -- form::ecma form::selection form::reset form::helpers form::sequences form::targets
+cargo test --locked -p krilla --no-default-features --lib action::fields -- --include-ignored
+```
+
+The second command requires Node.js. The opt-in test pipes only freshly
+constructed typed helper bodies into Node. It takes no PDF or application
+script as input. The test uses small in-memory stand-ins for the document,
+fields, events and formatting APIs. It checks the generated calculations,
+including a twelve-input sum changing from 780.00 to 800.00, selection
+replacement, quote escaping, visibility, missing fields and date conversion.
+The host functions simulate calls and responses. Real keyboard focus,
+viewer-specific API support, saving, reopening, accessibility and archival
+behavior require separate checks. This test makes no ISO 21757 conformance
+claim.

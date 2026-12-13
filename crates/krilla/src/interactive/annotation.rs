@@ -7,6 +7,8 @@
 //! the page with a link, and "widget annotations", which are part of interactive forms.
 
 mod events;
+mod icons;
+pub use icons::{ButtonIcons, ButtonTextPosition, IconScale, IconScaleType};
 mod options;
 mod style;
 pub use events::{WidgetAction, WidgetActions};
@@ -158,7 +160,8 @@ impl AnnotationType {
     }
 
     fn can_have_alt_text(&self) -> bool {
-        // Widget annotations provide alt text via the TU field or the structure element attribute Alt
+        // Widget descriptions depend on the field and structure tree.
+        // Check /TU or /Alt for UA-1 and /Contents or /Lbl for UA-2 later.
         !matches!(self, AnnotationType::Widget(_))
     }
 }
@@ -679,6 +682,7 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         location: Option<Location>,
     ) -> KrillaResult<pdf_writer::writers::Annotation<'a>> {
         let appearance_refs = self.appearance.register_refs(sc, chunk_container, location);
+        let options = self.options.register_icons(sc, chunk_container)?;
 
         let chunk = &mut chunk_container.non_stream.annotations;
         let mut annotation = chunk
@@ -711,10 +715,9 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         }
 
         self.style.validate(self.rect)?;
-        self.options
-            .write(&mut annotation, sc, location, self.style)?;
+        options.write(&mut annotation, sc, location, self.style)?;
 
-        T::serialize_appearance(&mut annotation, appearance_refs, self.options.highlight);
+        T::serialize_appearance(&mut annotation, appearance_refs, options.highlight);
 
         let parent_ref = self
             .parent
@@ -814,7 +817,7 @@ impl Annotation {
             ),
             WidgetAnnotationKind::Named(w) => (
                 WidgetAppearance::Named(w.appearance.register_refs(sc, chunks, location)),
-                w.options,
+                w.options.register_icons(sc, chunks)?,
                 w.activation,
                 w.actions,
             ),
@@ -851,6 +854,17 @@ pub enum WidgetAnnotationKind {
 }
 
 impl WidgetAnnotationKind {
+    pub(crate) fn has_additional_actions(&self) -> bool {
+        let actions = match self {
+            Self::Simple(w) => &w.actions,
+            Self::Named(w) => &w.actions,
+            Self::DualState(w) => &w.actions,
+        };
+        actions
+            .as_deref()
+            .is_some_and(|a| *a != WidgetActions::default())
+    }
+
     pub(crate) fn style(&self) -> WidgetStyle {
         match self {
             Self::Simple(w) => w.style,

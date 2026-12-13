@@ -292,7 +292,7 @@ impl<'a> Page<'a> {
 
         let annot_index = self.annotations.len();
         let ai = AnnotationIdentifier::new(self.page_index, annot_index);
-        if self.sc.validates_accessibility() {
+        if self.sc.accessibility().is_some() {
             // PDF/UA-1 §7.18 exempts hidden widgets and those outside the
             // effective crop box. Print-only widgets are not hidden.
             let media = self.page_settings.media_box();
@@ -309,6 +309,11 @@ impl<'a> Page<'a> {
                     visible,
                     location: annotation.location,
                     has_alt: false,
+                    has_contents: annotation
+                        .alt
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty()),
+                    has_additional_actions: widget.has_additional_actions(),
                 },
             );
         }

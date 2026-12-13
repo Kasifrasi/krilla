@@ -3,6 +3,7 @@
 //! Form scripts are stored as supplied. Krilla never executes JavaScript.
 
 mod document;
+mod fields;
 
 use crate::stream::FilterStreamBuilder;
 use pdf_writer::types::{ActionType, FormActionFlags};
@@ -24,6 +25,19 @@ pub struct JavaScriptAction {
     script: Script,
     // Preserve typed field operands for checking after the tree is complete.
     pub(crate) operands: Box<[String]>,
+    pub(crate) operand_kind: OperandKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, Hash, Eq, PartialEq)]
+pub(crate) enum OperandKind {
+    #[default]
+    Any,
+    Terminal,
+    Choice,
+    Selection {
+        last: usize,
+        multiple: bool,
+    },
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
@@ -32,7 +46,6 @@ enum Script {
     Stream(Vec<u8>),
     // Expand groups when the full set of qualified names is known.
     ResetFields,
-    CopyFieldValue(String),
 }
 
 pub(crate) enum ScriptPayload<'a> {
@@ -51,6 +64,7 @@ impl JavaScriptAction {
             return Ok(Self {
                 script: Script::Inline(source),
                 operands: Box::default(),
+                operand_kind: OperandKind::Any,
             });
         }
         let length = 2 + 2 * source.encode_utf16().count();
@@ -66,6 +80,7 @@ impl JavaScriptAction {
         Ok(Self {
             script: Script::Stream(bytes),
             operands: Box::default(),
+            operand_kind: OperandKind::Any,
         })
     }
 
@@ -78,13 +93,13 @@ impl JavaScriptAction {
         allocate: impl FnOnce() -> Ref,
     ) -> ScriptPayload<'_> {
         match &self.script {
-            Script::ResetFields | Script::CopyFieldValue(_) => {
+            Script::ResetFields => {
                 unreachable!("resolve typed actions before encoding")
             }
             Script::Inline(text) => ScriptPayload::Inline(text),
             Script::Stream(bytes) => {
                 let id = allocate();
-                let data = FilterStreamBuilder::new_from_binary_data(bytes).finish(settings);
+                let data = FilterStreamBuilder::binary_text(bytes, settings);
                 data.write_filters(chunk.stream(id, data.encoded_data()));
                 ScriptPayload::Stream(id)
             }

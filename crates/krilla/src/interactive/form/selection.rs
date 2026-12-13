@@ -20,7 +20,7 @@ impl JavaScriptAction {
     /// Calculate a text field from the display labels of a choice field.
     ///
     /// Supply the fully qualified name of a list or combo box. Krilla checks
-    /// that the name exists when exporting the calculation. Include the
+    /// that it names a choice field when exporting the calculation. Include the
     /// destination field in the [calculation order](crate::Document::set_calculation_order).
     ///
     /// Multiple labels are joined in selection-index order. A free combo
@@ -55,6 +55,35 @@ impl JavaScriptAction {
             separator = literal(separator),
         ))?;
         action.operands = vec![field.to_owned()].into_boxed_slice();
+        action.operand_kind = crate::action::OperandKind::Choice;
         Ok(action)
+    }
+}
+
+impl JavaScriptAction {
+    /// Allow up to `limit` ASCII digits, counting the replacement text only
+    /// once. Attach to a text field's keystroke action. Empty input and
+    /// deletion are allowed. A final commit checks the entire value. If the
+    /// reader omits selection offsets, defer the length check until commit.
+    pub fn keystroke_digits(limit: u32) -> KrillaResult<Self> {
+        if limit == 0 {
+            return Err(KrillaError::InvalidScriptArgument(
+                "expected a positive digit limit",
+            ));
+        }
+        Self::new(format!(
+            r#"(function (e) {{
+  var value = e.value == null ? "" : String(e.value);
+  if (!e.willCommit) {{
+    if (typeof e.change !== "string" || e.change === "") return;
+    if (/[^0-9]/.test(e.change)) {{ e.rc = false; return; }}
+    var start = e.selStart, end = e.selEnd;
+    if (typeof start !== "number" || typeof end !== "number" ||
+        start < 0 || start > end || end > value.length) return;
+    value = value.slice(0, start) + e.change + value.slice(end);
+  }}
+  if (value.length > {limit} || /[^0-9]/.test(value)) e.rc = false;
+}})(event);"#
+        ))
     }
 }

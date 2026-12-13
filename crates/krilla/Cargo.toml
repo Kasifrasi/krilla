@@ -55,6 +55,7 @@ unicode-bidi = { workspace = true, optional = true }
 unicode-linebreak = { workspace = true, optional = true }
 unicode-script = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true }
+write-fonts = { workspace = true }
 xmlwriter = { workspace = true }
 xmp-writer = { workspace = true }
 yoke = { workspace = true }

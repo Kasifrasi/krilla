@@ -121,8 +121,19 @@ fn assert_rejected(font: Font, reason: &str) {
 
 #[test]
 fn unsupported_editing_fonts() {
-    for data in [LIBERTINUS_SERIF.clone(), NOTO_SANS_VAR.clone()] {
-        assert_rejected(Font::new(data, 0).unwrap(), "standalone, static TrueType");
+    assert_rejected(
+        Font::new(LIBERTINUS_SERIF.clone(), 0).unwrap(),
+        "standalone, static TrueType",
+    );
+    for data in [NOTO_SANS_VAR.clone(), crate::CANTARELL_VAR.clone()] {
+        assert_rejected(
+            with_permissions(data.as_ref(), 4, 0x0108),
+            "standalone, static TrueType",
+        );
+        assert_rejected(
+            with_permissions(data.as_ref(), 4, 4),
+            "editable outline embedding",
+        );
     }
     let bitmap = Font::new(crate::NOTO_COLOR_EMOJI_CBDT.clone(), 0).unwrap();
     assert_rejected(bitmap, "missing TrueType outlines");
@@ -131,6 +142,10 @@ fn unsupported_editing_fonts() {
 // Patch a private copy only. Neither the source asset nor the permissions
 // in the font data passed to Krilla are changed during export.
 pub(super) fn with_permissions(data: &[u8], version: u16, flags: u16) -> Font {
+    Font::new(permission_data(data, version, flags).into(), 0).unwrap()
+}
+
+fn permission_data(data: &[u8], version: u16, flags: u16) -> Vec<u8> {
     use skrifa::{raw::TableProvider, FontRef, Tag};
 
     let source = FontRef::from_index(data, 0).unwrap();
@@ -145,7 +160,7 @@ pub(super) fn with_permissions(data: &[u8], version: u16, flags: u16) -> Font {
     let mut bytes = data.to_vec();
     bytes[offset..offset + 2].copy_from_slice(&version.to_be_bytes());
     bytes[offset + range.start..offset + range.end].copy_from_slice(&flags.to_be_bytes());
-    Font::new(bytes.into(), 0).unwrap()
+    bytes
 }
 
 #[test]
@@ -372,4 +387,100 @@ fn permissions_distinguish_fonts_with_identical_metrics_and_checksum_adjustments
         with_permissions(NOTO_SANS.as_ref(), 1, 0x0108),
         with_permissions(NOTO_SANS.as_ref(), 2, 0x0108)
     );
+}
+
+// Construct a real two-face collection without adding another font asset.
+// Table offsets in each face directory are relative to the collection.
+fn collection(first: &[u8], second: &[u8]) -> krilla::Data {
+    let mut bytes = b"ttcf\0\x01\0\0\0\0\0\x02".to_vec();
+    bytes.resize(20, 0);
+    for (i, face) in [first, second].into_iter().enumerate() {
+        let start = bytes.len() as u32;
+        bytes[12 + 4 * i..16 + 4 * i].copy_from_slice(&start.to_be_bytes());
+        bytes.extend_from_slice(face);
+        let count = u16::from_be_bytes([face[4], face[5]]) as usize;
+        let (tables, _) = bytes[start as usize + 12..].as_chunks_mut::<16>();
+        for table in &mut tables[..count] {
+            let offset = u32::from_be_bytes(table[8..12].try_into().unwrap());
+            table[8..12].copy_from_slice(&(offset + start).to_be_bytes());
+        }
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+    }
+    bytes.into()
+}
+
+#[test]
+fn collection_uses_only_selected_truetype_face() {
+    let data = collection(crate::NOTO_SANS_ARABIC.as_ref(), NOTO_SANS.as_ref());
+    let font = Font::new(data.clone(), 1).unwrap();
+    let pdf = drawn_font(settings_26(), font).finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("/BaseFont /NotoSansArabic-Regular"));
+    assert!(text.contains("/BaseFont /NotoSans-Regular"));
+    assert!(!text.contains(&format!("/Length1 {}", data.as_ref().len())));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("collection_A4", &pdf);
+    }
+}
+
+#[test]
+fn collection_respects_selected_face_permissions() {
+    let get = |flags| {
+        let copy = permission_data(NOTO_SANS.as_ref(), 4, flags);
+        let collection = collection(crate::NOTO_SANS_ARABIC.as_ref(), &copy);
+        Font::new(collection, 1).unwrap()
+    };
+    assert_rejected(get(4), "editable outline embedding");
+    let pdf = drawn_font(settings_26(), get(0x108)).finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    // Both drawing and editing share the complete, extracted face.
+    assert_eq!(text.matches("/Length1 ").count(), 1);
+    assert_eq!(text.matches("/FontFile2 ").count(), 2);
+    assert_eq!(text.matches("/BaseFont /NotoSans-Regular").count(), 4);
+}
+
+#[test]
+fn static_instances_keep_unused_unicode_and_distinct_names() {
+    use krilla::text::Tag;
+    use skrifa::{FontRef, MetadataProvider};
+    for (data, name) in [
+        (NOTO_SANS_VAR.clone(), "truetype"),
+        (crate::CANTARELL_VAR.clone(), "cff2"),
+    ] {
+        let gid = FontRef::new(data.as_ref())
+            .unwrap()
+            .charmap()
+            .map('€')
+            .unwrap()
+            .to_u32();
+        let mut names = std::collections::HashSet::new();
+        for weight in [400, 800] {
+            let font =
+                Font::new_variable(data.clone(), 0, &[(Tag::new(b"wght"), weight as f32)]).unwrap();
+            let pdf = drawn_font(settings_26(), font).finish().unwrap();
+            let text = String::from_utf8_lossy(&pdf);
+            let form = resolve(&text, &text, "/AcroForm ");
+            let resources = resolve(&text, form, "/DR ");
+            let editing = resolve(&text, resources, "/ff0 ");
+            let cid = resolve(&text, editing, "/DescendantFonts [");
+            assert!(cid.contains("/CIDToGIDMap /Identity"));
+            assert!(cid.contains("/Subtype /CIDFontType2"));
+            let base = cid
+                .split_once("/BaseFont /")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap();
+            assert!(!base.contains('+'));
+            assert!(names.insert(base.to_owned()));
+            let desc = resolve(&text, cid, "/FontDescriptor ");
+            assert!(desc.contains(&format!("/FontName /{base}")));
+            assert!(resolve(&text, desc, "/FontFile2 ").contains("/Length1 "));
+            assert!(resolve(&text, editing, "/ToUnicode ").contains(&format!("<{gid:04X}> <20AC>")));
+            if crate::STORE.is_some() {
+                crate::write_snapshot_to_store(&format!("instance_{name}_{weight}_A4"), &pdf);
+            }
+        }
+    }
 }

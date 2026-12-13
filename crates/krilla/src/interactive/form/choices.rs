@@ -90,7 +90,10 @@ fn sort(options: &mut Vec<ChoiceOption>) -> Vec<usize> {
 impl AcroForm {
     // Check final field settings once, before drawing any widgets. Fields with
     // custom artwork or no widgets must obey the same rules.
-    pub(crate) fn prepare_fields(&mut self, version: PdfVersion) -> KrillaResult<HashSet<String>> {
+    pub(crate) fn prepare_fields(
+        &mut self,
+        version: PdfVersion,
+    ) -> KrillaResult<HashMap<String, FieldTarget>> {
         use KrillaError::InvalidChoice;
 
         fn check(
@@ -239,8 +242,11 @@ impl AcroForm {
             return Err(KrillaError::InvalidWidget(reason));
         }
         self.resolve_defaults()?;
+        for defaults in self.groups.values() {
+            defaults.check_text(version)?;
+        }
         let Some(tree) = &mut self.field_tree else {
-            return Ok(HashSet::new());
+            return Ok(HashMap::new());
         };
         let names = match tree.validate_names() {
             Err(KrillaError::InvalidFieldName(path)) if !self.calculation_order.is_empty() => {

@@ -12,6 +12,7 @@ pub(super) struct Run<'a> {
     pub text: &'a str,
     pub glyphs: Vec<KrillaGlyph>,
     pub offset: usize,
+    pub style: RichTextStyle,
 }
 
 impl Run<'_> {
@@ -21,6 +22,7 @@ impl Run<'_> {
 }
 
 pub(super) struct Layout<'f> {
+    styles: &'f [rich_text::Span],
     fonts: Vec<(&'f Font, Charmap<'f>)>,
     // All metrics use the primary font's units, including fallback extents.
     pub em: f32,
@@ -32,12 +34,16 @@ pub(super) struct Layout<'f> {
 }
 
 impl<'f> Layout<'f> {
-    pub fn new(primary: &'f Font, fallback: &'f [Font], content: &Content<'_>) -> Self {
+    pub fn new(primary: &'f Font, fallback: &'f [Font], content: &Content<'f>) -> Self {
         let fonts = std::iter::once(primary)
             .chain(fallback.iter().filter(|font| can_draw_fallback(font)))
             .map(|font| (font, font.font_ref().charmap()))
             .collect();
         let mut layout = Self {
+            styles: match content {
+                Content::Text(_, _, styles) => styles,
+                _ => &[],
+            },
             fonts,
             em: primary.units_per_em(),
             ascent: primary.ascent(),
@@ -65,7 +71,7 @@ impl<'f> Layout<'f> {
             };
             match content {
                 Content::List(list) => list.options.iter().for_each(|o| include(o.label())),
-                Content::Text(s, _) | Content::Comb(s, _) | Content::Caption(s) => include(s),
+                Content::Text(s, _, _) | Content::Comb(s, _) | Content::Caption(s) => include(s),
             }
         }
         layout
@@ -86,19 +92,34 @@ impl<'f> Layout<'f> {
     }
 
     pub fn shape<'a>(&self, text: &'a str) -> Vec<Run<'a>> {
-        self.shape_line(&ParagraphBidiInfo::new(text, None), 0..text.len())
+        self.shape_line(&ParagraphBidiInfo::new(text, None), 0, 0..text.len())
     }
 
     // Resolve levels once per paragraph. A wrapped line starting in a number
     // or a neutral must not guess a new paragraph direction.
-    pub fn shape_line<'a>(&self, para: &ParagraphBidiInfo<'a>, line: Range<usize>) -> Vec<Run<'a>> {
+    pub fn shape_line<'a>(
+        &self,
+        para: &ParagraphBidiInfo<'a>,
+        offset: usize,
+        line: Range<usize>,
+    ) -> Vec<Run<'a>> {
         if line.is_empty() {
             return vec![];
         }
         let text = &para.text[line.clone()];
         let levels = para.has_rtl().then(|| para.reordered_levels(line.clone()));
         let mut spans: Vec<Span> = Vec::new();
+        // Rich text normalizes every paragraph separator to a single LF.
+        // Look up styles in logical order before visual bidi reordering.
+        let base = offset + line.start;
+        let mut styles = &self.styles[self.styles.partition_point(|s| s.end <= base)..];
         for (start, cluster) in text.grapheme_indices(true) {
+            while styles.first().is_some_and(|s| s.end <= base + start) {
+                styles = &styles[1..];
+            }
+            let style = styles
+                .first()
+                .map_or_else(RichTextStyle::default, |s| s.style);
             let font = self.select(cluster);
             let level = levels
                 .as_ref()
@@ -109,6 +130,7 @@ impl<'f> Layout<'f> {
                 .find(|s| !matches!(s, Script::Common | Script::Inherited | Script::Unknown));
             if let Some(span) = spans.last_mut() {
                 if span.font == font
+                    && span.style == style
                     && span.level == level
                     && (span.script.is_none() || script.is_none() || span.script == script)
                 {
@@ -118,6 +140,7 @@ impl<'f> Layout<'f> {
                 }
             }
             spans.push(Span {
+                style,
                 range: start..start + cluster.len(),
                 font,
                 level,
@@ -139,6 +162,7 @@ impl<'f> Layout<'f> {
                 };
                 let text = &text[span.range.clone()];
                 Run {
+                    style: span.style,
                     text,
                     font: font.clone(),
                     glyphs: naive_shape(text, font.clone(), direction),
@@ -150,6 +174,7 @@ impl<'f> Layout<'f> {
 }
 
 struct Span {
+    style: RichTextStyle,
     range: Range<usize>,
     font: usize,
     level: Level,

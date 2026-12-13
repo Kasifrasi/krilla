@@ -8,12 +8,12 @@ STORE = Path("store/snapshots")
 REPORTS = Path("verapdf-reports")
 
 
-def validate(cli, name, files, negative=False):
+def validate(cli, name, files, negative=None):
     report = REPORTS / f"{name}.xml"
     args = [cli, "--format", "xml", "--loglevel", "0"]
     if negative:
         # Relaxed export drops the UA claim, so auto-detection cannot be used.
-        args.extend(["-f", "ua1"])
+        args.extend(["-f", negative])
     with report.open("wb") as output:
         result = subprocess.run([*args, *sorted(files)], stdout=output)
     if result.returncode not in ([0, 1] if negative else [0]):
@@ -24,8 +24,10 @@ def validate(cli, name, files, negative=False):
         path = Path(job.findtext("item/name")).resolve()
         expected = pending.pop(path)
         checks = job.findall("validationReport")
-        if not checks or (expected and [c.get("profileName") for c in checks]
-                          != [expected + " validation profile"]):
+        if isinstance(expected, str):
+            expected = (expected,)
+        if not checks or (expected and sorted(c.get("profileName") for c in checks)
+                          != sorted(p + " validation profile" for p in expected)):
             raise ValueError(f"{path.name} missing or unexpected profile, see {report}")
         for check in checks:
             if check.get("jobEndStatus") != "normal":
@@ -37,6 +39,12 @@ def validate(cli, name, files, negative=False):
                     "wrong_parent": ("7.18.4", "1"),
                     "shared_parent": ("7.18.4", "2"),
                     "missing_widget_alt": ("7.18.1", "3"),
+                    "wrong_parent_UA2": ("8.10.1", "1"),
+                    "shared_parent_UA2": ("8.10.1", "2"),
+                    "no_contents_UA2": ("8.10.2.3", "1"),
+                    "widget_event_merged_UA2": ("8.10.2.3", "2"),
+                    "widget_event_separate_UA2": ("8.10.2.3", "2"),
+                    "merged_field_event_UA2": ("8.10.2.3", "2"),
                 }[path.stem]
                 if failures != {("5", "1"), target}:
                     raise ValueError(f"{path.name} unexpected rules {failures}")
@@ -60,10 +68,18 @@ def main(cli):
     files[STORE / "widget_pages_A4.pdf"] = "PDF/A-4"
     files[STORE / "widget_pages_separate_A4.pdf"] = "PDF/A-4"
     files[STORE / "long_scripts_A4.pdf"] = "PDF/A-4"
+    files[STORE / "rich_text_A2b.pdf"] = "PDF/A-2b"
+    files[STORE / "rich_text_A4.pdf"] = "PDF/A-4"
     files[STORE / "button_exports_A2b.pdf"] = "PDF/A-2b"
     files[STORE / "button_exports_A4.pdf"] = "PDF/A-4"
     files[STORE / "unsigned_signature_A4.pdf"] = "PDF/A-4"
+    files[STORE / "seed_A4.pdf"] = "PDF/A-4"
+    files[STORE / "button_icon_A4.pdf"] = "PDF/A-4"
     files[STORE / "full_drawing_A4.pdf"] = "PDF/A-4"
+    files[STORE / "collection_A4.pdf"] = "PDF/A-4"
+    for kind in ["truetype", "cff2"]:
+        for weight in [400, 800]:
+            files[STORE / f"instance_{kind}_{weight}_A4.pdf"] = "PDF/A-4"
     files[STORE / "grouped_choices_A4.pdf"] = "PDF/A-4"
     files[STORE / "input_formats_A4.pdf"] = "PDF/A-4"
     files[STORE / "inheritance_A4.pdf"] = "PDF/A-4"
@@ -85,7 +101,26 @@ def main(cli):
         STORE / "wrong_parent.pdf": "PDF/UA-1",
         STORE / "shared_parent.pdf": "PDF/UA-1",
         STORE / "missing_widget_alt.pdf": "PDF/UA-1",
-    }, negative=True)
+    }, negative="ua1")
+    validate_ua2(cli)
+
+
+def validate_ua2(cli):
+    profile = "PDF/UA-2 + Tagged PDF"
+    files = {STORE / f"{prefix}_UA2.pdf": profile for prefix in [
+        "label", "contents", "actions_merged", "actions_separate",
+        "separate_field_event", "repeated",
+    ]}
+    files[STORE / "combined_A4_UA2.pdf"] = ("PDF/A-4", profile)
+    # The relaxed document must retain PDF/A-4 and drop only PDF/UA-2.
+    files[STORE / "no_contents_UA2.pdf"] = "PDF/A-4"
+    validate(cli, "ua2-conformance", files)
+    validate(cli, "ua2-invalid-structure", {
+        STORE / f"{prefix}_UA2.pdf": profile for prefix in [
+            "wrong_parent", "shared_parent", "no_contents", "widget_event_merged",
+            "widget_event_separate", "merged_field_event",
+        ]
+    }, negative="ua2")
 
 
 if __name__ == "__main__":

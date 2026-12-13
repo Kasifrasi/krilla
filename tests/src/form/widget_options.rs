@@ -24,6 +24,7 @@ fn button(
     doc.set_widget_layout(layout);
     let mut page = doc.start_page();
     let mut field = FormField::push_button("submit".into()).with_alt_name(Some("Send form".into()));
+    assert_eq!(field.alt_name(), Some("Send form"));
     let widget = field.new_widget_auto(wh_to_rect(100., 32.), "Send".into(), text_style());
     page.add_widget_annotation(&mut field, configure(widget).into());
     page.finish();
@@ -245,5 +246,122 @@ fn archival_widgets_allow_fixed_orientation_but_never_toggle_visibility() {
                 );
             }
         }
+    }
+}
+
+fn icons(settings: SerializeSettings, layout: WidgetLayout, conditional: bool) -> Document {
+    use krilla::annotation::{ButtonIcons, ButtonTextPosition, IconScale, IconScaleType};
+    let mut doc = Document::new_with(settings);
+    doc.set_widget_layout(layout);
+    doc.set_metadata(metadata_2());
+    let mut page = doc.start_page();
+    let mut field =
+        FormField::push_button("color".into()).with_alt_name(Some("Color sample".into()));
+    let normal = square_stream(page.surface().stream_builder(), blue_fill(1.));
+    let rect = Rect::from_xywh(50., 50., 32., 32.).unwrap();
+    let widget = if conditional {
+        let over = square_stream(page.surface().stream_builder(), red_fill(1.));
+        let down = square_stream(page.surface().stream_builder(), green_fill(1.));
+        let icons = ButtonIcons::new(normal.clone())
+            .with_rollover(over.clone())
+            .with_down(down.clone())
+            .with_text_position(ButtonTextPosition::IconOnly)
+            .with_scaling(IconScale::Bigger, IconScaleType::Anamorphic)
+            .with_alignment(NormalizedF32::ZERO, NormalizedF32::ONE)
+            .with_fit_bounds(true);
+        field
+            .new_widget(rect, normal)
+            .with_rollover_appearance(Some(over))
+            .with_down_appearance(Some(down))
+            .with_button_icons(icons)
+            .with_normal_caption("Blue".into())
+    } else {
+        field.new_widget_icon(rect, normal)
+    };
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    doc
+}
+
+#[test]
+fn push_button_icons_reuse_the_appearance_objects() {
+    for layout in LAYOUTS {
+        for conditional in [true, false] {
+            let pdf = icons(
+                if conditional {
+                    settings_1()
+                } else {
+                    settings_26()
+                },
+                layout,
+                conditional,
+            )
+            .finish()
+            .unwrap();
+            let text = String::from_utf8_lossy(&pdf);
+            assert_eq!(text.matches("/MK <<").count(), 1);
+            assert!(text.contains("/TP 1") && text.contains("/IF <<"));
+            let count = if conditional { 3 } else { 1 };
+            let mut ids = std::collections::BTreeSet::new();
+            for key in ["/I ", "/RI ", "/IX "].iter().take(count) {
+                let id = text
+                    .split(key)
+                    .nth(1)
+                    .unwrap()
+                    .split_whitespace()
+                    .next()
+                    .unwrap();
+                assert!(ids.insert(id));
+                assert!(text.contains(&format!("/Yes {id} 0 R")));
+                assert!(text
+                    .split(&format!("\n{id} 0 obj"))
+                    .nth(1)
+                    .unwrap()
+                    .split("endobj")
+                    .next()
+                    .unwrap()
+                    .contains("/Subtype /Form"));
+            }
+            if conditional {
+                for key in ["/CA (Blue)", "/SW /B", "/S /A", "/A [0 1]", "/FB true"] {
+                    assert!(text.contains(key), "{key}");
+                }
+            } else {
+                for key in ["/RI ", "/IX ", "/FB "] {
+                    assert!(!text.contains(key));
+                }
+            }
+            if crate::STORE.is_some() && layout == WidgetLayout::MergeSingle {
+                crate::write_snapshot_to_store(
+                    if conditional {
+                        "button_icons"
+                    } else {
+                        "button_icon_A4"
+                    },
+                    &pdf,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn icon_fit_bounds_and_automatic_captions_are_checked() {
+    for layout in LAYOUTS {
+        assert!(matches!(
+            icons(settings_17(), layout, true).finish(),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+        let mut doc = Document::new();
+        let mut page = doc.start_page();
+        let stream = square_stream(page.surface().stream_builder(), blue_fill(1.));
+        page.finish();
+        let doc = button(settings_1(), layout, |widget| {
+            widget.with_button_icons(krilla::annotation::ButtonIcons::new(stream))
+        });
+        assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
     }
 }

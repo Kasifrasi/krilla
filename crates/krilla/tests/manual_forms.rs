@@ -219,3 +219,27 @@ fn late_button_settings_apply_to_registered_manual_widgets() {
         assert!(data.contains(expected), "{expected}");
     }
 }
+
+#[test]
+fn rich_text_with_manual_widget_keeps_plain_fallback() {
+    use krilla::form::rich_text::{RichText, RichTextStyle};
+    let mut doc = Document::new_with(SerializeSettings {
+        pretty: true,
+        compress_content_streams: false,
+        ..Default::default()
+    });
+    let mut field = manual_widget(&mut doc);
+    field.set_action_calculate(None);
+    field.set_rich_value(Some(
+        RichText::new().with_span("A & B", RichTextStyle::default()),
+    ));
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    assert!(data.contains("/V (A & B)"));
+    assert!(data.contains("/RV (<body"));
+    assert!(data.contains("<p>A &amp; B</p>"));
+    assert!(data.contains("/Tx BMC"));
+}
