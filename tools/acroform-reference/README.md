@@ -151,6 +151,34 @@ This checks the nested field, page links, both widget bounds, raw 5 and displaye
 The pinned pdf-writer revision already exposes all four field triggers,
 the JavaScript action subtype and payload, and AcroForm calculation order.
 
+### Sharing field scripts across a group
+
+Use `FieldGroupDefaults::with_action` to supply a script to text fields, combo
+boxes and list boxes below a group. For example, the following rule still
+applies to a field that supplies its own format script.
+
+```rust
+use krilla::action::JavaScriptAction;
+use krilla::form::{FieldEvent, FieldGroupDefaults};
+
+let rule = JavaScriptAction::new("event.rc = Number(event.value) >= 0;")?;
+doc.set_field_group_defaults(
+    "costs".into(),
+    FieldGroupDefaults::new().with_action(FieldEvent::Validate, Some(rule)),
+);
+```
+
+Which handler runs is decided independently for each of the four events.
+The field wins, followed by its nearest configured ancestor. An explicit
+`None` on a field or nested group blocks the corresponding default. Buttons
+and signatures are unaffected. For calculations, pass each resulting field
+name once to `set_calculation_order`, even when multiple widgets display it.
+
+Krilla writes the resolved entries into the terminal field's `/AA`. Identical
+default scripts share an indirect action dictionary. The parent has no
+`/AA` and changing a child triggers no additional group event. This avoids
+depending on whether a viewer combines action dictionaries across ancestors.
+
 ### Choosing a widget layout
 
 `WidgetLayout::MergeSingle` is the default for all field types, including

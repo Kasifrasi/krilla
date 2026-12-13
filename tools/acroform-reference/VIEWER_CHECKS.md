@@ -122,3 +122,23 @@ inspect its selected option, select Canada in the export control, save and
 reopen. For the repeated example, repeat the first and last edit with
 scripting enabled and disabled and run VerifyRepeatedChoice on each copy.
 No physical printer, screen reader, Acrobat Reader or Edge was tested here.
+
+## Group defaults and rejected inputs (TR26)
+
+The probe used four empty text fields. All accepted digits. The first two
+rejected 9, the second also formatted its value with an EUR suffix, the
+third rejected 8 instead and the fourth disabled validation. A calculated
+field summed the four raw values and displayed the result in two widgets.
+Both widget layouts gave the same results.
+
+- PDFium 153.0.7999.0 returned K and V for the first field, K, V and F for
+  the second, K and the local V for the third, K alone for the fourth and
+  C for both result widgets. This checks script lookup only.
+- With four 7s, Firefox 153 (PDF.js 6.0.346) and MuPDF 1.26.11 showed 28
+  in both widgets. PDF.js retained 28 after saving and reopening.
+- Starting from blank fields, enter 9 four times, moving to the next
+  field after each attempt. Both engines showed two blank fields followed
+  by two 9s. MuPDF calculated 18. PDF.js displayed and saved 36, which
+  persisted after reopening. A control using direct local handlers without
+  any group defaults also saved 36 in PDF.js. Check the stored total as
+  well as the visible inputs when testing rejected edits.

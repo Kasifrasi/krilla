@@ -527,3 +527,147 @@ fn invalid_group_values() {
         ));
     }
 }
+
+#[test]
+fn group_actions_resolve_per_event() {
+    use krilla::action::JavaScriptAction;
+    use krilla::form::FieldEvent::*;
+
+    let js = |s: &str| Some(JavaScriptAction::new(s).unwrap());
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_widget_layout(layout);
+        let mut root = FieldGroup::new("cost".into());
+        let mut amount = FormField::text("amount".into())
+            .with_appearance(editing())
+            .with_action_format(js("event.value = '$' + event.value;"));
+        let mut page = doc.start_page();
+        let mut widget = amount.new_widget_styled(wh_to_rect(100., 25.));
+        widget.set_action_focus(js("void 0;"));
+        page.add_widget_annotation(&mut amount, widget.into());
+        page.finish();
+        root.push(amount);
+        root.push(FormField::combobox("currency".into()));
+        root.push(FormField::checkbox("paid".into(), false));
+        root.push(FormField::signature("approval".into()));
+        let mut nested = FieldGroup::new("details".into());
+        nested.push(FormField::listbox("options".into()));
+        nested.push(
+            FormField::text("custom".into())
+                .with_action_validate(None)
+                .with_action_format(None),
+        );
+        nested.push(FormField::text("local".into()).with_action_validate(js("event.rc = true;")));
+        root.push(nested);
+        doc.set_field_tree(FieldTree {
+            fields: vec![root.into()],
+        });
+        doc.set_field_group_defaults(
+            "cost".into(),
+            FieldGroupDefaults::new()
+                .with_action(Validate, js("event.rc = event.value != '9';"))
+                .with_action(Keystroke, js("void 1;"))
+                .with_action(Format, js("event.value = String(event.value);")),
+        );
+        doc.set_field_group_defaults(
+            "cost.details".into(),
+            FieldGroupDefaults::new()
+                .with_action(Validate, js("event.rc = event.value != '8';"))
+                .with_action(Keystroke, None),
+        );
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        for name in ["cost", "details", "paid", "approval", "custom"] {
+            assert!(!object(&text, name).contains("/AA "), "{name}");
+        }
+        let amount = object(&text, "amount");
+        assert_eq!(amount.matches("/AA ").count(), 1);
+        assert!(amount.contains("/F <<"));
+        assert_eq!(
+            amount.contains("/Fo <<"),
+            layout == WidgetLayout::MergeSingle
+        );
+        let reference = |name, key: &str| {
+            let body = object(&text, name).split_once("/AA <<").unwrap().1;
+            let value = body
+                .split_once(key)
+                .unwrap()
+                .1
+                .split_once(" 0 R")
+                .unwrap()
+                .0;
+            value.parse::<u32>().unwrap()
+        };
+        for key in ["/V ", "/K "] {
+            assert_eq!(reference("amount", key), reference("currency", key));
+        }
+        assert_ne!(reference("options", "/V "), reference("amount", "/V "));
+        // A nested group overriding validation still receives the outer formatter.
+        assert_eq!(reference("currency", "/F "), reference("options", "/F "));
+        assert!(!object(&text, "options").contains("/K "));
+        assert!(object(&text, "local").contains("/V <<"));
+        assert_eq!(text.matches("event.rc = event.value != '9';").count(), 1);
+    }
+}
+
+#[test]
+fn group_calculations_use_effective_fields() {
+    use krilla::action::JavaScriptAction;
+    use krilla::configure::ValidationError;
+    use krilla::form::FieldEvent::Calculate;
+
+    let build = |settings, order: &[&str], source: &str| {
+        let mut doc = Document::new_with(settings);
+        doc.set_metadata(crate::metadata_2());
+        let mut group = FieldGroup::new("g".into());
+        group.push(FormField::text("input".into()).with_action_calculate(None));
+        group.push(FormField::text("result".into()).with_location(Some(crate::loc(1))));
+        group.push(FormField::combobox("copy".into()).with_location(Some(crate::loc(2))));
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults(
+            "g".into(),
+            FieldGroupDefaults::new().with_action(
+                Calculate,
+                Some(JavaScriptAction::copy_field_value(source).unwrap()),
+            ),
+        );
+        doc.set_calculation_order(order.iter().map(|s| s.to_string()).collect());
+        doc.finish()
+    };
+    let order = ["g.copy", "g.result"];
+    for invalid in [&[][..], &["g"], &["g.result"], &["g.copy", "g.copy"]] {
+        assert!(matches!(
+            build(crate::settings_1(), invalid, "g.input"),
+            Err(KrillaError::InvalidCalculationOrder(_))
+        ));
+    }
+    assert!(matches!(
+        build(crate::settings_1(), &order, "missing"),
+        Err(KrillaError::UnknownActionField(_))
+    ));
+    let pdf = build(crate::settings_1(), &order, "g.input").unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!object(&text, "input").contains("/AA "));
+    assert_eq!(text.matches("/S /JavaScript").count(), 1);
+    let ids = ["copy", "result"].map(|name| {
+        let before = text.split_once(&format!("/T ({name})")).unwrap().0;
+        before
+            .rsplit_once(" 0 obj")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .last()
+            .unwrap()
+    });
+    assert!(text.contains(&format!("/CO [{} 0 R {} 0 R]", ids[0], ids[1])));
+    let errors = crate::validation_errors(build(crate::settings_7(), &order, "g.input"));
+    for id in [1, 2] {
+        assert!(
+            errors.contains(&ValidationError::ContainsAdditionalActions(Some(
+                crate::loc(id)
+            )))
+        );
+    }
+}
