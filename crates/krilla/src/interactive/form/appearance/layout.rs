@@ -22,7 +22,35 @@ impl Run<'_> {
 
     pub fn width(&self, size: f32) -> f32 {
         let size = self.size(size);
-        self.glyphs.iter().map(|g| g.x_advance(size)).sum()
+        self.glyphs.iter().map(|g| g.x_advance(size)).sum::<f32>() + self.tracking()
+    }
+
+    pub fn tracking(&self) -> f32 {
+        if self.style.spacing.get() == 0. {
+            return 0.;
+        }
+        let gaps = self
+            .glyphs
+            .windows(2)
+            .filter(|pair| pair[0].text_range != pair[1].text_range)
+            .count();
+        gaps as f32 * self.style.spacing.get()
+    }
+
+    // Positions are stored in ems, whereas the requested tracking is absolute.
+    // Adjust only the final glyph of a shaped cluster.
+    pub fn apply_tracking(&mut self, size: f32) {
+        let spacing = self.style.spacing.get();
+        if spacing == 0. {
+            return;
+        }
+        let delta = spacing / self.size(size);
+        for i in 1..self.glyphs.len() {
+            if self.glyphs[i - 1].text_range != self.glyphs[i].text_range {
+                self.glyphs[i - 1].x_advance += delta;
+            }
+        }
+        self.style.spacing = Default::default();
     }
 }
 
@@ -103,9 +131,12 @@ impl<'f> Layout<'f> {
     }
 
     pub fn has_rich_metrics(&self) -> bool {
-        self.styles
-            .iter()
-            .any(|s| s.font.is_some() || s.style.size.is_some() || s.style.shift.is_some())
+        self.styles.iter().any(|s| {
+            s.font.is_some()
+                || s.style.size.is_some()
+                || s.style.shift.is_some()
+                || s.style.spacing.get() != 0.
+        })
     }
 
     // Use the same conservative leading for all rows, including wrapped rows.
@@ -142,6 +173,11 @@ impl<'f> Layout<'f> {
             .unwrap_or(0)
     }
 
+    pub fn span_at(&self, index: usize) -> Option<&rich_text::Span> {
+        self.styles
+            .get(self.styles.partition_point(|s| s.end <= index))
+    }
+
     pub fn shape<'a>(&self, text: &'a str) -> Vec<Run<'a>> {
         self.shape_line(&ParagraphBidiInfo::new(text, None), 0, 0..text.len())
     }
@@ -160,22 +196,15 @@ impl<'f> Layout<'f> {
         let text = &para.text[line.clone()];
         let levels = para.has_rtl().then(|| para.reordered_levels(line.clone()));
         let mut spans: Vec<Span> = Vec::new();
-        // Rich text normalizes every paragraph separator to a single LF.
-        // Look up styles in logical order before visual bidi reordering.
-        let alignment = self
-            .styles
-            .get(self.styles.partition_point(|s| s.end <= offset))
-            .and_then(|s| s.style.alignment);
         let base = offset + line.start;
         let mut styles = &self.styles[self.styles.partition_point(|s| s.end <= base)..];
         for (start, cluster) in text.grapheme_indices(true) {
             while styles.first().is_some_and(|s| s.end <= base + start) {
                 styles = &styles[1..];
             }
-            let mut style = styles
+            let style = styles
                 .first()
                 .map_or_else(RichTextStyle::default, |s| s.style);
-            style.alignment = alignment;
             let font = styles
                 .first()
                 .and_then(|s| s.font.as_ref())

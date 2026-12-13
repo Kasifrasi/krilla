@@ -277,6 +277,7 @@ impl TextWidgetStyle {
         }
         let normalized;
         let limit = (clip.height() / line_height).ceil() as usize;
+        let mut positions = Vec::new();
         let mut highlights = Vec::new();
         let mut cells = None;
         let lines = match content {
@@ -315,29 +316,14 @@ impl TextWidgetStyle {
             }
             Content::Text(text, true, _) => {
                 normalized = text.replace("\r\n", "\n").replace('\t', " ");
-                let mut lines = Vec::new();
-                let mut offset = 0;
-                for paragraph in normalized.split(HARD_BREAKS) {
-                    if lines.len() >= limit {
-                        break;
-                    }
-                    wrap(
-                        paragraph,
-                        offset,
-                        &layout,
-                        font_size,
-                        clip.width(),
-                        limit,
-                        &mut lines,
-                    );
-                    offset += paragraph.len() + 1;
-                }
-                lines
+                let flow = multiline_layout(&normalized, &layout, font_size, clip, line_height)?;
+                positions = flow.positions;
+                flow.lines
             }
             Content::Text(text, false, _) | Content::Caption(text) => vec![layout.shape(text)],
         };
         let mut runs = Vec::new();
-        for (i, line) in lines.into_iter().enumerate() {
+        for (i, mut line) in lines.into_iter().enumerate() {
             if line.iter().any(|r| r.text.contains(HARD_BREAKS)) {
                 return Err(InvalidTextAppearance("unexpected line break"));
             }
@@ -355,16 +341,32 @@ impl TextWidgetStyle {
                 ));
             }
             let width: f32 = line.iter().map(|run| run.width(font_size)).sum();
+            let position = positions.get(i);
             let (x, y) = if let Some(cells) = &cells {
                 let cell = cells[i];
                 (cell.left() + (cell.width() - width) * 0.5, baseline)
             } else {
-                let x = match line[0].style.alignment.unwrap_or(alignment) {
-                    TextAlignment::Left => inset,
-                    TextAlignment::Center => (w - width) * 0.5,
-                    TextAlignment::Right => w - inset - width,
+                let (left, available, dy, align) = if let Some(pos) = position {
+                    if pos.justify && pos.width > width {
+                        justify(&mut line, font_size, pos.width - width);
+                    }
+                    (pos.left, pos.width, pos.y, pos.alignment)
+                } else {
+                    (
+                        0.,
+                        clip.width(),
+                        i as f32 * line_height,
+                        line[0].style.alignment,
+                    )
                 };
-                (x, baseline + i as f32 * line_height)
+                let x = inset
+                    + left
+                    + match align.unwrap_or(alignment) {
+                        TextAlignment::Left => 0.,
+                        TextAlignment::Center => (available - width) * 0.5,
+                        TextAlignment::Right => available - width,
+                    };
+                (x, baseline + dy)
             };
             if !width.is_finite() || !x.is_finite() || !y.is_finite() {
                 return Err(InvalidTextAppearance("invalid text metrics"));
@@ -400,7 +402,11 @@ impl TextWidgetStyle {
                 cell.push_rect(cells[i]);
                 surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
             }
-            for run in line {
+            for mut run in line {
+                run.apply_tracking(font_size);
+                if !run.width(font_size).is_finite() {
+                    return Err(InvalidTextAppearance("invalid rich text spacing"));
+                }
                 if current_color != run.style.color {
                     current_color = run.style.color;
                     let mut styled = fill.clone();
@@ -448,6 +454,119 @@ impl TextWidgetStyle {
     }
 }
 
+struct LinePosition {
+    left: f32,
+    width: f32,
+    y: f32,
+    alignment: Option<TextAlignment>,
+    justify: bool,
+}
+
+#[derive(Default)]
+struct Flow<'a> {
+    lines: Vec<Vec<Run<'a>>>,
+    positions: Vec<LinePosition>,
+    height: f32,
+}
+
+// Resolve the same paragraph geometry during fitting and actual drawing.
+// All offsets are relative to the first baseline inside the content box.
+fn multiline_layout<'a>(
+    text: &'a str,
+    layout: &Layout<'_>,
+    size: f32,
+    clip: Rect,
+    line_height: f32,
+) -> KrillaResult<Flow<'a>> {
+    let mut flow = Flow::default();
+    let mut offset = 0;
+    let mut style = RichTextStyle::default();
+    let mut continuation = false;
+    let mut y = 0.;
+    for segment in text.split(HARD_BREAKS) {
+        if !continuation {
+            style = layout.span_at(offset).map(|s| s.style).unwrap_or_default();
+            y += style.paragraph.margins[0].get();
+        }
+        let p = style.paragraph;
+        let [_, right, bottom, left] = p.margins.map(|n| n.get());
+        let indent = if continuation { 0. } else { p.indent.get() };
+        let available = clip.width() - left - right;
+        if available <= 0. || available <= indent || left + indent < 0. {
+            return Err(InvalidTextAppearance(
+                "rich text margins or indent exceed widget",
+            ));
+        }
+        let step = p.leading.map_or(line_height, |n| n.get());
+        let start = flow.lines.len();
+        if y >= clip.height() {
+            flow.height = f32::INFINITY;
+            break;
+        }
+        let remaining = ((clip.height() - y) / step).ceil() as usize;
+        let limit = start.saturating_add(remaining).saturating_add(1);
+        wrap(
+            segment,
+            offset,
+            layout,
+            size,
+            [available - indent, available],
+            limit,
+            &mut flow.lines,
+        );
+        let end = offset + segment.len();
+        let soft = layout
+            .span_at(end)
+            .is_some_and(|s| s.kind == rich_text::SpanKind::LineBreak);
+        for i in start..flow.lines.len() {
+            let first = if i == start { indent } else { 0. };
+            let last = i + 1 == flow.lines.len() && !soft;
+            flow.positions.push(LinePosition {
+                left: left + first,
+                width: available - first,
+                alignment: p.justify.map(|_| TextAlignment::Left).or(style.alignment),
+                justify: p.justify.is_some_and(|all| all || !last),
+                y,
+            });
+            flow.height = y + line_height;
+            y = if last { flow.height + bottom } else { y + step };
+        }
+        if !soft {
+            flow.height = y;
+        }
+        if flow.lines.len() == limit {
+            // The extra row detects overflow during fitting. Do not write
+            // this invisible text to the widget's appearance stream.
+            flow.lines.pop();
+            flow.positions.pop();
+            flow.height = f32::INFINITY;
+            break;
+        }
+        continuation = soft;
+        offset = end + text[end..].chars().next().map_or(0, char::len_utf8);
+    }
+    Ok(flow)
+}
+
+// Expand only space glyphs, leaving shaped clusters and text extraction intact.
+fn justify(line: &mut [Run<'_>], size: f32, extra: f32) {
+    let count = line
+        .iter()
+        .map(|r| r.text.matches(' ').count())
+        .sum::<usize>();
+    if count == 0 {
+        return;
+    }
+    for run in line {
+        let delta = extra / count as f32 / run.size(size);
+        for glyph in &mut run.glyphs {
+            if &run.text[glyph.text_range()] == " " {
+                glyph.x_advance += delta;
+            }
+        }
+    }
+}
+
 // Measure the paragraph once in logical order, then reshape each visible
 // line so the new line boundaries participate in shaping.
 fn wrap<'a>(
@@ -455,13 +574,15 @@ fn wrap<'a>(
     offset: usize,
     layout: &Layout<'_>,
     size: f32,
-    width: f32,
+    widths: [f32; 2],
     limit: usize,
     lines: &mut Vec<Vec<Run<'a>>>,
 ) {
+    let mut width = widths[0];
     let paragraph = ParagraphBidiInfo::new(text, None);
     let mut glyphs = Vec::new();
-    for run in layout.shape_line(&paragraph, offset, 0..text.len()) {
+    for mut run in layout.shape_line(&paragraph, offset, 0..text.len()) {
+        run.apply_tracking(size);
         let size = run.size(size);
         for mut glyph in run.glyphs {
             glyph.text_range.start += run.offset;
@@ -495,6 +616,7 @@ fn wrap<'a>(
         if used + advance > width && pos > start && !text[range].starts_with(' ') {
             let (end, consumed) = last_break.take().unwrap_or((pos, used));
             push(lines, start, end);
+            width = widths[1];
             if lines.len() >= limit {
                 return;
             }

@@ -151,6 +151,31 @@ This checks the nested field, page links, both widget bounds, raw 5 and displaye
 The pinned pdf-writer revision already exposes all four field triggers,
 the JavaScript action subtype and payload, and AcroForm calculation order.
 
+### Rich text and alphabetical ordering
+
+Supply a `RichTextStyle` on the first span of each paragraph. With multiline
+text in PDF 1.6 or later, use `with_margins(top, right, bottom, left)`,
+`with_first_line_indent` and `with_line_height` in points. Newlines start
+paragraphs. `push_line_break` keeps the paragraph and its alignment without
+repeating the indent. `with_justification(false)` expands spaces on all but
+the final line. Use `true` for every line. Fixed values remain in points
+during automatic fitting. A negative indent needs enough left margin.
+
+For PDF 2.0, `with_letter_spacing` adjusts the space between shaped
+clusters within each run. Ligatures stay intact. `push_list` accepts
+plain, single-line items in a flat ordered or unordered list. Only the
+fallback and drawing include marker characters. The structured value uses
+XHTML list elements. These two features use the XFA 3.3 rich text grammar
+([chapter 27](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1204)) inside
+`/RV`. No XFA form packet is added. Custom tab stops, nested list styling,
+general CSS parsing and arbitrary HTML import are outside this API.
+
+For choice fields, `with_sorted(true)` keeps Unicode code point order.
+Use `with_sort_by` with a locale-aware comparator to sort by display label.
+Original indices identify the selection and its reset value. The resolved
+order is recorded in `/Opt` for all widgets of the field. No collation
+library or locale identifier is embedded in the PDF.
+
 ### Sharing field scripts across a group
 
 Use `FieldGroupDefaults::with_action` to supply a script to text fields, combo

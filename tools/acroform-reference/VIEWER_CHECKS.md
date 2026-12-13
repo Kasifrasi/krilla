@@ -11,9 +11,8 @@ API directly. No JavaScript platform or external handler is supplied.
 ISO 32000-1:2008 §12.7.4.4, Table 231 and the following paragraphs on
 pp. 445–446 describe an export string followed by a display string. The
 prose about /V refers to the second string for paired options. In contrast,
-the tested interactive implementations select by the export string. Keep
-the issue open for a normative review. Krilla currently writes the export
-string to /V and /DV. To avoid the ambiguity entirely, use identical
+the tested interactive implementations select by the export string. For
+interoperability, Krilla writes the export string to /V and /DV (TX21). To avoid the ambiguity entirely, use identical
 display and export strings if your application permits it.
 
 The [PDF 2.0 corrections to Table 234](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)

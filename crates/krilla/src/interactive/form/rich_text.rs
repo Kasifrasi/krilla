@@ -5,7 +5,8 @@
 //! quadding (`/Q`, also written to `/DS`). The normal text appearance controls
 //! font, size and default paint. Custom artwork remains the caller's responsibility.
 //!
-//! Each line break starts a new paragraph and requires a multiline field.
+//! Newlines start paragraphs. [RichText::push_line_break] continues the
+//! current paragraph on a fresh line. Both require a multiline field.
 //! Spans may override the face, point size, baseline, RGB color and decoration.
 //! The first span of each paragraph may override the alignment. Raw XML,
 //! CSS, external resources and scripts are not accepted.
@@ -40,14 +41,26 @@ pub enum TextDecoration {
     LineThrough,
 }
 
+// Paragraph properties are set on the first span. They apply to all wrapped
+// lines and explicit line breaks until the next paragraph separator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Paragraph {
+    pub margins: [FiniteF32; 4],
+    pub indent: FiniteF32,
+    pub leading: Option<FiniteF32>,
+    pub justify: Option<bool>,
+}
+
 /// Inline formatting. Unspecified properties use the field's editing style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RichTextStyle {
     pub(super) color: Option<rgb::Color>,
     pub(super) decoration: Option<TextDecoration>,
     pub(super) size: Option<FiniteF32>,
+    pub(super) spacing: FiniteF32,
     pub(super) shift: Option<FiniteF32>,
     pub(super) alignment: Option<TextAlignment>,
+    pub(super) paragraph: Paragraph,
 }
 
 impl RichTextStyle {
@@ -74,8 +87,66 @@ impl RichTextStyle {
     /// Override the field alignment for every paragraph starting in this span.
     /// A conflicting setting in the middle of a paragraph is an error.
     pub fn with_paragraph_alignment(mut self, alignment: TextAlignment) -> Self {
+        self.paragraph.justify = None;
         self.alignment = Some(alignment);
         self
+    }
+
+    /// Set nonnegative top, right, bottom and left paragraph margins in points.
+    /// Requires a multiline field and PDF 1.6 or later.
+    pub fn with_margins(
+        mut self,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        left: f32,
+    ) -> KrillaResult<Self> {
+        for (slot, value) in self
+            .paragraph
+            .margins
+            .iter_mut()
+            .zip([top, right, bottom, left])
+        {
+            *slot = FiniteF32::new(value)
+                .filter(|n| n.get() >= 0.)
+                .ok_or(InvalidTextAppearance("invalid rich text paragraph margin"))?;
+        }
+        Ok(self)
+    }
+
+    /// Adjust the first line's left margin in points. A negative indent
+    /// produces a hanging paragraph. Requires multiline text and PDF 1.6+.
+    pub fn with_first_line_indent(mut self, points: f32) -> KrillaResult<Self> {
+        self.paragraph.indent = FiniteF32::new(points)
+            .ok_or(InvalidTextAppearance("invalid rich text first line indent"))?;
+        Ok(self)
+    }
+
+    /// Set the baseline distance between lines within a paragraph in points.
+    /// Requires multiline text and PDF 1.6+. Small values may cause overlap.
+    pub fn with_line_height(mut self, points: f32) -> KrillaResult<Self> {
+        self.paragraph.leading = Some(
+            FiniteF32::new(points)
+                .filter(|n| n.get() > 0.)
+                .ok_or(InvalidTextAppearance("invalid rich text line height"))?,
+        );
+        Ok(self)
+    }
+
+    /// Justify a paragraph by distributing extra width across word spaces.
+    /// Optionally justify the final line too. Requires multiline text and PDF 1.6+.
+    pub fn with_justification(mut self, include_last_line: bool) -> Self {
+        self.alignment = None;
+        self.paragraph.justify = Some(include_last_line);
+        self
+    }
+
+    /// Add tracking in points between shaped clusters. Requires PDF 2.0.
+    /// Combining marks and glyphs inside a ligature stay together.
+    pub fn with_letter_spacing(mut self, points: f32) -> KrillaResult<Self> {
+        self.spacing = FiniteF32::new(points)
+            .ok_or(InvalidTextAppearance("invalid rich text letter spacing"))?;
+        Ok(self)
     }
 
     /// Select a text color.
@@ -91,12 +162,37 @@ impl RichTextStyle {
     }
 }
 
+/// Marker style for a simple rich text list (XFA 3.3, chapter 27).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ListStyle {
+    /// Decimal numbers beginning at one.
+    Ordered,
+    /// Bullet markers.
+    Unordered,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SpanKind {
+    Text,
+    LineBreak,
+    // A block boundary in /V. The XHTML block tags already imply this break.
+    Separator,
+    List(ListStyle),
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Span {
     pub(super) end: usize,
+    pub(super) kind: SpanKind,
     pub(super) style: RichTextStyle,
     pub(super) font: Option<Font>,
     families: Option<Box<[String]>>,
+}
+
+impl Span {
+    fn needs_xfa_33(&self) -> bool {
+        matches!(self.kind, SpanKind::List(_)) || self.style.spacing.get() != 0.
+    }
 }
 
 /// A sequence of styled text spans. Text is escaped during XML generation.
@@ -171,22 +267,78 @@ impl RichText {
             .replace("\r\n", "\n")
             .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
             .replace('\t', " ");
+        self.after_list();
         self.text.push_str(&text);
         let end = self.text.len();
-        if let Some(last) = self
-            .spans
-            .last_mut()
-            .filter(|s| s.style == style && s.font == font && s.families == families)
-        {
+        if let Some(last) = self.spans.last_mut().filter(|s| {
+            s.kind == SpanKind::Text && s.style == style && s.font == font && s.families == families
+        }) {
             last.end = end;
         } else {
             self.spans.push(Span {
                 end,
+                kind: SpanKind::Text,
                 style,
                 font,
                 families,
             });
         }
+    }
+
+    /// Start a new line in this paragraph (`<br/>`), keeping its margins,
+    /// indentation rules and alignment. The plain fallback uses a newline.
+    /// Requires multiline text and PDF 1.6 or later.
+    pub fn push_line_break(&mut self) {
+        self.after_list();
+        self.special("\n", SpanKind::LineBreak);
+    }
+
+    /// Append a block of single-line list items. The plain value and normal
+    /// drawing include the markers, while XHTML uses native list elements.
+    /// Requires a multiline PDF 2.0 field. Raw markup is escaped.
+    pub fn push_list(&mut self, kind: ListStyle, items: &[&str]) -> KrillaResult<()> {
+        if items.is_empty() || items.iter().any(|s| s.contains(super::HARD_BREAKS)) {
+            return Err(InvalidTextAppearance(
+                "expected a nonempty list of single-line items",
+            ));
+        }
+        if !self.text.is_empty() {
+            self.special("\n", SpanKind::Separator);
+        }
+        let mut block = String::new();
+        for (i, item) in items.iter().enumerate() {
+            if i != 0 {
+                block.push('\n');
+            }
+            match kind {
+                ListStyle::Ordered => write!(block, "{}. ", i + 1).unwrap(),
+                ListStyle::Unordered => block.push_str("• "),
+            }
+            block.push_str(&item.replace('\t', " "));
+        }
+        self.special(&block, SpanKind::List(kind));
+        Ok(())
+    }
+
+    fn after_list(&mut self) {
+        if self
+            .spans
+            .last()
+            .is_some_and(|s| matches!(s.kind, SpanKind::List(_)))
+        {
+            self.special("\n", SpanKind::Separator);
+        }
+    }
+
+    fn special(&mut self, text: &str, kind: SpanKind) {
+        self.text.push_str(text);
+        self.spans.push(Span {
+            end: self.text.len(),
+            kind,
+            style: RichTextStyle::default(),
+            font: None,
+            families: None,
+        });
     }
 
     /// Append a [span](Self::push_span).
@@ -256,21 +408,36 @@ impl FormField<kind::Text> {
             .map(|(i, _)| i)
             .chain([text.len()]);
         let mut start = 0;
-        let mut alignment = None;
+        let mut paragraph = None;
         for span in spans {
             if !boundaries.any(|i| i == span.end) {
                 return Err(InvalidTextAppearance("rich text style splits a grapheme"));
             }
             let part = &text[start..span.end];
-            if start == 0 || text[..start].ends_with('\n') {
-                alignment = span.style.alignment;
-            } else if span.style.alignment.is_some() && span.style.alignment != alignment {
+            let style = span.style;
+            let extended = style.paragraph != Paragraph::default();
+            if span.needs_xfa_33() && version < PdfVersion::Pdf20 {
                 return Err(InvalidTextAppearance(
-                    "conflicting rich text paragraph alignment",
+                    "rich text lists and letter spacing require PDF 2.0",
                 ));
             }
-            if part.contains('\n') {
-                alignment = span.style.alignment;
+            if (extended || span.kind != SpanKind::Text)
+                && (version < PdfVersion::Pdf16 || !self.flags.contains(FieldFlags::MULTILINE))
+            {
+                return Err(InvalidTextAppearance(
+                    "rich paragraph layout requires a multiline field and PDF 1.6 or later",
+                ));
+            }
+            let first = *paragraph.get_or_insert(style);
+            if (style.alignment.is_some() && style.alignment != first.alignment)
+                || (extended && style.paragraph != first.paragraph)
+            {
+                return Err(InvalidTextAppearance(
+                    "conflicting rich text paragraph settings",
+                ));
+            }
+            if span.kind != SpanKind::LineBreak && part.contains('\n') {
+                paragraph = (!part.ends_with('\n')).then_some(style);
             }
             if let Some(font) = &span.font {
                 if family(font).is_none() {
@@ -369,11 +536,39 @@ fn font_css(css: &mut String, font: &Font, families: Option<&[String]>) {
 }
 
 fn paragraph(out: &mut String, style: Option<RichTextStyle>) {
-    if let Some(alignment) = style.and_then(|s| s.alignment) {
-        write!(out, r#"<p style="{}">"#, default_style(alignment)).unwrap();
-    } else {
+    let style = style.unwrap_or_default();
+    let p = style.paragraph;
+    if style.alignment.is_none() && p == Paragraph::default() {
         out.push_str("<p>");
+        return;
     }
+    out.push_str(r#"<p style=""#);
+    if let Some(alignment) = style.alignment {
+        out.push_str(default_style(alignment));
+    } else if let Some(all) = p.justify {
+        out.push_str(if all {
+            "text-align:justify-all"
+        } else {
+            "text-align:justify"
+        });
+    }
+    let [top, right, bottom, left] = p.margins;
+    for (name, value) in [
+        ("margin-top", top),
+        ("margin-right", right),
+        ("margin-bottom", bottom),
+        ("margin-left", left),
+        ("text-indent", p.indent),
+        ("line-height", p.leading.unwrap_or_default()),
+    ] {
+        if value.get() != 0. {
+            if !out.ends_with('"') {
+                out.push(';');
+            }
+            write!(out, "{name}:{}pt", value.get()).unwrap();
+        }
+    }
+    out.push_str("\">");
 }
 
 // ISO 32000-1, §12.7.3.4, Tables 223–225.
@@ -382,6 +577,7 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
         PdfVersion::Pdf14 => unreachable!("checked in field preflight"),
         PdfVersion::Pdf15 => "2.0",
         PdfVersion::Pdf16 => "2.2",
+        PdfVersion::Pdf20 if spans.iter().any(Span::needs_xfa_33) => "3.3",
         PdfVersion::Pdf17 | PdfVersion::Pdf20 => "2.4",
     };
     let api = concat!(
@@ -395,9 +591,52 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
         r#"<body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html" xfa:APIVersion="krilla:{api}" xfa:spec="{spec}">"#
     );
     let mut start = 0;
-    paragraph(&mut out, spans.first().map(|s| s.style));
+    let mut in_paragraph = false;
+    if spans.is_empty() {
+        out.push_str("<p></p>");
+    }
     for (i, span) in spans.iter().enumerate() {
+        let part = &text[start..span.end];
+        start = span.end;
+        match span.kind {
+            SpanKind::Separator => {
+                if in_paragraph {
+                    out.push_str("</p>");
+                    in_paragraph = false;
+                }
+                continue;
+            }
+            SpanKind::List(kind) => {
+                let tag = if kind == ListStyle::Ordered {
+                    "ol"
+                } else {
+                    "ul"
+                };
+                write!(out, "<{tag}>").unwrap();
+                for item in part.split('\n') {
+                    // Strip only the marker inserted by push_list.
+                    let (_, content) = item.split_once(' ').unwrap();
+                    out.push_str("<li>");
+                    escape(&mut out, content);
+                    out.push_str("</li>");
+                }
+                write!(out, "</{tag}>").unwrap();
+                continue;
+            }
+            _ => {}
+        }
+        if !in_paragraph {
+            paragraph(&mut out, Some(span.style));
+            in_paragraph = true;
+        }
+        if span.kind == SpanKind::LineBreak {
+            out.push_str("<br/>");
+            continue;
+        }
         let mut css = String::new();
+        if span.style.spacing.get() != 0. {
+            write!(css, "letter-spacing:{}pt;", span.style.spacing.get()).unwrap();
+        }
         if let Some(font) = &span.font {
             font_css(&mut css, font, span.families.as_deref());
         }
@@ -416,7 +655,7 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
                 TextDecoration::LineThrough => "text-decoration:line-through;",
             });
         }
-        let mut parts = text[start..span.end].split('\n').enumerate().peekable();
+        let mut parts = part.split('\n').enumerate().peekable();
         while let Some((index, part)) = parts.next() {
             if index != 0 {
                 out.push_str("</p>");
@@ -433,20 +672,26 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
             if !css.is_empty() {
                 write!(out, r#"<span style="{css}">"#).unwrap();
             }
-            for c in part.chars() {
-                match c {
-                    '&' => out.push_str("&amp;"),
-                    '<' => out.push_str("&lt;"),
-                    '>' => out.push_str("&gt;"),
-                    _ => out.push(c),
-                }
-            }
+            escape(&mut out, part);
             if !css.is_empty() {
                 out.push_str("</span>");
             }
         }
-        start = span.end;
     }
-    out.push_str("</p></body>");
+    if in_paragraph {
+        out.push_str("</p>");
+    }
+    out.push_str("</body>");
     out
+}
+
+fn escape(out: &mut String, part: &str) {
+    for c in part.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
 }

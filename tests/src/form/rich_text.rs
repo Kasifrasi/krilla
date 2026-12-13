@@ -397,3 +397,89 @@ fn rich_family_list_selects_the_first_face_covering_the_span() {
     );
     assert!(text.contains("LibertinusSerif-Regular"));
 }
+
+#[test]
+fn rich_paragraph_geometry_and_line_breaks() {
+    let normal = RichTextStyle::default();
+    let first = normal
+        .with_paragraph_alignment(TextAlignment::Left)
+        .with_margins(2., 4., 3., 6.)
+        .unwrap()
+        .with_first_line_indent(10.)
+        .unwrap()
+        .with_line_height(15.)
+        .unwrap();
+    let value = || {
+        let mut v = RichText::new().with_span("First", first);
+        v.push_line_break();
+        v.push_span("Next", normal);
+        v.push_span("\n", normal);
+        v.push_span("Last", normal.with_justification(true));
+        FormField::text("notes".into())
+            .with_multiline(true)
+            .with_rich_value(Some(v))
+    };
+    assert!(finish(version(PdfVersion::Pdf15), value(), false).is_err());
+    for v in [PdfVersion::Pdf16, PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let pdf = finish(version(v), value(), true).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(r#"<p style="text-align:left;margin-top:2pt;margin-right:4pt;margin-bottom:3pt;margin-left:6pt;text-indent:10pt;line-height:15pt">First<br/>Next</p><p style="text-align:justify-all">Last</p>"#));
+        let ap = text
+            .split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .split_once("EMC")
+            .unwrap()
+            .0;
+        let origins: Vec<_> = ap
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" Tm"))
+            .map(|line| {
+                let mut n = line
+                    .split_whitespace()
+                    .rev()
+                    .map(|n| n.parse::<f32>().unwrap());
+                let y = n.next().unwrap();
+                (n.next().unwrap(), y)
+            })
+            .collect();
+        assert_eq!(origins.len(), 3, "{ap}");
+        assert_eq!((origins[0].0, origins[1].0, origins[2].0), (18., 8., 2.));
+        assert!(((origins[1].1 - origins[0].1).abs() - 15.).abs() < 0.001);
+    }
+    assert!(normal.with_line_height(0.).is_err());
+    assert!(normal.with_first_line_indent(f32::NAN).is_err());
+    assert!(normal.with_margins(1., -1., 0., 1.).is_err());
+    let conflict = RichText::new()
+        .with_span("abc", normal)
+        .with_span("d", first);
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(conflict));
+    assert!(finish(settings_1(), field, false).is_err());
+}
+
+#[test]
+fn lists_and_tracking_require_pdf20() {
+    use krilla::form::rich_text::ListStyle;
+    let normal = RichTextStyle::default();
+    let mut v = RichText::new().with_span("AB", normal.with_letter_spacing(2.).unwrap());
+    assert!(v.push_list(ListStyle::Ordered, &["bad\nitem"]).is_err());
+    assert_eq!(v.plain_text(), "AB");
+    v.push_list(ListStyle::Ordered, &["x & y", "z < q"])
+        .unwrap();
+    v.push_list(ListStyle::Unordered, &["ok"]).unwrap();
+    v.push_span("End", normal);
+    assert_eq!(v.plain_text(), "AB\n1. x & y\n2. z < q\n• ok\nEnd");
+    let field = || {
+        FormField::text("notes".into())
+            .with_multiline(true)
+            .with_rich_value(Some(v.clone()))
+    };
+    assert!(finish(version(PdfVersion::Pdf17), field(), false).is_err());
+    let pdf = finish(version(PdfVersion::Pdf20), field(), true).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains(r#"xfa:spec="3.3""#));
+    assert!(text.contains(r#"<p><span style="letter-spacing:2pt;">AB</span></p><ol><li>x &amp; y</li><li>z &lt; q</li></ol><ul><li>ok</li></ul><p>End</p>"#));
+    assert!(normal.with_letter_spacing(f32::INFINITY).is_err());
+}

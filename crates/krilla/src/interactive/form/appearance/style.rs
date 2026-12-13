@@ -155,31 +155,16 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
                 } else {
                     leading * size
                 };
-                let rows = (clip.height() / height).floor() as usize;
-                if rows == 0 {
+                if height > clip.height() {
                     continue;
                 }
-                let mut lines = Vec::new();
-                let mut offset = 0;
-                for paragraph in text.split(HARD_BREAKS) {
-                    wrap(
-                        paragraph,
-                        offset,
-                        font,
-                        size,
-                        clip.width(),
-                        rows.saturating_add(1),
-                        &mut lines,
-                    );
-                    offset += paragraph.len() + 1;
-                    if lines.len() > rows {
-                        break;
-                    }
-                }
-                if lines.len() <= rows
-                    && lines
-                        .iter()
-                        .all(|l| l.iter().map(|run| run.width(size)).sum::<f32>() <= clip.width())
+                let Ok(flow) = multiline_layout(&text, font, size, clip, height) else {
+                    continue;
+                };
+                if flow.height <= clip.height()
+                    && flow.lines.iter().zip(&flow.positions).all(|(line, pos)| {
+                        line.iter().map(|run| run.width(size)).sum::<f32>() <= pos.width
+                    })
                 {
                     return size;
                 }
@@ -194,7 +179,8 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
                 if run.style.size.is_some() {
                     fixed += run.width(1.);
                 } else {
-                    scalable += run.width(1.);
+                    fixed += run.tracking();
+                    scalable += run.width(1.) - run.tracking();
                 }
             }
             let mut high = max_height;

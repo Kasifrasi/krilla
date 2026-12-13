@@ -76,7 +76,9 @@ comparisons as independent verification. Never run untrusted PDF scripts.
 - The rich_text tests cover structured paragraphs, RGB spans, underline and
   strikeout, face selection, ordered families, size, baseline and alignment.
   Compare /RV, /V, /DS and /AP together. Long values use UTF-16BE
-  streams. Arbitrary XHTML and CSS imports are outside this subset.
+  streams. Check fixed margins and tracking against the normal appearance and
+  preserve plain list markers only in the fallback and drawing. Arbitrary
+  XHTML and CSS imports are outside this subset.
 - In signature.rs verify that an unsigned placeholder, optional /SV constraints
   and /Lock are independent. Check the separate /SV, /Cert and /TimeStamp
   flag sets and version gates. Certificate bytes are opaque to the writer.
@@ -109,7 +111,8 @@ leaf. Keep inheritance opt-in and avoid copying values to every child.
 
 ## Scope of further acceptance
 
-Desktop reader comparisons are deferred. Keep the paired choice interpretation
-for PDF 1.7 under review without adapting field values to a particular reader.
+Desktop reader comparisons are deferred. Use the paired choice export
+string for /V and /DV (TX21). Keep group handlers as per-event defaults on
+eligible terminal fields and omit signature event handlers (TR21 and TR26).
 Existing PDF editing, cryptographic signing, XFA and executing actions are
 outside the writer's scope.
