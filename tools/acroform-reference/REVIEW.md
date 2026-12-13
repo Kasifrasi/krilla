@@ -36,10 +36,15 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   encode instructions. Check URI escaping, data-format flags and PDF versions.
   Explicit catalog requirements are opt-in and prohibited under PDF/A.
   PDF 2.0 handler names must resolve to registered document scripts. Check
-  forward references and penalty bounds. The version is a PDF name. Extension
-  dictionaries are pending. Named visible pages and hidden static templates
-  use separate name trees. Check the latter have no parent or page index.
-  Interactive widgets and page events on hidden templates remain open.
+  forward references and penalty bounds. A version name and an extension
+  dictionary are mutually exclusive. Group levels by developer prefix and
+  keep the entries direct. Check the [Table 49 URL correction](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html#7123-developer-extensions-dictionary).
+  The caller supplies registered prefixes and authoritative version data.
+- Named pages stay in the page tree. Hidden templates have no /Parent, /B,
+  visible index or structure tags. Their widgets participate in the ordinary
+  field tree. Verify shared /Kids order and /P links to both kinds of owner.
+  Keep page /AA separate from widget /AA. PDF/A rejects either kind of page
+  action. A reader instantiates the template and may rename the fields.
 - A custom shared checkbox state and indexed per-widget export text have
   different semantics. Reject their combination. For /Opt, use separate
   widgets and resolve index names after registration. For partial rollover
@@ -48,8 +53,12 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   PDF 2.0 permission level. Do not claim AppendOnly or actual enforcement.
   Check legacy encodings independently from digest choices. Signature policy
   OIDs are distinct from certificate policies. The hash algorithm entry in
-  ISO 32000-2 Table 238 points to subfilters in Table 260. Resolve this
-  discrepancy before adding policy hashes.
+  ISO 32000-2 Table 238 points to subfilters in Table 260. This reference
+  also appears in the Arlington list of possible values. The writer accepts
+  an explicit PDF name agreed with the signing application and raw digest
+  bytes as a pair. It does not choose an algorithm from /DigestMethod, check
+  the policy hash, or claim interoperability for a specific spelling.
+  Replacing the policy must discard the previous digest.
 - With simple-text, automatic layout uses explicit fallback fonts and bidi
   runs. The editing font in /DA remains primary. Check strict glyph coverage
   separately. FontSize::Auto retains a zero editing size.
