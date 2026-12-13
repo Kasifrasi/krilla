@@ -179,6 +179,15 @@ impl AcroForm {
         }
 
         if let Some(tree) = &mut self.field_tree {
+            if let Err(path) = tree.validate_names() {
+                if self.calculation_order.is_empty() {
+                    return Err(KrillaError::InvalidFieldName(path));
+                }
+                // Preserve the error reported by calculation order resolution.
+                return Err(KrillaError::InvalidCalculationOrder(format!(
+                    "invalid or ambiguous field name {path:?}"
+                )));
+            }
             visit(&mut tree.fields, version)?;
         }
         Ok(())

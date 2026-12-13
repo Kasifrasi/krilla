@@ -238,6 +238,7 @@ impl<'a> Page<'a> {
     /// For PDF/UA-1, put the returned identifier in its own [Form](crate::tagging::Tag::Form)
     /// tag group, even when multiple widgets share a field.
     ///
+    /// Include the field in this document's field tree before finishing the document.
     /// The given field must be the same where annotation was created from.
     /// Passing a different field is a logic error and may result in an invalid PDF.
     ///

@@ -57,37 +57,64 @@ pub(crate) struct AcroForm {
 impl AcroForm {
     // Resolve only after all pages are complete. A later page can add another
     // widget for the same field, making the merged representation invalid.
-    pub(crate) fn single_widgets(&self) -> HashMap<AnnotationIdentifier, Ref> {
+    pub(crate) fn single_widgets(
+        &self,
+        pages: &[(Ref, crate::page::InternalPage)],
+    ) -> KrillaResult<HashMap<AnnotationIdentifier, Ref>> {
+        use crate::annotation::{AnnotationType, WidgetAnnotationKind};
+        use KrillaError::InvalidWidget;
+
+        // Consume each page entry exactly once. Manual widgets need the same
+        // checks as automatic ones, even without the simple-text feature.
+        let mut pending = HashMap::new();
+        for (_, page) in pages {
+            for (index, annotation) in page.annotations.iter().enumerate() {
+                let AnnotationType::Widget(widget) = &annotation.annotation_type else {
+                    continue;
+                };
+                let parent = match widget {
+                    WidgetAnnotationKind::Simple(w) => w.parent,
+                    WidgetAnnotationKind::Named(w) => w.parent,
+                    WidgetAnnotationKind::DualState(w) => w.parent,
+                }
+                .ok_or(InvalidWidget(
+                    "register widgets with Page::add_widget_annotation",
+                ))?;
+                pending.insert(AnnotationIdentifier::new(page.page_index, index), parent);
+            }
+        }
+
         fn collect(
             nodes: &[Node],
             layout: WidgetLayout,
-            result: &mut HashMap<AnnotationIdentifier, Ref>,
-        ) {
+            pending: &mut HashMap<AnnotationIdentifier, Ref>,
+            singles: &mut HashMap<AnnotationIdentifier, Ref>,
+        ) -> KrillaResult<()> {
             for node in nodes {
                 match node {
-                    Node::Group(group) => collect(&group.fields, layout, result),
-                    Node::Leaf(field) => {
-                        let single = match field {
-                            FieldKind::Text(f) => f.single_widget(layout),
-                            FieldKind::PushButton(f) => f.single_widget(layout),
-                            FieldKind::Checkbox(f) => f.single_widget(layout),
-                            FieldKind::Radio(f) => f.single_widget(layout),
-                            FieldKind::ComboBox(f) => f.single_widget(layout),
-                            FieldKind::ListBox(f) => f.single_widget(layout),
-                            FieldKind::Signature(f) => f.single_widget(layout),
-                        };
-                        if let Some((id, field_ref)) = single {
-                            result.insert(id, field_ref);
-                        }
-                    }
+                    Node::Group(group) => collect(&group.fields, layout, pending, singles)?,
+                    Node::Leaf(field) => match field {
+                        FieldKind::Text(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::PushButton(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::Checkbox(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::Radio(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::ListBox(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::ComboBox(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::Signature(f) => f.resolve_widgets(layout, pending, singles)?,
+                    },
                 }
             }
+            Ok(())
         }
-        let mut result = HashMap::new();
+
+        let mut singles = HashMap::new();
         if let Some(tree) = &self.field_tree {
-            collect(&tree.fields, self.widget_layout, &mut result);
+            collect(&tree.fields, self.widget_layout, &mut pending, &mut singles)?;
         }
-        result
+        if !pending.is_empty() {
+            return Err(InvalidWidget("widget has no field in the field tree"));
+        }
+        Ok(singles)
     }
 
     // ISO 32000-1 §12.7.2, Table 218. /CO references terminal fields,
@@ -110,29 +137,15 @@ impl AcroForm {
             prefix: &str,
             sc: &mut SerializeContext,
             targets: &mut BTreeMap<String, Ref>,
-        ) -> KrillaResult<()> {
-            let mut seen = HashSet::new();
+        ) {
             for node in nodes {
-                let name = match node {
-                    Node::Group(group) => &group.name,
-                    Node::Leaf(field) => match field {
-                        FieldKind::Text(f) => &f.name,
-                        FieldKind::PushButton(f) => &f.name,
-                        FieldKind::Checkbox(f) => &f.name,
-                        FieldKind::Radio(f) => &f.name,
-                        FieldKind::ListBox(f) => &f.name,
-                        FieldKind::ComboBox(f) => &f.name,
-                        FieldKind::Signature(f) => &f.name,
-                    },
-                };
-                let path = format!("{prefix}{name}");
-                if name.is_empty() || name.contains('.') || !seen.insert(name.clone()) {
-                    return Err(Invalid(format!("invalid or ambiguous field name {path:?}")));
-                }
                 match node {
-                    Node::Group(group) => {
-                        collect(&mut group.fields, &format!("{path}."), sc, targets)?
-                    }
+                    Node::Group(group) => collect(
+                        &mut group.fields,
+                        &format!("{prefix}{}.", group.name),
+                        sc,
+                        targets,
+                    ),
                     Node::Leaf(FieldKind::Text(field))
                         if field
                             .actions
@@ -140,12 +153,11 @@ impl AcroForm {
                             .is_some_and(|a| a.calculate.is_some()) =>
                     {
                         let id = *field.identifier.get_or_insert_with(|| sc.new_ref());
-                        targets.insert(path, id);
+                        targets.insert(format!("{prefix}{}", field.name), id);
                     }
                     _ => {}
                 }
             }
-            Ok(())
         }
 
         let nodes = self
@@ -161,7 +173,7 @@ impl AcroForm {
             return Ok(Vec::new());
         }
         let mut targets = BTreeMap::new();
-        collect(nodes, "", sc, &mut targets)?;
+        collect(nodes, "", sc, &mut targets);
         let mut order = Vec::new();
         for name in &self.calculation_order {
             let id = targets.remove(name).ok_or_else(|| {
@@ -238,6 +250,10 @@ impl Default for AcroForm {
 }
 
 /// A field tree.
+///
+/// Every field and group needs a nonempty partial name without periods.
+/// Siblings must have distinct names, including groups and leaves at the
+/// same level. These constraints are checked when the document is finished.
 #[derive(Default)]
 pub struct FieldTree {
     /// The children of the field tree.
@@ -253,6 +269,36 @@ impl FieldTree {
     /// Append a new child to the field tree.
     pub fn push(&mut self, node: impl Into<Node>) {
         self.fields.push(node.into());
+    }
+
+    // A group and a terminal field share the same namespace. Check the
+    // siblings at each level, even when no calculation order was requested.
+    fn validate_names(&self) -> Result<(), String> {
+        fn visit(nodes: &[Node], prefix: &str) -> Result<(), String> {
+            let mut seen = HashSet::with_capacity(nodes.len());
+            for node in nodes {
+                let name = match node {
+                    Node::Group(group) => &group.name,
+                    Node::Leaf(field) => match field {
+                        FieldKind::Text(f) => &f.name,
+                        FieldKind::PushButton(f) => &f.name,
+                        FieldKind::Checkbox(f) => &f.name,
+                        FieldKind::Radio(f) => &f.name,
+                        FieldKind::ListBox(f) => &f.name,
+                        FieldKind::ComboBox(f) => &f.name,
+                        FieldKind::Signature(f) => &f.name,
+                    },
+                };
+                if name.is_empty() || name.contains('.') || !seen.insert(name) {
+                    return Err(format!("{prefix}{name}"));
+                }
+                if let Node::Group(group) = node {
+                    visit(&group.fields, &format!("{prefix}{name}."))?;
+                }
+            }
+            Ok(())
+        }
+        visit(&self.fields, "")
     }
 }
 
@@ -285,11 +331,6 @@ impl FieldGroup {
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
     ) -> KrillaResult<Ref> {
-        debug_assert!(
-            !self.name.contains('.'),
-            "field group name cannot contain a period"
-        );
-
         let ref_ = sc.new_ref();
         let children: Vec<_> = self
             .fields
@@ -462,14 +503,28 @@ impl<T> FormField<T> {
         self
     }
 
-    fn single_widget(&self, default: WidgetLayout) -> Option<(AnnotationIdentifier, Ref)> {
-        match (
-            self.widget_layout.unwrap_or(default),
-            self.annotations.as_slice(),
-        ) {
-            (WidgetLayout::MergeSingle, [id]) => Some((*id, self.identifier?)),
-            _ => None,
+    fn resolve_widgets(
+        &self,
+        default: WidgetLayout,
+        pending: &mut HashMap<AnnotationIdentifier, Ref>,
+        singles: &mut HashMap<AnnotationIdentifier, Ref>,
+    ) -> KrillaResult<()> {
+        for id in &self.annotations {
+            let parent = pending.remove(id).ok_or(KrillaError::InvalidWidget(
+                "field references a missing or previously claimed widget",
+            ))?;
+            if self.identifier != Some(parent) {
+                return Err(KrillaError::InvalidWidget(
+                    "widget parent does not match field",
+                ));
+            }
+            if self.annotations.len() == 1
+                && self.widget_layout.unwrap_or(default) == WidgetLayout::MergeSingle
+            {
+                singles.insert(*id, parent);
+            }
         }
+        Ok(())
     }
 
     /// Set the alternative name of the field.
@@ -555,7 +610,6 @@ impl FormField<kind::PushButton> {
     /// Create a push button field.
     /// The field name must not contain any period character (`.`).
     pub fn push_button(name: String) -> Self {
-        debug_assert!(!name.contains('.'), "field name cannot contain a period");
         Self {
             name,
             flags: FieldFlags::PUSHBUTTON,
@@ -580,7 +634,6 @@ impl FormField<kind::Checkbox> {
     /// Create a checkbox field.
     /// The field name must not contain any period character (`.`).
     pub fn checkbox(name: String, checked: bool) -> Self {
-        debug_assert!(!name.contains('.'), "field name cannot contain a period");
         Self {
             name,
             kind: Checkbox {
@@ -629,7 +682,6 @@ impl FormField<kind::Radio> {
     /// The field name must not contain any period character (`.`).
     /// If the provided value is [`None`], no option is selected.
     pub fn radio(name: String, value: Option<String>) -> Self {
-        debug_assert!(!name.contains('.'), "field name cannot contain a period");
         Self {
             name,
             flags: FieldFlags::RADIO,

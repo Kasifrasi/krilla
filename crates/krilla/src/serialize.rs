@@ -929,7 +929,7 @@ impl SerializeContext {
             self.global_objects.forms.field_tree = tree;
             pages
         };
-        let singles = self.global_objects.forms.single_widgets();
+        let singles = self.global_objects.forms.single_widgets(&pages)?;
         for (ref_, page) in pages {
             page.serialize(self, chunk_container, ref_, &singles)?;
         }

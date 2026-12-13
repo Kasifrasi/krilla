@@ -1,5 +1,6 @@
 mod actions;
 mod embedded_font;
+mod fields;
 mod styles;
 
 use krilla::action::{
@@ -424,7 +425,7 @@ fn forms_button_actions(d: &mut Document) {
             .into(),
     ));
 
-    let mut submit_button_3 = FormField::push_button("submit2".to_string());
+    let mut submit_button_3 = FormField::push_button("submit3".to_string());
     let mut submit_button_3_widget = submit_button_3.new_widget(
         Rect::from_xywh(70.0, 20.0, 10.0, 10.0).unwrap(),
         button_appearance.clone(),
