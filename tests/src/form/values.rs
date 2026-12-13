@@ -118,3 +118,24 @@ fn disabling_spell_check_requires_final_edit_flag() {
         }
     }
 }
+
+#[test]
+fn single_line_values_and_defaults_are_checked_before_drawing() {
+    for multiline in [false, true] {
+        let field = || FormField::text("answer".into()).with_multiline(multiline);
+        let mut formatted = field().with_value(Some("a\rb".into()));
+        formatted.set_display_value(Some("ab".into()));
+        for (field, automatic) in [
+            (field().with_value(Some("a\nb".into())), false),
+            (field().with_default_value(Some("a\r\nb".into())), true),
+            (formatted, true),
+        ] {
+            let result = finish(field, automatic);
+            if multiline {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(KrillaError::InvalidTextAppearance(_))));
+            }
+        }
+    }
+}

@@ -152,9 +152,10 @@ impl RegisteredIcons {
         let layout = &self.layout;
         mk.text_position(layout.position);
         let mut fit = mk.icon_fit();
-        fit.scale(layout.scale)
-            .scale_type(layout.kind)
-            .leftover_space(layout.x.get(), layout.y.get());
+        fit.scale(layout.scale).scale_type(layout.kind);
+        if layout.kind == IconScaleType::Proportional {
+            fit.leftover_space(layout.x.get(), layout.y.get());
+        }
         if layout.bounds {
             fit.fit_bounds(true);
         }

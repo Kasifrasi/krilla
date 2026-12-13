@@ -326,10 +326,12 @@ fn push_button_icons_reuse_the_appearance_objects() {
                     .contains("/Subtype /Form"));
             }
             if conditional {
-                for key in ["/CA (Blue)", "/SW /B", "/S /A", "/A [0 1]", "/FB true"] {
+                assert!(!text.contains("/A [0 1]"));
+                for key in ["/CA (Blue)", "/SW /B", "/S /A", "/FB true"] {
                     assert!(text.contains(key), "{key}");
                 }
             } else {
+                assert!(text.contains("/A [0.5 0.5]"));
                 for key in ["/RI ", "/IX ", "/FB "] {
                     assert!(!text.contains(key));
                 }

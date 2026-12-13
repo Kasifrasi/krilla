@@ -144,6 +144,21 @@ impl AcroForm {
                             f.resolve_widgets(layout, pending, singles, strict)?
                         }
                         FieldKind::Signature(f) => {
+                            // ISO 32000-1 §12.7.4.5 requires both dimensions
+                            // to be zero for an intentionally hidden signature.
+                            for id in &f.annotations {
+                                if let Some((_, widget)) = pending.get(id) {
+                                    let rect = widget.rect();
+                                    if widget.style().visibility
+                                        == crate::annotation::Visibility::Hidden
+                                        && (rect.width() != 0.0 || rect.height() != 0.0)
+                                    {
+                                        return Err(KrillaError::InvalidWidget(
+                                            "hidden signatures require zero width and height",
+                                        ));
+                                    }
+                                }
+                            }
                             f.resolve_widgets(layout, pending, singles, false)?
                         }
                     },
@@ -865,14 +880,24 @@ impl FormField<kind::Radio> {
     // ISO 32000-1, Table 226 and §12.7.4.2.4. The field stores one
     // value. Its widgets may repeat that name, even on different pages.
     fn validate_states(&self, pending: &PendingWidgets<'_>) -> KrillaResult<()> {
-        if self.annotations.is_empty() {
-            return Ok(());
-        }
         let invalid = |reason: &str| {
             KrillaError::InvalidChoice(format!("radio group {:?}: {reason}", self.name))
         };
         let value = self.kind.value.as_deref().unwrap_or("Off");
         let default = self.kind.default_value.as_deref().unwrap_or("Off");
+        // ISO 32000-1 §7.3.5 excludes NUL even when escaped. With /Opt
+        // only numeric indices become PDF names, not the logical values.
+        let check_name = |name: &str| {
+            if self.kind.export_values.is_none() && name.contains('\0') {
+                return Err(invalid("radio state names cannot contain NUL"));
+            }
+            Ok(())
+        };
+        check_name(value)?;
+        check_name(default)?;
+        if self.annotations.is_empty() {
+            return Ok(());
+        }
         let unison = self.flags.contains(FieldFlags::RADIOS_IN_UNISON);
         if value == "Off" && self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
             return Err(invalid("NoToggleToOff requires a selection"));
@@ -885,6 +910,7 @@ impl FormField<kind::Radio> {
                 return Err(invalid("missing two-state widget"));
             };
             let (name, active) = widget.on_state();
+            check_name(name)?;
             if name == "Off" {
                 return Err(invalid("Off is reserved for the unselected state"));
             }
@@ -1157,9 +1183,9 @@ impl FormField<kind::Text> {
             if password && !value.is_empty() {
                 return Err(InvalidTextAppearance("password fields must start empty"));
             }
-            if comb && value.contains(HARD_BREAKS) {
+            if !self.flags.contains(FieldFlags::MULTILINE) && value.contains(HARD_BREAKS) {
                 return Err(InvalidTextAppearance(
-                    "comb values cannot contain line breaks",
+                    "single-line field values cannot contain line breaks",
                 ));
             }
             if let Some(limit) = self.kind.max_length {

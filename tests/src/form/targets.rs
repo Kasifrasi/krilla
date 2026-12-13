@@ -106,3 +106,23 @@ fn rejects_link_action_target_without_a_field_tree() {
         Some(KrillaError::UnknownActionField("missing".into()))
     );
 }
+
+#[test]
+fn submit_flags_distinguish_the_wire_formats() {
+    // ISO 32000-1, Table 237. In particular GET also requires ExportFormat.
+    for (format, flags) in [
+        (SubmissionFormat::UrlEncoded(HttpMethod::Post), 4),
+        (SubmissionFormat::UrlEncoded(HttpMethod::Get), 12),
+        (SubmissionFormat::Xfdf, 32),
+        (SubmissionFormat::Pdf, 256),
+    ] {
+        let action =
+            SubmitFormAction::new("https://example.invalid/a%20b".into()).with_format(format);
+        let pdf = example(WidgetLayout::Separate, action.into()).unwrap();
+        let data = String::from_utf8_lossy(&pdf);
+        let submit = data.split_once("/S /SubmitForm").unwrap().1;
+        let submit = submit.split_once("endobj").unwrap().0;
+        assert!(submit.contains("/F (https://example.invalid/a%20b)"));
+        assert!(submit.contains(&format!("/Flags {flags}\n")), "{format:?}");
+    }
+}

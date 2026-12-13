@@ -160,3 +160,16 @@ fn unison_is_versioned_and_matches_every_copy() {
         crate::write_snapshot_to_store("radio_unison", &pdf);
     }
 }
+
+#[test]
+fn radio_names_must_be_valid_pdf_names() {
+    let bad = "a\0b";
+    invalid(radio("a"), &[("a", None), (bad, Some(false))]);
+    invalid(radio(bad), &[]);
+    invalid(radio("a").with_default_value(Some(bad.into())), &[]);
+
+    // With /Opt the user-supplied identifier never becomes a PDF name.
+    let indexed = radio(bad).with_export_values(Some(vec!["first".into()]));
+    let pdf = finish(indexed, &[(bad, None)], PdfVersion::Pdf17).unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("/V /0"));
+}

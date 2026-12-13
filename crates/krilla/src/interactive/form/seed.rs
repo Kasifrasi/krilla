@@ -47,7 +47,7 @@ impl SignatureSeed {
         self
     }
 
-    /// Offer digests in order of preference.
+    /// Specify the set of acceptable digest algorithms. Order has no significance.
     pub fn with_digests(mut self, digests: Vec<SignatureDigest>, required: bool) -> Self {
         self.digests = Some((digests, required));
         self
