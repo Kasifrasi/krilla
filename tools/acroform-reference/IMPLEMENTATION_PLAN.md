@@ -1,5 +1,7 @@
 # AcroForm actions and calculation order
 
+See the [ECMAScript plan](ECMASCRIPT.md) for the action and reader test matrix.
+
 Design proposal for the [preparation checklist](TODO.md). No Rust API in this document is released. Baseline is Krilla b9351b2 plus the [PDFBox 3.0.8 fixture](AcroFormReference.java). Keep the Java tools on the fork. The upstream patch should build and test with Rust alone.
 
 ## Progress on the implementation branch

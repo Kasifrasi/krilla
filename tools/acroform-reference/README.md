@@ -1,5 +1,7 @@
 # AcroForm reference tests
 
+See the [ECMAScript checks](ECMASCRIPT.md) for mixed calculations, numeric helpers and saved appearances.
+
 Use Java 17+ and the [Apache PDFBox 3.0.8 standalone jar](https://pdfbox.apache.org/download).
 From the repository root, with the jar available in the working directory:
 

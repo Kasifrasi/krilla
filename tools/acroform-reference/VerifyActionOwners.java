@@ -155,7 +155,7 @@ class VerifyActionOwners {
         order();
         var group = field(0, 6, "checkboxes");
         actions(group, Map.of());
-        // Include and exclude filters on the reset buttons, then PDF, HTML and XFDF.
+        // Include and exclude filters on the reset buttons, then FDF, HTML and XFDF.
         String[] names = {"checkbox1", "checkbox2", "reset1", "reset2", "submit1", "submit2", "submit3"};
         int[] flags = {0, 1, 2048, 4, 33};
         for (int i = 0; i < 7; i++) {
@@ -169,7 +169,7 @@ class VerifyActionOwners {
                 var press = w.getCOSDictionary(COSName.AA).getCOSDictionary(COSName.D);
                 check(press.getInt(COSName.FLAGS, 0) == flags[i - 2], "Wrong /Flags on button " + i);
                 if (i == 4) {
-                    check(!press.containsKey(COSName.FIELDS), "Submit PDF should include all fields");
+                    check(!press.containsKey(COSName.FIELDS), "Submit FDF should include all fields");
                 } else {
                     var fields = press.getCOSArray(COSName.FIELDS);
                     check(fields != null && fields.size() == 1

@@ -62,3 +62,7 @@ zune-jpeg = { workspace = true, optional = true }
 [dev-dependencies]
 parley = { workspace = true }
 pretty_assertions = { workspace = true }
+
+[[example]]
+name = "mixed_choice"
+required-features = ["simple-text"]
