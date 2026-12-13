@@ -6,6 +6,7 @@ use skrifa::instance::Size;
 use skrifa::outline::DrawSettings;
 use skrifa::prelude::LocationRef;
 use skrifa::raw::tables::cff::Cff;
+use skrifa::raw::tables::glyf::Glyf;
 use skrifa::raw::{TableProvider, TopLevelTable};
 use skrifa::MetadataProvider;
 use std::hash::Hash;
@@ -261,6 +262,18 @@ pub(crate) fn serialize_form_font(
     serialize_full_font(font, None, sc, chunk_container, root_ref)
 }
 
+// Check the format before selecting a fallback that must be embedded whole.
+fn full_font_outlines<'a>(source: &skrifa::FontRef<'a>) -> Result<Glyf<'a>, &'static str> {
+    if source.ttc_index().is_some()
+        || source.fvar().is_ok()
+        || source.cff().is_ok()
+        || source.cff2().is_ok()
+    {
+        return Err("full embedding requires a standalone, static TrueType font");
+    }
+    source.glyf().map_err(|_| "missing TrueType outlines")
+}
+
 // The same program can be used for page text, initial /AP and editing /DR.
 // Drawn glyphs retain the actual source text, including ligatures, while the
 // editing font uses a deterministic reverse cmap for future input.
@@ -273,18 +286,7 @@ fn serialize_full_font(
 ) -> KrillaResult<()> {
     let source = font.font_ref();
     let error = |message: &str| KrillaError::Font(font.clone(), message.to_owned());
-    if source.ttc_index().is_some()
-        || source.fvar().is_ok()
-        || source.cff().is_ok()
-        || source.cff2().is_ok()
-    {
-        return Err(error(
-            "full embedding requires a standalone, static TrueType font",
-        ));
-    }
-    let glyf = source
-        .glyf()
-        .map_err(|_| error("missing TrueType outlines"))?;
+    let glyf = full_font_outlines(source).map_err(error)?;
     let os2 = source
         .os2()
         .map_err(|_| error("missing OS/2 embedding permissions"))?;
@@ -401,12 +403,16 @@ impl Embedding {
 }
 
 // Do not automatically select a font whose outline embedding is restricted.
-// Subsetting restrictions are handled by the normal drawing font serializer.
+// If subsetting is prohibited, prefer a later fallback over a format that
+// the full font serializer cannot embed.
 #[cfg(feature = "simple-text")]
 pub(crate) fn can_draw_fallback(font: &Font) -> bool {
-    font.font_ref().os2().map_or(true, |os2| {
+    let source = font.font_ref();
+    source.os2().map_or(true, |os2| {
         let rights = Embedding::new(os2.version(), os2.fs_type());
-        !rights.bitmap_only() && (rights.usage() == 4 || rights.allows_editing())
+        !rights.bitmap_only()
+            && (rights.usage() == 4 || rights.allows_editing())
+            && (!rights.no_subsetting() || full_font_outlines(source).is_ok())
     })
 }
 

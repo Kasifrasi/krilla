@@ -71,6 +71,16 @@ fn fallback_applies_only_to_the_initial_drawing() {
 }
 
 #[test]
+fn skip_cff_fallback_that_forbids_subsetting() {
+    let restricted = super::embedded_font::with_permissions(NOTO_SANS_CJK.as_ref(), 4, 0x108);
+    let usable = Font::new(NOTO_SANS_CJK.clone(), 0).unwrap();
+    let pdf = document("EUR", "中文", vec![restricted, usable])
+        .finish()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("NotoSansCJK"));
+}
+
+#[test]
 fn mixed_scripts_use_matching_measurement_and_drawing() {
     let mut doc = Document::new_with(settings_26());
     doc.set_metadata(metadata_2());
