@@ -138,6 +138,22 @@ impl Document {
         self.serializer_context.global_objects.forms.widget_layout = layout;
     }
 
+    /// Set the fallback fonts used to draw automatic form appearances.
+    ///
+    /// The primary drawing font is tried first. If it lacks a character,
+    /// Krilla tries the supplied fonts in order for the entire grapheme.
+    /// Fallback is disabled by default. Supply fonts suitable for embedding.
+    /// Restricted and bitmap-only fallback fonts are skipped.
+    ///
+    /// Only the initial drawing uses this list. The editing font in the
+    /// field's default appearance stays unchanged. Readers may choose their
+    /// own fonts when updating the field, and [strict appearance checks](Self::set_strict_form_appearances)
+    /// still require an embedded editing font to cover the stored values.
+    #[cfg(feature = "simple-text")]
+    pub fn set_form_fallback_fonts(&mut self, fonts: Vec<crate::text::Font>) {
+        self.serializer_context.global_objects.forms.fallback_fonts = fonts;
+    }
+
     /// Enable additional checks for interactive form appearances at export.
     ///
     /// By default these are disabled. The checks reject missing glyphs in

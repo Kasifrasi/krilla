@@ -400,6 +400,16 @@ impl Embedding {
     }
 }
 
+// Do not automatically select a font whose outline embedding is restricted.
+// Subsetting restrictions are handled by the normal drawing font serializer.
+#[cfg(feature = "simple-text")]
+pub(crate) fn can_draw_fallback(font: &Font) -> bool {
+    font.font_ref().os2().map_or(true, |os2| {
+        let rights = Embedding::new(os2.version(), os2.fs_type());
+        !rights.bitmap_only() && (rights.usage() == 4 || rights.allows_editing())
+    })
+}
+
 // Full drawing and editing dictionaries may have different ToUnicode maps.
 // Share only their immutable, byte-for-byte identical TrueType program.
 #[derive(Hash)]

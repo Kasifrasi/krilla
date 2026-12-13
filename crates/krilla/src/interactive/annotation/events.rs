@@ -22,6 +22,15 @@ impl From<JavaScriptAction> for WidgetAction {
 }
 
 impl WidgetAction {
+    /// Append a native or script action to this widget action. See [Action::then].
+    pub fn then(self, next: impl Into<Action>) -> Self {
+        let first = match self {
+            Self::Action(action) => action,
+            Self::Script(script) => script.into(),
+        };
+        Self::Action(first.then(next))
+    }
+
     pub(super) fn write_activation(
         &self,
         widget: &mut pdf_writer::writers::Annotation<'_>,
@@ -49,11 +58,8 @@ impl WidgetAction {
         location: Option<Location>,
     ) -> KrillaResult<()> {
         match self {
-            Self::Action(action) => action.serialize(sc, writer, location),
-            Self::Script(script) => {
-                script.serialize(sc, scripts, writer);
-                Ok(())
-            }
+            Self::Action(action) => action.serialize(sc, scripts, writer, location),
+            Self::Script(script) => script.serialize(sc, scripts, writer),
         }
     }
 }
@@ -75,6 +81,14 @@ pub struct WidgetActions {
     pub focus: Option<WidgetAction>,
     /// Widget loses keyboard focus.
     pub blur: Option<WidgetAction>,
+    /// The page containing this widget is opened (PDF 1.5+).
+    pub page_open: Option<WidgetAction>,
+    /// The page containing this widget is closed (PDF 1.5+).
+    pub page_close: Option<WidgetAction>,
+    /// The page containing this widget becomes visible (PDF 1.5+).
+    pub page_visible: Option<WidgetAction>,
+    /// The page containing this widget is no longer visible (PDF 1.5+).
+    pub page_invisible: Option<WidgetAction>,
 }
 
 impl WidgetActions {
@@ -85,6 +99,17 @@ impl WidgetActions {
         scripts: &mut pdf_writer::Chunk,
         location: Option<Location>,
     ) -> KrillaResult<()> {
+        if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15
+            && (self.page_open.is_some()
+                || self.page_close.is_some()
+                || self.page_visible.is_some()
+                || self.page_invisible.is_some())
+        {
+            return Err(crate::error::KrillaError::InvalidWidget(
+                "widget page events require PDF 1.5",
+            ));
+        }
+
         sc.register_validation_error(ValidationError::ContainsAdditionalActions(location));
         let mut write = |action: &WidgetAction, writer: pdf_writer::writers::Action<'_>| {
             action.write(writer, sc, scripts, location)
@@ -106,6 +131,19 @@ impl WidgetActions {
         }
         if let Some(action) = &self.blur {
             write(action, actions.widget_focus_loss())?;
+        }
+        if let Some(action) = &self.page_open {
+            write(action, actions.annot_page_open())?;
+        }
+        if let Some(action) = &self.page_close {
+            // pdf-writer 1aa52ae's annot_page_close writes /PV instead of /PC.
+            write(action, actions.insert(Name(b"PC")).start())?;
+        }
+        if let Some(action) = &self.page_visible {
+            write(action, actions.annot_page_visible())?;
+        }
+        if let Some(action) = &self.page_invisible {
+            write(action, actions.annot_page_invisible())?;
         }
         Ok(())
     }

@@ -127,28 +127,25 @@ pub(super) fn inherit(field: &FieldKind) -> KrillaResult<Automatic> {
     Ok(Automatic::Text(Box::new(style)))
 }
 
-fn advance(font: &Font, text: &str) -> f32 {
-    naive_shape(text, font.clone(), TextDirection::Auto)
-        .iter()
-        .map(|g| g.x_advance(1.0))
-        .sum()
+fn advance(font: &Layout<'_>, text: &str) -> f32 {
+    font.shape(text).iter().map(|run| run.width(1.0)).sum()
 }
 
 // PDFBox's AppearanceGeneratorHelper uses the cap height and descent for
 // single lines, and whole point sizes from 4 to 12 for paragraphs.
-pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
-    let em = font.units_per_em();
-    let height = font.cap_height().unwrap_or(font.ascent()) - font.descent();
+pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
+    let em = font.em;
+    let height = font.fit_height;
     let max_height = clip.height() * em
         / if height > 0.0 {
             height
         } else {
-            font.bbox().height()
+            font.bbox_height
         };
     let width = match content {
         Content::Text(text, true) => {
             let text = text.replace("\r\n", "\n").replace('\t', " ");
-            let leading = font.bbox().height().max(font.ascent() - font.descent()) / em;
+            let leading = font.bbox_height.max(font.ascent - font.descent) / em;
             for points in (5..=12).rev() {
                 let size = points as f32;
                 let rows = (clip.height() / (leading * size)).floor() as usize;
@@ -172,7 +169,7 @@ pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
                 if lines.len() <= rows
                     && lines
                         .iter()
-                        .all(|l| advance(font, l) * size <= clip.width())
+                        .all(|l| l.iter().map(|run| run.width(size)).sum::<f32>() <= clip.width())
                 {
                     return size;
                 }
@@ -193,7 +190,7 @@ pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
                 .map(|o| advance(font, o.label()))
                 .fold(0.0, f32::max);
             return 12.0f32
-                .min(clip.height() * em / (font.ascent() - font.descent()))
+                .min(clip.height() * em / (font.ascent - font.descent))
                 .min(clip.width() / widest);
         }
     };

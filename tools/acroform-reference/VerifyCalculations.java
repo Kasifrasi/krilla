@@ -6,7 +6,7 @@ import org.apache.pdfbox.cos.COSObject;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
-import org.apache.pdfbox.pdmodel.interactive.form.PDField;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget;
 import org.apache.pdfbox.text.PDFTextStripper;
 
 /** Read the original field dictionaries and single-line appearances without fixing them. */
@@ -15,9 +15,8 @@ class VerifyCalculations {
         if (!ok) throw new AssertionError(context);
     }
 
-    static String label(PDField field) throws Exception {
-        check(field.getWidgets().size() == 1, field.getFullyQualifiedName());
-        var normal = field.getWidgets().get(0).getNormalAppearanceStream();
+    static String label(PDAnnotationWidget widget) throws Exception {
+        var normal = widget.getNormalAppearanceStream();
         check(normal != null, "Missing normal appearance");
         try (var view = new PDDocument()) {
             var page = new PDPage();
@@ -33,15 +32,21 @@ class VerifyCalculations {
                        String formattedSum, List<String> order) throws Exception {
         try (var doc = Loader.loadPDF(new File(path))) {
             var form = doc.getDocumentCatalog().getAcroForm(null);
-            check(form.getFields().size() == names.size(), "Field count in " + path);
+            boolean reset = names.contains("rows.a");
+            // Reset controls include a group plus five buttons at the root.
+            check(form.getFields().size() == (reset ? 9 : names.size()), "Field count in " + path);
             for (int i = 0; i < names.size(); i++) {
                 String name = names.get(i);
                 var field = form.getField(name);
                 String value = field.getCOSObject().getString(COSName.V);
                 check(values.get(i).equals(value), path + " /V " + name + " = " + value);
-                String text = label(field);
-                check((name.equals("sum") ? formattedSum : value).equals(text),
-                        path + " /AP " + name + " = " + text);
+                String expected = name.equals(reset ? "total" : "sum") ? formattedSum : value;
+                var widgets = field.getWidgets();
+                check(widgets.size() == (name.equals("rows.a") ? 2 : 1), name);
+                for (var widget : widgets) {
+                    String text = label(widget);
+                    check(expected.equals(text), path + " /AP " + name + " = " + text);
+                }
             }
             var co = form.getCOSObject().getCOSArray(COSName.CO);
             check(co.size() == order.size(), "Wrong order size");
@@ -56,6 +61,13 @@ class VerifyCalculations {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 3 && args[0].equals("--reset")) {
+            var names = List.of("rows.a", "rows.b", "fee", "copy", "total");
+            var order = List.of("copy", "total");
+            verify(args[1], names, List.of("5", "7", "11", "5", "23"), "23.00", order);
+            verify(args[2], names, List.of("2", "3", "1", "2", "6"), "6.00", order);
+            return;
+        }
         if (args.length != 4) throw new IllegalArgumentException("Expected mixed and numeric original/save pairs");
         var mixed = List.of("qty", "amount", "rate", "total");
         var chain = mixed.subList(1, 4);

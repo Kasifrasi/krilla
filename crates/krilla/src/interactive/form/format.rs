@@ -195,7 +195,7 @@ pub enum Calculation {
 // ECMAScript string literal, independent of PDF string escaping. Encode control
 // characters, line separators and non-ASCII text as UTF-16 code units so the
 // source is safe for older engines as well as both PDF storage forms.
-fn literal(value: &str) -> String {
+pub(crate) fn literal(value: &str) -> String {
     use std::fmt::Write;
     let mut result = String::from("\"");
     for unit in value.encode_utf16() {

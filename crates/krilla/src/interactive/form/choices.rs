@@ -238,6 +238,7 @@ impl AcroForm {
         if let Some(reason) = self.registration_error {
             return Err(KrillaError::InvalidWidget(reason));
         }
+        self.resolve_defaults()?;
         let Some(tree) = &mut self.field_tree else {
             return Ok(HashSet::new());
         };

@@ -2,10 +2,13 @@
 
 mod comb;
 mod frame;
+mod layout;
 use frame::Frame;
+use layout::{Layout, Run};
+use unicode_bidi::ParagraphBidiInfo;
 mod style;
 mod toggle;
-use super::kind::{ChoiceOption, ComboBox, ListBox};
+use super::kind::{ComboBox, ListBox};
 pub use style::{FontSize, TextFieldStyle};
 pub use toggle::ToggleSymbol;
 use unicode_segmentation::UnicodeSegmentation;
@@ -70,7 +73,8 @@ impl FormField<Text> {
     }
 
     /// Create a widget that draws the final field value when the document is finished.
-    /// Uses the same single-font shaping as [Surface::draw_text](crate::surface::Surface::draw_text).
+    /// The initial appearance uses bidirectional text layout and the
+    /// [form fallback fonts](crate::Document::set_form_fallback_fonts).
     /// Multiline widgets wrap at Unicode line breaks and split long runs at
     /// shaped cluster boundaries. Overflow is clipped to the inset area.
     /// Comb fields require a positive maximum length. Each grapheme occupies
@@ -201,9 +205,10 @@ impl TextWidgetStyle {
         }
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
+        let layout = Layout::new(&font, &sc.global_objects.forms.fallback_fonts, &content);
         let auto = font_size == 0.0;
         let font_size = if auto {
-            style::fit(&font, &content, clip)
+            style::fit(&layout, &content, clip)
         } else {
             font_size
         };
@@ -212,17 +217,17 @@ impl TextWidgetStyle {
         let path = path
             .finish()
             .ok_or(InvalidTextAppearance("empty clip path"))?;
-        let mut line_height = (font.ascent() - font.descent()) / font.units_per_em() * font_size;
+        let mut line_height = (layout.ascent - layout.descent) / layout.em * font_size;
         if auto && matches!(content, Content::Text(_, true)) {
-            line_height = line_height.max(font.bbox().height() / font.units_per_em() * font_size);
+            line_height = line_height.max(layout.bbox_height / layout.em * font_size);
         }
         let baseline = if multiline {
-            inset + font.ascent() / font.units_per_em() * font_size
+            inset + layout.ascent / layout.em * font_size
         } else if auto {
-            let cap = font.cap_height().unwrap_or(font.ascent());
-            (h + cap / font.units_per_em() * font_size) * 0.5
+            let cap = layout.cap;
+            (h + cap / layout.em * font_size) * 0.5
         } else {
-            (h + (font.ascent() + font.descent()) / font.units_per_em() * font_size) * 0.5
+            (h + (layout.ascent + layout.descent) / layout.em * font_size) * 0.5
         };
         if !line_height.is_finite() || line_height <= 0.0 || !baseline.is_finite() {
             return Err(InvalidTextAppearance("invalid text metrics"));
@@ -233,9 +238,9 @@ impl TextWidgetStyle {
         let mut cells = None;
         let lines = match content {
             Content::Comb(text, count) => {
-                let characters: Vec<_> = text.graphemes(true).collect();
+                let characters = layout::comb_cells(text);
                 cells = Some(comb::layout(count, characters.len(), alignment, bbox)?);
-                characters
+                characters.into_iter().map(|s| layout.shape(s)).collect()
             }
             Content::List(list) => {
                 for i in list
@@ -262,7 +267,7 @@ impl TextWidgetStyle {
                     .iter()
                     .skip(list.top_index)
                     .take(limit)
-                    .map(ChoiceOption::label)
+                    .map(|option| layout.shape(option.label()))
                     .collect()
             }
             Content::Text(text, true) => {
@@ -272,29 +277,38 @@ impl TextWidgetStyle {
                     if lines.len() >= limit {
                         break;
                     }
-                    wrap(paragraph, &font, font_size, clip.width(), limit, &mut lines);
+                    wrap(
+                        paragraph,
+                        &layout,
+                        font_size,
+                        clip.width(),
+                        limit,
+                        &mut lines,
+                    );
                 }
                 lines
             }
-            Content::Text(text, false) | Content::Caption(text) => vec![text],
+            Content::Text(text, false) | Content::Caption(text) => vec![layout.shape(text)],
         };
         let mut runs = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
-            if line.contains(HARD_BREAKS) {
+            if line.iter().any(|r| r.text.contains(HARD_BREAKS)) {
                 return Err(InvalidTextAppearance("unexpected line break"));
             }
             if line.is_empty() {
                 continue;
             }
-            let glyphs = naive_shape(line, font.clone(), TextDirection::Auto);
             if sc.global_objects.forms.strict_appearances
-                && glyphs.iter().any(|g| g.glyph_id().to_u32() == 0)
+                && line
+                    .iter()
+                    .flat_map(|run| &run.glyphs)
+                    .any(|g| g.glyph_id().to_u32() == 0)
             {
                 return Err(InvalidTextAppearance(
                     "drawing font produced a missing glyph",
                 ));
             }
-            let width: f32 = glyphs.iter().map(|g| g.x_advance(font_size)).sum();
+            let width: f32 = line.iter().map(|run| run.width(font_size)).sum();
             let (x, y) = if let Some(cells) = &cells {
                 let cell = cells[i];
                 (cell.left() + (cell.width() - width) * 0.5, baseline)
@@ -309,7 +323,7 @@ impl TextWidgetStyle {
             if !width.is_finite() || !x.is_finite() || !y.is_finite() {
                 return Err(InvalidTextAppearance("invalid text metrics"));
             }
-            runs.push((Point::from_xy(x, y), glyphs, line));
+            runs.push((i, x, y, line));
         }
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
         let mut surface = builder.surface_with_bbox(frame.bounds);
@@ -331,13 +345,17 @@ impl TextWidgetStyle {
             surface.set_widget_text(&font, font_size, &fill, runs.is_empty());
         }
         surface.set_fill(Some(fill));
-        for (i, (pos, glyphs, line)) in runs.into_iter().enumerate() {
+        for (i, mut x, y, line) in runs {
             if let Some(cells) = &cells {
                 let mut cell = PathBuilder::new();
                 cell.push_rect(cells[i]);
                 surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
             }
-            surface.draw_glyphs(pos, &glyphs, font.clone(), line, font_size, false);
+            for run in line {
+                let pos = Point::from_xy(x, y);
+                x += run.width(font_size);
+                surface.draw_glyphs(pos, &run.glyphs, run.font, run.text, font_size, false);
+            }
             if cells.is_some() {
                 surface.pop();
             }
@@ -359,13 +377,25 @@ impl TextWidgetStyle {
 // line so the new line boundaries participate in shaping.
 fn wrap<'a>(
     text: &'a str,
-    font: &Font,
+    layout: &Layout<'_>,
     size: f32,
     width: f32,
     limit: usize,
-    lines: &mut Vec<&'a str>,
+    lines: &mut Vec<Vec<Run<'a>>>,
 ) {
-    let mut glyphs = naive_shape(text, font.clone(), TextDirection::Auto);
+    let paragraph = ParagraphBidiInfo::new(text, None);
+    let mut glyphs = Vec::new();
+    for run in layout.shape_line(&paragraph, 0..text.len()) {
+        for mut glyph in run.glyphs {
+            glyph.text_range.start += run.offset;
+            glyph.text_range.end += run.offset;
+            glyphs.push(glyph);
+        }
+    }
+    let push = |lines: &mut Vec<Vec<Run<'a>>>, start: usize, end: usize| {
+        let line = text[start..end].trim_end_matches(' ');
+        lines.push(layout.shape_line(&paragraph, start..start + line.len()));
+    };
     glyphs.sort_by_key(|g| g.text_range().start);
     let mut breaks = unicode_linebreak::linebreaks(text).peekable();
     let mut start = 0;
@@ -386,7 +416,7 @@ fn wrap<'a>(
         }
         if used + advance > width && pos > start && !text[range].starts_with(' ') {
             let (end, consumed) = last_break.take().unwrap_or((pos, used));
-            lines.push(text[start..end].trim_end_matches(' '));
+            push(lines, start, end);
             if lines.len() >= limit {
                 return;
             }
@@ -394,7 +424,7 @@ fn wrap<'a>(
             used -= consumed;
             // A word can exceed a whole line even after moving it.
             if used + advance > width && start < pos {
-                lines.push(&text[start..pos]);
+                push(lines, start, pos);
                 if lines.len() >= limit {
                     return;
                 }
@@ -404,7 +434,7 @@ fn wrap<'a>(
         }
         used += advance;
     }
-    lines.push(text[start..].trim_end_matches(' '));
+    push(lines, start, text.len());
 }
 
 fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>) {

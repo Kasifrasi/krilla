@@ -167,11 +167,11 @@ always required. 🟢
   and `GoTo3DView` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
-- ResetForm triggers ContainsMutatingAction. 🟢
+- ResetForm and Hide trigger ContainsMutatingAction, including in /Next chains. 🟢
 
 6.5.2:
 - Widget and field /AA trigger ContainsAdditionalActions. Widget /A triggers ContainsWidgetActivation. 🟢
-- Document scripts and the opening script trigger ContainsDocumentJavaScript. 🟢
+- Document scripts and the opening script trigger ContainsDocumentJavaScript. Link scripts trigger ContainsLinkJavaScript. 🟢
 - Catalog /AA triggers ContainsDocumentActions and page /AA triggers ContainsPageActions. 🟢
 
 6.5.3: -

@@ -113,7 +113,7 @@ impl ChunkContainer {
         }
     }
 
-    pub(crate) fn finish(self, sc: &mut SerializeContext) -> KrillaResult<Pdf> {
+    pub(crate) fn finish(mut self, sc: &mut SerializeContext) -> KrillaResult<Pdf> {
         let mut remapped_ref = Ref::new(1);
         let mut remapper = HashMap::new();
 
@@ -170,6 +170,19 @@ impl ChunkContainer {
                 &mut pdf,
                 sc.serialize_settings().configuration,
             );
+        }
+
+        // Catalog actions use final object numbers, bypassing the page and
+        // widget action serializer. Resolve the same typed field references.
+        for action in self
+            .document_scripts
+            .values_mut()
+            .chain(&mut self.open_action)
+            .chain(self.document_actions.values_mut())
+        {
+            if let Some(resolved) = action.resolve(sc)? {
+                *action = resolved;
+            }
         }
 
         // Include script bodies in the instance ID. Allocate in name-tree

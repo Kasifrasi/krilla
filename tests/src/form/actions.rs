@@ -567,6 +567,7 @@ fn widget_action_sets_are_local_and_replaceable() {
         mouse_release: Some(js("release()").into()),
         focus: Some(js("old()").into()),
         blur: Some(js("blur()").into()),
+        ..Default::default()
     };
     for i in 0..2 {
         let widget = field

@@ -308,7 +308,17 @@ impl LinkAnnotation {
             Target::Destination(destination) => {
                 destination.serialize(sc, annotation.insert(Name(b"Dest")))?
             }
-            Target::Action(action) => action.serialize(sc, annotation.action(), location)?,
+            Target::Action(action) => {
+                if action.contains_script() {
+                    sc.register_validation_error(ValidationError::ContainsLinkJavaScript(location));
+                }
+                action.serialize(
+                    sc,
+                    &mut chunk_container.streams.scripts,
+                    annotation.action(),
+                    location,
+                )?;
+            }
         }
 
         // Only set the print flag when really necessary (only PDF/A). Don't

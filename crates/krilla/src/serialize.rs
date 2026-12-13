@@ -526,6 +526,10 @@ impl SerializeContext {
             .is_some()
     }
 
+    pub(crate) fn action_field_names(&self) -> &HashSet<String> {
+        &self.field_names
+    }
+
     pub(crate) fn validate_action_fields(&self, names: &[String]) -> KrillaResult<()> {
         for name in names {
             if !self.field_names.contains(name) {

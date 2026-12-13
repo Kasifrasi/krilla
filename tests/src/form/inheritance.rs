@@ -1,0 +1,233 @@
+use super::*;
+use krilla::error::KrillaError;
+use krilla::form::variable_text::TextAlignment;
+use krilla::form::{FieldGroupDefaults, GroupFieldType, WidgetLayout};
+
+fn object<'a>(pdf: &'a str, name: &str) -> &'a str {
+    let (a, b) = pdf.split_once(&format!("/T ({name})")).unwrap();
+    let start = a.rfind(" 0 obj").unwrap();
+    &pdf[start..pdf.len() - b.len() + b.find("endobj").unwrap()]
+}
+
+fn editing() -> VariableAppearance {
+    VariableAppearance {
+        font: FormFont::Embedded(Font::new(crate::NOTO_SANS.clone(), 0).unwrap()),
+        font_size: 0.,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn nested_text_and_document_defaults() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let mut doc = Document::new_with(crate::settings_26());
+        doc.set_metadata(crate::metadata_2());
+        doc.set_widget_layout(layout);
+        doc.set_strict_form_appearances(true);
+        let mut page = doc.start_page();
+        let mut outer = FieldGroup::new("order".into());
+        let mut nested = FieldGroup::new("section".into());
+        let mut first = FormField::text("first".into()).with_alt_name(Some("First".into()));
+        let mut second = FormField::text("second".into())
+            .with_text_alignment(TextAlignment::Left)
+            .with_read_only(false)
+            .with_value(Some("local".into()))
+            .with_alt_name(Some("Second".into()));
+        for (i, field) in [&mut first, &mut second].into_iter().enumerate() {
+            let rect = Rect::from_xywh(25., 25. + 50. * i as f32, 130., 24.).unwrap();
+            let widget = field.new_widget_styled(rect);
+            page.add_widget_annotation(field, widget.into());
+        }
+        page.finish();
+        nested.push(first);
+        nested.push(second);
+        nested.push(
+            FormField::text("blank".into())
+                .with_value(Some(String::new()))
+                .with_default_value(Some(String::new())),
+        );
+        outer.push(nested);
+        outer.push(FormField::text("outer".into()).with_multiline(true));
+        doc.set_field_tree(FieldTree {
+            fields: vec![outer.into()],
+        });
+        // Configure after registering widgets and adding the tree.
+        doc.set_field_group_defaults(
+            "order.section".into(),
+            FieldGroupDefaults::new()
+                .with_required(true)
+                .with_text_default_value("child".into()),
+        );
+        doc.set_field_group_defaults(
+            "order".into(),
+            FieldGroupDefaults::new()
+                .with_read_only(true)
+                .with_text_value("shared".into())
+                .with_text_default_value("parent".into()),
+        );
+        doc.set_form_default_appearance(editing());
+        doc.set_form_default_alignment(TextAlignment::Right);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/DA (").count(), 1);
+        assert!(text.contains("/Q 2"));
+        let top = object(&text, "order");
+        for key in ["/FT /Tx", "/V (shared)", "/DV (parent)", "/Ff 1"] {
+            assert!(top.contains(key), "{key} in {top}");
+        }
+        let section = object(&text, "section");
+        assert!(section.contains("/Ff 3"));
+        assert!(section.contains("/DV (child)"));
+        let first = object(&text, "first");
+        for key in ["/FT ", "/Ff ", "/V ", "/DV ", "/DA ", "/Q "] {
+            assert!(!first.contains(key), "{key} in {first}");
+        }
+        let second = object(&text, "second");
+        for key in ["/V (local)", "/Ff 2", "/Q 0"] {
+            assert!(second.contains(key), "{key} in {second}");
+        }
+        assert!(object(&text, "blank").contains("/V ()"));
+        assert!(object(&text, "blank").contains("/DV ()"));
+        assert!(object(&text, "outer").contains("/Ff 4097"));
+        if crate::STORE.is_some() && layout == WidgetLayout::MergeSingle {
+            crate::write_snapshot_to_store("inheritance_A4", &pdf);
+        }
+    }
+}
+
+#[test]
+fn inheritance_requires_compatible_field_kinds_and_known_groups() {
+    for (name, defaults) in [
+        ("missing", FieldGroupDefaults::new()),
+        ("x.y", FieldGroupDefaults::new().with_required(true)),
+        (
+            "x",
+            FieldGroupDefaults::new().with_text_value("text".into()),
+        ),
+        (
+            "x",
+            FieldGroupDefaults::new().with_field_type(GroupFieldType::Choice),
+        ),
+        (
+            "x",
+            FieldGroupDefaults::new()
+                .with_field_type(GroupFieldType::Button)
+                .with_text_default_value("text".into()),
+        ),
+    ] {
+        let mut doc = Document::new();
+        doc.start_page().finish();
+        let mut group = FieldGroup::new("x".into());
+        group.push(FormField::checkbox("y".into(), true));
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults(name.into(), defaults);
+        assert!(matches!(
+            doc.finish(),
+            Err(KrillaError::InvalidFieldDefaults(_))
+        ));
+    }
+}
+
+#[test]
+fn inheritance_preserves_type_specific_flags_and_local_appearance() {
+    let mut doc = Document::new_with(crate::settings_1());
+    doc.start_page().finish();
+    let mut group = FieldGroup::new("x".into());
+    group.push(FormField::combobox("combo".into()).with_edit(true));
+    group.push(
+        FormField::listbox("list".into())
+            .with_export(true)
+            .with_appearance(VariableAppearance::default()),
+    );
+    doc.set_field_tree(FieldTree {
+        fields: vec![group.into()],
+    });
+    doc.set_form_default_appearance(editing());
+    doc.set_field_group_defaults(
+        "x".into(),
+        FieldGroupDefaults::new()
+            .with_field_type(GroupFieldType::Choice)
+            .with_export(false),
+    );
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/FT /Ch").count(), 1);
+    assert!(object(&text, "x").contains("/Ff 4"));
+    assert!(object(&text, "combo").contains("/Ff 393220"));
+    assert!(!object(&text, "combo").contains("/DA "));
+    assert!(object(&text, "list").contains("/Ff 0"));
+    assert!(object(&text, "list").contains("/DA "));
+}
+
+#[test]
+fn inherited_values_are_checked_before_drawing() {
+    for field in [
+        FormField::text("value".into()).with_password(true),
+        FormField::text("value".into()).with_max_length(Some(1)),
+    ] {
+        let mut doc = Document::new();
+        doc.start_page().finish();
+        let mut group = FieldGroup::new("x".into());
+        group.push(field);
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults(
+            "x".into(),
+            FieldGroupDefaults::new().with_text_default_value("long".into()),
+        );
+        assert!(matches!(
+            doc.finish(),
+            Err(KrillaError::InvalidTextAppearance(_))
+        ));
+    }
+    let mut doc = Document::new();
+    doc.start_page().finish();
+    doc.set_form_default_appearance(VariableAppearance {
+        font_size: f32::NAN,
+        ..Default::default()
+    });
+    doc.set_field_tree(FieldTree {
+        fields: vec![FormField::text("v".into()).into()],
+    });
+    assert!(matches!(
+        doc.finish(),
+        Err(KrillaError::InvalidTextAppearance(_))
+    ));
+}
+
+#[test]
+fn shared_button_and_signature_types() {
+    let mut doc = Document::new_with(crate::settings_1());
+    doc.start_page().finish();
+    let mut buttons = FieldGroup::new("buttons".into());
+    buttons.push(FormField::push_button("go".into()));
+    buttons.push(FormField::checkbox("ok".into(), true));
+    buttons.push(FormField::radio("response".into(), None));
+    let mut signatures = FieldGroup::new("signatures".into());
+    signatures.push(FormField::signature("signature".into()));
+    doc.set_field_group_defaults(
+        "buttons".into(),
+        FieldGroupDefaults::new()
+            .with_field_type(GroupFieldType::Button)
+            .with_required(true),
+    );
+    doc.set_field_group_defaults(
+        "signatures".into(),
+        FieldGroupDefaults::new().with_field_type(GroupFieldType::Signature),
+    );
+    doc.set_field_tree(FieldTree {
+        fields: vec![buttons.into(), signatures.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/FT /Btn").count(), 1);
+    assert_eq!(text.matches("/FT /Sig").count(), 1);
+    assert!(object(&text, "buttons").contains("/FT /Btn"));
+    assert!(object(&text, "signatures").contains("/FT /Sig"));
+    assert!(object(&text, "response").contains("/Ff 32770"));
+    assert!(object(&text, "go").contains("/Ff 65538"));
+    assert!(object(&text, "ok").contains("/V /Yes"));
+}
