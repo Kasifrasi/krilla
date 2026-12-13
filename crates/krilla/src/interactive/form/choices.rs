@@ -203,14 +203,31 @@ impl AcroForm {
                             }
                         }
                     }
-                    Node::Leaf(FieldKind::Radio(field))
+                    Node::Leaf(FieldKind::Radio(field)) => {
                         if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
-                            && version < PdfVersion::Pdf15 =>
-                    {
-                        return Err(InvalidChoice(format!(
-                            "radio group {:?}: RadiosInUnison requires PDF 1.5",
-                            field.name
-                        )));
+                            && version < PdfVersion::Pdf15
+                        {
+                            return Err(InvalidChoice(format!(
+                                "radio group {:?}: RadiosInUnison requires PDF 1.5",
+                                field.name
+                            )));
+                        }
+                        // A reset must leave a selection when NoToggleToOff is set.
+                        // Resolve the fallback after the last flag change.
+                        if field.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF)
+                            && !field.annotations.is_empty()
+                        {
+                            match field.kind.default_value.as_deref() {
+                                None => field.kind.default_value.clone_from(&field.kind.value),
+                                Some("Off") => {
+                                    return Err(InvalidChoice(format!(
+                                    "radio group {:?}: NoToggleToOff forbids an Off reset state",
+                                    field.name
+                                )))
+                                }
+                                Some(_) => {}
+                            }
+                        }
                     }
                     _ => {}
                 }

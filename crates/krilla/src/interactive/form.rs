@@ -798,32 +798,32 @@ impl FormField<kind::Radio> {
         }
     }
 
-    /// Set the default value of the radio group.
-    /// It should correspond to a value of one of the annotations.
-    /// If the provided value is [`None`], no option is selected.
+    /// Set the value restored by a reset. Use a value of one of the widgets.
+    /// With [`None`], the reset clears the selection if allowed. Otherwise it
+    /// restores the initial selection for groups with widgets.
     pub fn set_default_value(&mut self, value: Option<String>) {
         self.kind.default_value = value;
     }
 
-    /// Set the default value of the radio group.
-    /// It should correspond to a value of one of the annotations.
-    /// If the provided value is [`None`], no option is selected.
+    /// Set the value restored by a reset. Use a value of one of the widgets.
+    /// With [`None`], the reset clears the selection if allowed. Otherwise it
+    /// restores the initial selection for groups with widgets.
     pub fn with_default_value(mut self, value: Option<String>) -> Self {
         self.set_default_value(value);
         self
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection. Supply a
-    /// [default value](Self::set_default_value) separately for form resets.
+    /// If disabled, a group with widgets needs an initial selection, which
+    /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn set_allow_toggling_off(&mut self, allow_off: bool) {
         self.flags.set(FieldFlags::NO_TOGGLE_TO_OFF, !allow_off);
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection. Supply a
-    /// [default value](Self::set_default_value) separately for form resets.
+    /// If disabled, a group with widgets needs an initial selection, which
+    /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn with_allow_toggling_off(mut self, allow_off: bool) -> Self {
         self.set_allow_toggling_off(allow_off);

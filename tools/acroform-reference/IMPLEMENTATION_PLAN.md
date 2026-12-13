@@ -24,7 +24,8 @@ Reject empty, untyped groups and widgets registered against the wrong field.
 Fields may still have no widgets. Radio state validation covers manual and
 automatic widgets across pages. A selected repeated name needs exactly one
 active appearance unless RadiosInUnison is enabled (PDF 1.5 or later).
-Check the reset state separately when designing a form with NoToggleToOff.
+For groups with widgets and NoToggleToOff, reset uses the initial selection
+unless another valid selection is supplied. An explicit Off reset is rejected.
 
 Choice fields keep export values in /V and /DV for interoperability. Write /I
 for multiple selections or for options with equal exports and different labels
