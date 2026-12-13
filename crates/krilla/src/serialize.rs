@@ -313,6 +313,7 @@ pub(crate) struct SerializeContext {
     // Widget names (/NM) are local to a page. Hide actions can target a
     // placement on a later page, including a widget merged into its field.
     named_widgets: HashMap<usize, HashMap<String, Ref>>,
+    pub(crate) widget_layers: crate::annotation::WidgetLayers,
     // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
     pub(crate) merged_widgets: HashMap<Ref, crate::annotation::MergedWidget>,
@@ -370,6 +371,7 @@ impl SerializeContext {
             page_tree_ref,
             field_targets: HashMap::new(),
             named_widgets: HashMap::new(),
+            widget_layers: Default::default(),
             merged_widgets: HashMap::new(),
             page_infos: vec![],
             location: None,
@@ -574,6 +576,8 @@ impl SerializeContext {
         self.serialize_pages(&mut chunk_container)?;
         self.serialize_page_tree(&mut chunk_container);
         self.serialize_forms(&mut chunk_container)?;
+        self.widget_layers
+            .write_groups(&mut chunk_container.non_stream.fields);
         // Forms register fonts for variable text /DA strings,
         // so it's important we serialize fonts afterwards!
         self.serialize_fonts(&mut chunk_container)?;

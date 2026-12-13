@@ -41,6 +41,7 @@ impl WidgetHighlight {
 
 #[derive(Default)]
 pub(super) struct WidgetOptions {
+    pub(super) layers: Option<(Box<[WidgetLayer]>, LayerPolicy)>,
     pub(super) icons: Option<Box<ButtonIcons>>,
     pub(super) dashes: Option<Box<[f32]>>,
     pub(super) colors: style::WidgetColors,
@@ -87,6 +88,9 @@ impl WidgetOptions {
         style: WidgetStyle,
     ) -> KrillaResult<()> {
         let version = sc.serialize_settings().pdf_version();
+        if let Some((layers, policy)) = &self.layers {
+            policy.write(layers, annotation, sc)?;
+        }
         if self.toggle_no_view && version < PdfVersion::Pdf15 {
             return Err(KrillaError::InvalidWidget(
                 "ToggleNoView requires PDF 1.5 or later",

@@ -474,3 +474,94 @@ fn icon_fit_bounds_and_automatic_captions_are_checked() {
         assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
     }
 }
+
+#[test]
+fn widget_layers_share_groups_and_resolve_membership() {
+    use krilla::annotation::{LayerPolicy, WidgetLayer};
+
+    let common = WidgetLayer::new("Common");
+    let extra = WidgetLayer::new("Extra").with_initial_visibility(false);
+    let layered = |settings, layout, second: WidgetLayer| {
+        let mut doc = Document::new_with(settings);
+        doc.set_metadata(metadata_2());
+        doc.set_widget_layout(layout);
+        let mut tree = FieldTree::new();
+        for index in 0..2 {
+            let mut page = doc.start_page();
+            let name = format!("button{index}");
+            let mut field = FormField::push_button(name.clone()).with_alt_name(Some(name));
+            let w = field.new_widget_auto(wh_to_rect(100., 32.), "Send".into(), text_style());
+            let w = if index == 0 {
+                w.with_layer(common.clone())
+            } else {
+                w.with_layers(vec![second.clone(), extra.clone()], LayerPolicy::AnyOff)
+            };
+            page.add_widget_annotation(&mut field, w.into());
+            tree.push(field);
+        }
+        doc.set_field_tree(tree);
+        doc.finish()
+    };
+
+    for (profile, settings, layout) in [
+        ("2b", settings_7(), WidgetLayout::MergeSingle),
+        ("4", settings_26(), WidgetLayout::Separate),
+    ] {
+        let pdf = layered(settings, layout, common.clone()).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let group = |name| {
+            let (before, _) = text
+                .split_once(&format!("/Type /OCG\n  /Name ({name})"))
+                .unwrap();
+            let id = before
+                .rsplit_once(" 0 obj")
+                .unwrap()
+                .0
+                .lines()
+                .last()
+                .unwrap();
+            format!("{id} 0 R")
+        };
+        let a = group("Common");
+        let b = group("Extra");
+        assert_eq!(text.matches("/Type /OCG\n").count(), 2);
+        assert_eq!(text.matches(&format!("/OCGs [{a} {b}]")).count(), 2);
+        for entry in [
+            format!("/Order [{a} {b}]"),
+            format!("/OFF [{b}]"),
+            format!("/OC {a}"),
+            "/Type /OCMD".into(),
+            "/P /AnyOff".into(),
+        ] {
+            assert!(text.contains(&entry), "{entry}");
+        }
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("validate_widget_layers_A{profile}"), &pdf);
+        }
+    }
+
+    assert!(matches!(
+        layered(settings_17(), WidgetLayout::Separate, common.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    assert!(matches!(
+        layered(
+            settings_1(),
+            WidgetLayout::MergeSingle,
+            common.clone().with_initial_visibility(false)
+        ),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    for layers in [
+        vec![],
+        vec![WidgetLayer::new(" ")],
+        vec![extra.clone(), extra.clone()],
+    ] {
+        assert!(matches!(
+            button(settings_1(), WidgetLayout::Separate, |w| w
+                .with_layers(layers, LayerPolicy::AllOn))
+            .finish(),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+}

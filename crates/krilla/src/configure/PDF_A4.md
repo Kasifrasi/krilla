@@ -185,7 +185,7 @@ See `README.md` for the meaning of each color.
 - krilla straight out forbids embedding files in this export mode. 🟢
 
 ## 6.10 Optional content
-- krilla does not support optional content. 🟢
+- Widget layers share one named configuration with all groups in `Order` and no usage applications. 🟢
 
 ## 6.11 Use of alternate presentations and transitions
 - krilla does not use the `AlternatePresentations` entry. 🟢
