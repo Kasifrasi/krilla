@@ -1,19 +1,69 @@
 //! Selection and presentation options common to list boxes and combo boxes.
 use super::*;
+use std::cmp::Ordering;
+use std::fmt;
+
+type CompareLabels = dyn Fn(&str, &str) -> Ordering + Send + Sync;
+
+#[derive(Clone)]
+pub(super) struct ChoiceComparator(Arc<CompareLabels>);
+
+impl fmt::Debug for ChoiceComparator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ChoiceComparator(..)")
+    }
+}
 
 macro_rules! choice_settings {
     ($kind:ty) => {
         impl FormField<$kind> {
-            /// Sort display labels at export in Unicode code point order.
+            /// Enable Unicode code point ordering or disable sorting. Either
+            /// setting clears a comparator supplied via [Self::set_sort_by].
             /// Selection indices always refer to the original option order.
             pub fn set_sorted(&mut self, sorted: bool) {
+                self.kind.comparator = None;
                 self.flags.set(FieldFlags::SORT, sorted);
             }
-            /// Sort display labels at export. Ties keep their original order.
+            /// Set Unicode ordering or disable sorting. See [Self::set_sorted].
             pub fn with_sorted(mut self, sorted: bool) -> Self {
                 self.set_sorted(sorted);
                 self
             }
+
+            /// Sort display labels using the caller's alphabetical order.
+            /// The comparator must define a total order.
+            /// Ties keep their original order. Labels fall back to export
+            /// values when no display name is supplied.
+            ///
+            /// Krilla sets the PDF Sort flag and sorts once before drawing
+            /// widgets. Current and reset indices refer to the original options.
+            /// Only the resulting order is stored in the PDF.
+            ///
+            /// A caller using ICU4X 2 with compiled data can capture a collator
+            /// for the form language.
+            ///
+            /// ```text
+            /// let locale = "de-DE".parse::<icu_locale_core::Locale>()?;
+            /// let collator = icu_collator::Collator::try_new(locale.into(), Default::default())?;
+            /// field.set_sort_by(move |a, b| collator.compare(a, b));
+            /// ```
+            pub fn set_sort_by(
+                &mut self,
+                compare: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
+            ) {
+                self.kind.comparator = Some(ChoiceComparator(Arc::new(compare)));
+                self.flags.insert(FieldFlags::SORT);
+            }
+
+            /// Sort display labels with a custom comparator. See [Self::set_sort_by].
+            pub fn with_sort_by(
+                mut self,
+                compare: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
+            ) -> Self {
+                self.set_sort_by(compare);
+                self
+            }
+
             /// Commit a selection immediately instead of waiting for focus loss (PDF 1.5+).
             pub fn set_commit_on_change(&mut self, commit: bool) {
                 self.flags.set(FieldFlags::COMMIT_ON_SEL_CHANGE, commit);
@@ -76,9 +126,12 @@ fn check_flags(flags: FieldFlags, version: PdfVersion) -> KrillaResult<()> {
     Ok(())
 }
 
-fn sort(options: &mut Vec<ChoiceOption>) -> Vec<usize> {
+fn sort(options: &mut Vec<ChoiceOption>, comparator: Option<&ChoiceComparator>) -> Vec<usize> {
     let mut indexed: Vec<_> = options.drain(..).enumerate().collect();
-    indexed.sort_by(|(_, a), (_, b)| a.label().cmp(b.label()));
+    indexed.sort_by(|(_, a), (_, b)| match comparator {
+        Some(compare) => (compare.0)(a.label(), b.label()),
+        None => a.label().cmp(b.label()),
+    });
     let mut remap = vec![0; indexed.len()];
     for (old, option) in indexed {
         remap[old] = options.len();
@@ -155,7 +208,7 @@ impl AcroForm {
                             check(&field.name, list.options.len(), multiple, selected)?;
                         }
                         if field.flags.contains(FieldFlags::SORT) {
-                            let remap = sort(&mut list.options);
+                            let remap = sort(&mut list.options, list.comparator.as_ref());
                             for values in [&mut list.value, &mut list.default_value] {
                                 for i in values.iter_mut() {
                                     *i = remap[*i];
@@ -197,7 +250,7 @@ impl AcroForm {
                             check(&field.name, combo.options.len(), false, selected.as_slice())?;
                         }
                         if field.flags.contains(FieldFlags::SORT) {
-                            let remap = sort(&mut combo.options);
+                            let remap = sort(&mut combo.options, combo.comparator.as_ref());
                             for index in [&mut combo.value, &mut combo.default_value]
                                 .into_iter()
                                 .flatten()

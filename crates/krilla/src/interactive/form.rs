@@ -1911,6 +1911,7 @@ pub mod kind {
     use crate::configure::PdfVersion;
     use crate::serialize::SerializeContext;
 
+    use super::choices::ChoiceComparator;
     use super::variable_text::VariableText;
     use super::{rich_text, text_stream, SerializableField};
 
@@ -2127,6 +2128,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::listbox`](super::FormField::listbox).
     #[derive(Debug, Clone, Default)]
     pub struct ListBox {
+        pub(super) comparator: Option<ChoiceComparator>,
         pub(super) inherit_value: bool,
         pub(super) inherit_default_value: bool,
         pub(super) top_index: usize,
@@ -2192,6 +2194,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
+        pub(super) comparator: Option<ChoiceComparator>,
         pub(super) inherit_value: bool,
         pub(super) inherit_default_value: bool,
         pub(super) custom_value: Option<String>,
