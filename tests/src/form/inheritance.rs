@@ -188,6 +188,7 @@ fn group_limit_applies_before_comb_layout_and_leaf_overrides() {
     let pdf = build(2, None).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(object(&text, "x").contains("/MaxLen 2"));
+    assert!(object(&text, "x").contains("/DA "));
     assert!(!object(&text, "code").contains("/MaxLen "));
     assert!(matches!(
         build(1, None),

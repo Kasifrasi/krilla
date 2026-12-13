@@ -335,6 +335,17 @@ impl VariableText {
 impl AcroForm {
     pub(super) fn resolve_defaults(&mut self) -> KrillaResult<()> {
         type Groups = BTreeMap<String, FieldGroupDefaults>;
+
+        fn first_appearance(group: &FieldGroup) -> Option<&VariableAppearanceData> {
+            match group.fields.first()? {
+                Node::Group(child) => first_appearance(child),
+                Node::Leaf(FieldKind::Text(f)) => Some(&f.kind.variable_text.appearance),
+                Node::Leaf(FieldKind::ComboBox(f)) => Some(&f.kind.variable_text.appearance),
+                Node::Leaf(FieldKind::ListBox(f)) => Some(&f.kind.variable_text.appearance),
+                _ => None,
+            }
+        }
+
         fn visit(
             nodes: &mut [Node],
             parent: Inherited<'_>,
@@ -358,7 +369,17 @@ impl AcroForm {
                             pending,
                             resolved,
                         )?;
-                        if let Some(defaults) = local {
+                        if let Some(mut defaults) = local {
+                            // Even an implicit /FT from MaxLen needs a usable /DA.
+                            // Reuse a resolved descendant font without changing
+                            // the effective editing style of any sibling.
+                            if defaults.defines_variable_text()
+                                && parent.field_type.is_none()
+                                && parent.appearance.is_none()
+                                && defaults.appearance.is_none()
+                            {
+                                defaults.appearance = first_appearance(group).cloned();
+                            }
                             resolved.insert(path, defaults);
                         }
                     }
