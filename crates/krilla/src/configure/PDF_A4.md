@@ -133,7 +133,7 @@ See `README.md` for the meaning of each color.
 ## 6.4 Interactive forms
 
 - Krilla omits NeedAppearances and XFA. 🟢
-- Text fields currently require a standard editing font, which fails PDF 2.0 export even with a valid initial appearance. 🟠
+- Use an embedded editing font. A standard editing font still fails PDF 2.0 export. 🟠
 
 ## 6.5 Digital signatures
 
@@ -145,10 +145,11 @@ See `README.md` for the meaning of each color.
 - krilla does not support any of the named actions. 🟢
 
 ### 6.6.2 Handling of JavaScript actions
-- krilla does not support JavaScript actions. 🟢
+- Krilla embeds scripts without executing them. Reader execution is outside the writer checks.
 
 ### 6.6.3 Trigger events
-- Widget mouse press uses /AA/D. ResetForm remains prohibited under 6.6.1. 🟢
+- Field and widget /AA use the supported input, selection, calculation, presentation, mouse and focus events. 🟢
+- Widget /A, catalog /AA and page /AA trigger ContainsWidgetActivation, ContainsDocumentActions and ContainsPageActions respectively. ResetForm remains prohibited under 6.6.1. 🟢
 
 ### 6.6.4 Handling of GoToR, GoToE, URI and SubmitForm actions
 - This section only contains provisions for readers. 🟢

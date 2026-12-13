@@ -5,6 +5,7 @@ use xmp_writer::{RenditionClass, Settings, XmpWriter};
 
 use crate::action::JavaScriptAction;
 use crate::configure::{PdfVersion, ValidationError};
+use crate::document::DocumentEvent;
 use crate::error::{KrillaError, KrillaResult};
 use crate::interchange::metadata::Metadata;
 use crate::metadata::PageLayout;
@@ -18,6 +19,7 @@ type DChunk = Deferred<Chunk>;
 pub(crate) struct ChunkContainer {
     pub(crate) document_scripts: BTreeMap<Vec<u8>, JavaScriptAction>,
     pub(crate) open_action: Option<JavaScriptAction>,
+    pub(crate) document_actions: BTreeMap<DocumentEvent, JavaScriptAction>,
     pub(crate) streams: StreamChunks,
     pub(crate) mixed: MixedChunks,
     pub(crate) metadata: Option<Metadata>,
@@ -69,6 +71,7 @@ impl ChunkContainer {
         Self {
             document_scripts: BTreeMap::new(),
             open_action: None,
+            document_actions: BTreeMap::new(),
             streams: StreamChunks {
                 scripts: sc.new_chunk(),
                 fonts: vec![],
@@ -187,6 +190,39 @@ impl ChunkContainer {
             .collect::<Vec<_>>();
         let open_action = self.open_action.as_ref().map(write_action);
 
+        // Write the dictionary before hashing so the trigger keys, as well
+        // as their script bodies, contribute to the instance ID.
+        let document_actions = if self.document_actions.is_empty() {
+            None
+        } else {
+            sc.register_validation_error(ValidationError::ContainsDocumentActions);
+            let settings = sc.serialize_settings();
+            let scripts = self
+                .document_actions
+                .iter()
+                .map(|(event, action)| {
+                    (
+                        event,
+                        action.prepare(&settings, &mut pdf, || remapped_ref.bump()),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let id = remapped_ref.bump();
+            let mut aa = pdf
+                .indirect(id)
+                .start::<pdf_writer::writers::AdditionalActions>();
+            for (event, script) in scripts {
+                script.serialize(match event {
+                    DocumentEvent::BeforeClose => aa.cat_before_close(),
+                    DocumentEvent::BeforeSave => aa.cat_before_save(),
+                    DocumentEvent::AfterSave => aa.cat_after_save(),
+                    DocumentEvent::BeforePrint => aa.cat_before_print(),
+                    DocumentEvent::AfterPrint => aa.cat_after_print(),
+                });
+            }
+            Some(id)
+        };
+
         let instance_id = stable_hash_base64(pdf.as_bytes());
 
         let document_id = if let Some(metadata) = &self.metadata {
@@ -237,6 +273,9 @@ impl ChunkContainer {
         catalog.pages(remapper[&page_tree.0]);
         if let Some(action) = open_action {
             catalog.pair(Name(b"OpenAction"), action);
+        }
+        if let Some(actions) = document_actions {
+            catalog.pair(Name(b"AA"), actions);
         }
 
         if let Some(meta_ref) = meta_ref {

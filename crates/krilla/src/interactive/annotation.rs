@@ -338,19 +338,36 @@ pub struct WidgetAnnotation<T> {
     pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
     rect: Rect,
     appearance: T,
+    activation: Option<Box<WidgetAction>>,
     actions: Option<Box<WidgetActions>>,
     pub(crate) parent: Option<Ref>,
 }
 
 /// Applies to all widget annotations regardless of appearance.
 impl<T> WidgetAnnotation<T> {
-    /// Replace all event handlers for this widget.
+    /// Replace the additional events (`/AA`), preserving the activation action (`/A`).
     pub fn set_actions(&mut self, actions: WidgetActions) {
         self.actions = Some(Box::new(actions));
     }
-    /// Replace all event handlers for this widget.
+    /// Replace the additional events (`/AA`), preserving the activation action (`/A`).
     pub fn with_actions(mut self, actions: WidgetActions) -> Self {
         self.set_actions(actions);
+        self
+    }
+
+    /// Set or clear the primary action (`/A`) for activating this widget.
+    ///
+    /// Activation can be invoked without a mouse. The PDF specification
+    /// gives this action precedence over [mouse release](WidgetActions::mouse_release).
+    /// Setting both yields [`KrillaError::InvalidWidget`](crate::error::KrillaError::InvalidWidget)
+    /// on export. PDF/A prohibits primary widget actions in every part.
+    pub fn set_action_activate(&mut self, action: Option<WidgetAction>) {
+        self.activation = action.map(Box::new);
+    }
+
+    /// Set the [primary activation action](Self::set_action_activate).
+    pub fn with_action_activate(mut self, action: Option<WidgetAction>) -> Self {
+        self.set_action_activate(action);
         self
     }
 
@@ -410,6 +427,7 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            activation: None,
             actions: None,
             parent: None,
         }
@@ -463,6 +481,7 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            activation: None,
             actions: None,
             parent: None,
         }
@@ -535,6 +554,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
+            activation: None,
             actions: None,
             parent: None,
         }
@@ -625,6 +645,15 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             .unwrap();
         annotation.rect(actual_rect.to_pdf_rect());
 
+        if let Some(action) = self.activation {
+            action.write_activation(
+                &mut annotation,
+                self.actions.as_deref(),
+                sc,
+                &mut chunk_container.streams.scripts,
+                location,
+            )?;
+        }
         if let Some(actions) = self.actions.filter(|a| **a != WidgetActions::default()) {
             actions.write(
                 &mut annotation.additional_actions(),
@@ -662,6 +691,7 @@ pub(crate) struct MergedWidget {
     struct_parent: Option<i32>,
     alt: Option<String>,
     pub(crate) location: Option<Location>,
+    activation: Option<Box<WidgetAction>>,
     pub(crate) actions: Option<Box<WidgetActions>>,
 }
 
@@ -670,7 +700,17 @@ impl MergedWidget {
         self,
         mut widget: pdf_writer::writers::Annotation<'_>,
         sc: &mut SerializeContext,
-    ) {
+        scripts: &mut pdf_writer::Chunk,
+    ) -> KrillaResult<()> {
+        if let Some(action) = self.activation {
+            action.write_activation(
+                &mut widget,
+                self.actions.as_deref(),
+                sc,
+                scripts,
+                self.location,
+            )?;
+        }
         widget.rect(self.rect.to_pdf_rect()).page(self.page);
         self.style.write(&mut widget, sc, self.location);
         match self.appearance {
@@ -690,6 +730,7 @@ impl MergedWidget {
         if let Some(alt) = self.alt {
             widget.contents(TextStr(&alt));
         }
+        Ok(())
     }
 }
 
@@ -708,17 +749,20 @@ impl Annotation {
         let style = widget.style();
         style.validate(rect)?;
         let location = self.location;
-        let (appearance, actions) = match widget {
+        let (appearance, activation, actions) = match widget {
             WidgetAnnotationKind::Simple(w) => (
                 WidgetAppearance::Simple(w.appearance.register_refs(sc, chunks, location)),
+                w.activation,
                 w.actions,
             ),
             WidgetAnnotationKind::Named(w) => (
                 WidgetAppearance::Named(w.appearance.register_refs(sc, chunks, location)),
+                w.activation,
                 w.actions,
             ),
             WidgetAnnotationKind::DualState(w) => (
                 WidgetAppearance::DualState(w.appearance.register_refs(sc, chunks, location)),
+                w.activation,
                 w.actions,
             ),
         };
@@ -730,6 +774,7 @@ impl Annotation {
             struct_parent: self.struct_parent,
             location,
             alt: self.alt,
+            activation,
             actions: actions.filter(|a| **a != WidgetActions::default()),
         })
     }

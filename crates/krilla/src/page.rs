@@ -8,6 +8,7 @@ use pdf_writer::types::TabOrder;
 use pdf_writer::writers::NumberTree;
 use pdf_writer::{Chunk, Finish, Ref, TextStr};
 
+use crate::action::JavaScriptAction;
 use crate::annotation::AnnotationType;
 use crate::chunk_container::ChunkContainer;
 use crate::configure::validate::VersionedFeature;
@@ -40,6 +41,8 @@ pub struct PageSettings {
     trim_box: Option<Rect>,
     /// The actual content boundaries
     art_box: Option<Rect>,
+    open_action: Option<JavaScriptAction>,
+    close_action: Option<JavaScriptAction>,
 }
 
 impl PageSettings {
@@ -169,6 +172,8 @@ impl Default for PageSettings {
             bleed_box: None,
             trim_box: None,
             art_box: None,
+            open_action: None,
+            close_action: None,
         }
     }
 }
@@ -212,6 +217,22 @@ impl<'a> Page<'a> {
 
     pub(crate) fn root_transform(&self) -> Transform {
         page_root_transform(self.page_settings.surface_height())
+    }
+
+    /// Set or clear the script for opening this page (`/AA/O`).
+    ///
+    /// A supporting reader runs this after the document opening action.
+    /// No supported PDF/A profile permits page-open actions.
+    pub fn set_open_action(&mut self, action: Option<JavaScriptAction>) {
+        self.page_settings.open_action = action;
+    }
+
+    /// Set or clear the script for leaving this page (`/AA/C`).
+    ///
+    /// A supporting reader runs this before opening the next page.
+    /// No supported PDF/A profile permits page-close actions.
+    pub fn set_close_action(&mut self, action: Option<JavaScriptAction>) {
+        self.page_settings.close_action = action;
     }
 
     /// Add an annotation to the page.
@@ -543,6 +564,19 @@ impl InternalPage {
                     VersionedFeature::StructureOrderTabbing,
                     sc.location,
                 ));
+            }
+        }
+
+        // ISO 32000-1, Table 195. Page actions predate the minimum PDF 1.4.
+        if self.page_settings.open_action.is_some() || self.page_settings.close_action.is_some() {
+            sc.register_validation_error(ValidationError::ContainsPageActions(self.page_index));
+            let mut aa = page.additional_actions();
+            let scripts = &mut chunk_container.streams.scripts;
+            if let Some(action) = &self.page_settings.open_action {
+                action.serialize(sc, scripts, aa.page_open());
+            }
+            if let Some(action) = &self.page_settings.close_action {
+                action.serialize(sc, scripts, aa.page_close());
             }
         }
 

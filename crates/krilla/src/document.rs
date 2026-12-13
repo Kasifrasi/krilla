@@ -30,6 +30,23 @@ use crate::pdf::PdfDocument;
 use crate::serialize::{SerializeContext, SerializeSettings};
 use crate::surface::Location;
 
+/// A document-level additional action (PDF 1.4, ISO 32000-1, Table 197).
+///
+/// Use [`Document::set_open_action`] for the separate catalog opening action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum DocumentEvent {
+    /// Before closing the document.
+    BeforeClose,
+    /// Before saving the document.
+    BeforeSave,
+    /// After saving the document.
+    AfterSave,
+    /// Before printing the document.
+    BeforePrint,
+    /// After printing the document.
+    AfterPrint,
+}
+
 /// A PDF document.
 pub struct Document {
     pub(crate) serializer_context: SerializeContext,
@@ -128,9 +145,10 @@ impl Document {
 
     /// Set the calculation order using case-sensitive, fully qualified field names.
     ///
-    /// Include each field with a calculation action exactly once, e.g.
-    /// `vec!["costs.subtotal".into(), "total".into()]`. The order is checked
-    /// at export. Krilla does not infer dependencies or evaluate scripts.
+    /// Include each text field, combo box or list box with a calculation
+    /// action exactly once, e.g. `vec!["costs.subtotal".into(), "total".into()]`.
+    /// The order is checked at export. Krilla does not infer dependencies
+    /// or evaluate scripts.
     pub fn set_calculation_order(&mut self, names: Vec<String>) {
         self.serializer_context.set_calculation_order(names);
     }
@@ -195,6 +213,18 @@ impl Document {
     /// prohibit JavaScript.
     pub fn set_open_action(&mut self, action: Option<JavaScriptAction>) {
         self.chunk_container.open_action = action;
+    }
+
+    /// Set, replace or clear the JavaScript action for a document event.
+    ///
+    /// The reader decides whether to execute scripts. No supported PDF/A
+    /// profile permits these triggers in the catalog's `/AA` dictionary.
+    pub fn set_event_action(&mut self, event: DocumentEvent, action: Option<JavaScriptAction>) {
+        if let Some(action) = action {
+            self.chunk_container.document_actions.insert(event, action);
+        } else {
+            self.chunk_container.document_actions.remove(&event);
+        }
     }
 
     /// Manually register a global named destination.

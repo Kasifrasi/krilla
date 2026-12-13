@@ -18,7 +18,11 @@ use crate::util::NameExt;
 /// Only embed trusted source code. Keep user input in field values.
 /// Readers may disable scripting, so supply initial values and appearances.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
-pub struct JavaScriptAction(Script);
+pub struct JavaScriptAction {
+    script: Script,
+    // Preserve typed calculation operands for checking after the tree is complete.
+    pub(crate) operands: Box<[String]>,
+}
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 enum Script {
@@ -39,7 +43,10 @@ impl JavaScriptAction {
         // Match pdf_writer::TextStr for inline scripts.
         let ascii = source.bytes().all(|b| matches!(b, 32..=126));
         if (ascii && source.len() <= 32767) || (!ascii && source.encode_utf16().count() <= 16382) {
-            return Ok(Self(Script::Inline(source)));
+            return Ok(Self {
+                script: Script::Inline(source),
+                operands: Box::default(),
+            });
         }
         let length = 2 + 2 * source.encode_utf16().count();
         if length > i32::MAX as usize {
@@ -51,7 +58,10 @@ impl JavaScriptAction {
                 .chain(source.encode_utf16())
                 .flat_map(u16::to_be_bytes),
         );
-        Ok(Self(Script::Stream(bytes)))
+        Ok(Self {
+            script: Script::Stream(bytes),
+            operands: Box::default(),
+        })
     }
 
     // Catalog objects are numbered directly. Field and widget chunks use
@@ -62,7 +72,7 @@ impl JavaScriptAction {
         chunk: &mut Chunk,
         allocate: impl FnOnce() -> Ref,
     ) -> ScriptPayload<'_> {
-        match &self.0 {
+        match &self.script {
             Script::Inline(text) => ScriptPayload::Inline(text),
             Script::Stream(bytes) => {
                 let id = allocate();
@@ -125,6 +135,7 @@ impl Action {
                 dest.serialize(sc, dest_entry)
             }
             Action::ResetForm(reset_form) => {
+                reset_form.fields.validate(sc)?;
                 reset_form.serialize(action);
 
                 sc.register_validation_error(ValidationError::ContainsMutatingAction(location));
@@ -132,6 +143,7 @@ impl Action {
                 Ok(())
             }
             Action::SubmitForm(submit_form) => {
+                submit_form.fields.validate(sc)?;
                 submit_form.serialize(action);
 
                 Ok(())
@@ -256,19 +268,32 @@ impl From<SubmitFormAction> for Action {
     }
 }
 
-/// Define which form fields are targeted/affected by an action.
+/// Define the fields targeted by a reset or submit action.
+///
+/// Each name must identify a field or group in the final field tree. Groups
+/// include their descendants. Unknown names cause [`KrillaError::UnknownActionField`]
+/// when finishing the document. [`SubmissionFormat::Pdf`] sends the entire PDF
+/// regardless of this filter.
 #[derive(Debug, Clone, Default, Hash, Eq, PartialEq)]
 pub enum ActionFieldFilter {
     /// Target all fields in the document. Convenience variant for an empty [`ActionFieldFilter::Exclude`] variant.
     #[default]
     All,
     /// Target only the fields with the given fully qualified names.
+    /// An empty list selects no fields.
     Include(Vec<String>),
     /// Target all fields in the document except the ones with the given fully qualified names.
     Exclude(Vec<String>),
 }
 
 impl ActionFieldFilter {
+    fn validate(&self, sc: &SerializeContext) -> KrillaResult<()> {
+        if let Self::Include(names) | Self::Exclude(names) = self {
+            sc.validate_action_fields(names)?;
+        }
+        Ok(())
+    }
+
     fn serialize(&self, action: &mut pdf_writer::writers::Action) -> FormActionFlags {
         match self {
             Self::All => FormActionFlags::empty(),

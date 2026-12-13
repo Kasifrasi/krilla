@@ -1,7 +1,12 @@
 mod actions;
+mod activation;
+mod choice_actions;
 mod embedded_font;
 mod fields;
+mod helpers;
+mod lifecycle;
 mod styles;
+mod targets;
 
 use krilla::action::{
     ActionFieldFilter, HttpMethod, ResetFormAction, SubmissionFormat, SubmitFormAction,

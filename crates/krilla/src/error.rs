@@ -31,6 +31,10 @@ pub enum KrillaError {
     InvalidChoice(String),
     /// A field or group has an empty, dotted or duplicate partial name.
     InvalidFieldName(String),
+    /// A typed JavaScript helper received an invalid argument.
+    InvalidScriptArgument(&'static str),
+    /// A form action refers to an unknown field or group.
+    UnknownActionField(String),
     /// The calculation order is invalid or incomplete.
     InvalidCalculationOrder(String),
     /// Invalid text field settings or an unusable text appearance.
@@ -86,12 +90,18 @@ impl Display for KrillaError {
                     "script stream exceeds the supported length ({len} bytes)"
                 )
             }
+            KrillaError::InvalidScriptArgument(reason) => {
+                write!(f, "invalid script argument: {reason}")
+            }
             KrillaError::InvalidWidget(reason) => write!(f, "invalid widget: {reason}"),
             KrillaError::InvalidChoice(reason) => {
                 write!(f, "invalid form choice: {reason}")
             }
             KrillaError::InvalidFieldName(path) => {
                 write!(f, "invalid or ambiguous field name {path:?}")
+            }
+            KrillaError::UnknownActionField(path) => {
+                write!(f, "unknown form action target {path:?}")
             }
             KrillaError::InvalidCalculationOrder(reason) => {
                 write!(f, "invalid form calculation order: {reason}")
