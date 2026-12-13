@@ -15,14 +15,23 @@ comparisons as independent verification. Never run untrusted PDF scripts.
 
 ## API and implementation review
 
-- Review new public enum variants in Action, KrillaError and ValidationError
-  against exhaustive downstream matches. WidgetActions gained four page-event
+- Review exhaustive downstream matches on Action, BorderStyle, SubmissionFormat,
+  KrillaError and ValidationError. WidgetActions gained four page-event
   fields. Use struct update syntax with Default for omitted entries. Decide
   on the appropriate release boundary before publishing.
 - FieldGroup still accepts existing struct literals. Defaults are keyed by
   qualified group name. The closest /Ff replaces the entire inherited mask.
   /V and /DV inheritance currently covers text. Local explicit values win.
-  Document /DA and /Q supply defaults for variable text.
+  Typed groups can override document /DA and /Q. Verify /MaxLen before
+  drawing combs. Without a document or group style, the first typed group
+  reuses a descendant's resolved editing font. Leaf styles remain independent.
+- For one placement, HideAction::widget takes a zero-based page and a page-local
+  annotation name. Check /T against the actual /Annots reference, including
+  forward references and merged widgets. HideAction::new targets whole fields.
+- Native page events and /Next chains share the action writer. A field event
+  always starts with JavaScript. FileSelect, ImportData and SubmitForm only
+  encode instructions. Check URI escaping, data-format flags and PDF versions.
+  Explicit catalog requirements are opt-in and prohibited under PDF/A.
 - A custom shared checkbox state and indexed per-widget export text have
   different semantics. Reject their combination. For /Opt, use separate
   widgets and resolve index names after registration. For partial rollover
@@ -47,8 +56,8 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   strikeout. Check /RV, /V, /DS and /AP together. Long values use UTF-16BE
   streams. Arbitrary XHTML and CSS imports are outside this subset.
 - In signature.rs verify that an unsigned placeholder, optional /SV constraints
-  and /Lock are independent. Verify /Cert key usage, reasons, digests and
-  encodings. Signing and certificate verification occur outside the writer.
+  and /Lock are independent. Check the separate /SV, /Cert and /TimeStamp
+  flag sets and version gates. Certificate bytes are opaque to the writer.
 - In widget_options.rs check icon references in the same /MK as the caption.
   Manual icons need matching authored appearances. The icon-only constructor
   reuses its stream. PDF/A still rejects conditional appearances.
