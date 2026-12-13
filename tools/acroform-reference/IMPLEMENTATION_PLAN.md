@@ -18,6 +18,30 @@ The initial normal appearance uses its own drawing font. For PDF 2.0 use
 appearance. The default Helvetica editing font still fails in PDF 2.0.
 The combined tests exercise /AP with a subset and /DA with a full font in /DR.
 
+### Field and widget checks
+
+Reject empty, untyped groups and widgets registered against the wrong field.
+Fields may still have no widgets. Radio state validation covers manual and
+automatic widgets across pages. A selected repeated name needs exactly one
+active appearance unless RadiosInUnison is enabled (PDF 1.5 or later).
+Check the reset state separately when designing a form with NoToggleToOff.
+
+Choice fields keep export values in /V and /DV for interoperability. Write /I
+for multiple selections or for options with equal exports and different labels
+(see [Table 234 errata](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)).
+Omit a redundant index for a unique single selection. Some editors update
+only /V. Keep the interpretation of paired options in PDF 1.7 under review
+and prefer distinct export values across options.
+
+Borderless widgets declare zero border width. Invalid editing sizes and
+non-solid editing colors fail at export. For static standalone TrueType fonts
+that forbid subsetting, drawing and editing share a complete font program
+and maintain separate Unicode maps. Unsupported full font formats fail.
+
+For PDF/UA-1 provide /TU or a description in /Alt on the direct structure
+element of every visible widget. Test hidden and cropped widgets independently.
+The veraPDF suite includes missing descriptions as a negative control.
+
 ### Comb and password widgets
 
 See [the independent rendering check](README.md#comb-and-password-widgets).
@@ -29,10 +53,13 @@ layout uses whole-cell alignment like PDFBox, counts extended
 grapheme clusters for drawing and clips to each cell. Readers may count input
 differently when editing a decomposed character. Cell dividers are caller artwork.
 
-Automatic password widgets reject nonempty stored values, defaults and display
+Password fields reject nonempty stored values, defaults and display
 overrides. Firefox 153 treated a mask drawn in /AP as initial input when /V
 was absent. Leave the initial stream empty. The password flag asks the reader
-to mask typing. Custom streams and values remain the caller's responsibility.
+to mask typing. Custom streams remain the caller's responsibility. The field
+check measures current and reset values in extended grapheme clusters for
+all text fields with MaxLen, including those without automatic appearances.
+An ordinary formatted display can be longer than the stored value.
 
 ### Profile verification
 

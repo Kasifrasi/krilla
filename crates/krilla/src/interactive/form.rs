@@ -12,11 +12,13 @@ pub mod format;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::{
     action::JavaScriptAction,
     annotation::{
         DualStateAppearanceStream, NamedAppearanceStream, SimpleAppearanceStream, WidgetAnnotation,
+        WidgetAnnotationKind,
     },
     chunk_container::ChunkContainer,
     configure::{PdfVersion, ValidationError},
@@ -48,11 +50,17 @@ pub enum WidgetLayout {
 }
 
 pub(crate) struct AcroForm {
+    // Registration is infallible in the public API. Report misuse at finish.
+    pub(crate) registration_error: Option<&'static str>,
     pub(crate) widget_layout: WidgetLayout,
     pub(crate) field_tree: Option<FieldTree>,
     pub(crate) calculation_order: Vec<String>,
     rd_builder: ResourceDictionaryBuilder,
 }
+
+// A document can interleave imported pages and native pages. Keep the actual
+// widget here instead of indexing the native page vector by document page.
+type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a WidgetAnnotationKind)>;
 
 impl AcroForm {
     // Resolve only after all pages are complete. A later page can add another
@@ -61,7 +69,7 @@ impl AcroForm {
         &self,
         pages: &[(Ref, crate::page::InternalPage)],
     ) -> KrillaResult<HashMap<AnnotationIdentifier, Ref>> {
-        use crate::annotation::{AnnotationType, WidgetAnnotationKind};
+        use crate::annotation::AnnotationType;
         use KrillaError::InvalidWidget;
 
         // Consume each page entry exactly once. Manual widgets need the same
@@ -80,14 +88,17 @@ impl AcroForm {
                 .ok_or(InvalidWidget(
                     "register widgets with Page::add_widget_annotation",
                 ))?;
-                pending.insert(AnnotationIdentifier::new(page.page_index, index), parent);
+                pending.insert(
+                    AnnotationIdentifier::new(page.page_index, index),
+                    (parent, widget),
+                );
             }
         }
 
         fn collect(
             nodes: &[Node],
             layout: WidgetLayout,
-            pending: &mut HashMap<AnnotationIdentifier, Ref>,
+            pending: &mut PendingWidgets<'_>,
             singles: &mut HashMap<AnnotationIdentifier, Ref>,
         ) -> KrillaResult<()> {
             for node in nodes {
@@ -97,7 +108,10 @@ impl AcroForm {
                         FieldKind::Text(f) => f.resolve_widgets(layout, pending, singles)?,
                         FieldKind::PushButton(f) => f.resolve_widgets(layout, pending, singles)?,
                         FieldKind::Checkbox(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::Radio(f) => f.resolve_widgets(layout, pending, singles)?,
+                        FieldKind::Radio(f) => {
+                            f.validate_states(pending)?;
+                            f.resolve_widgets(layout, pending, singles)?;
+                        }
                         FieldKind::ListBox(f) => f.resolve_widgets(layout, pending, singles)?,
                         FieldKind::ComboBox(f) => f.resolve_widgets(layout, pending, singles)?,
                         FieldKind::Signature(f) => f.resolve_widgets(layout, pending, singles)?,
@@ -224,6 +238,7 @@ impl AcroForm {
 impl Default for AcroForm {
     fn default() -> Self {
         Self {
+            registration_error: None,
             widget_layout: WidgetLayout::default(),
             field_tree: Default::default(),
             calculation_order: Vec::new(),
@@ -256,8 +271,8 @@ impl FieldTree {
 
     // A group and a terminal field share the same namespace. Keep the
     // qualified names for ResetForm and SubmitForm, including group targets.
-    fn validate_names(&self) -> Result<HashSet<String>, String> {
-        fn visit(nodes: &[Node], prefix: &str, names: &mut HashSet<String>) -> Result<(), String> {
+    fn validate_names(&self) -> KrillaResult<HashSet<String>> {
+        fn visit(nodes: &[Node], prefix: &str, names: &mut HashSet<String>) -> KrillaResult<()> {
             for node in nodes {
                 let name = match node {
                     Node::Group(group) => &group.name,
@@ -273,9 +288,14 @@ impl FieldTree {
                 };
                 if name.is_empty() || name.contains('.') || !names.insert(format!("{prefix}{name}"))
                 {
-                    return Err(format!("{prefix}{name}"));
+                    return Err(KrillaError::InvalidFieldName(format!("{prefix}{name}")));
                 }
                 if let Node::Group(group) = node {
+                    // A leaf must define or inherit /FT. Groups have no type
+                    // and cannot pass one to an empty group (ISO 32000-1, Table 220).
+                    if group.fields.is_empty() {
+                        return Err(KrillaError::EmptyFieldGroup(format!("{prefix}{name}")));
+                    }
                     visit(&group.fields, &format!("{prefix}{name}."), names)?;
                 }
             }
@@ -287,7 +307,7 @@ impl FieldTree {
     }
 }
 
-/// A field group.
+/// A field group. It must contain at least one child at document finish.
 pub struct FieldGroup {
     /// The name of the field group.
     /// The group name must not contain any period character (`.`).
@@ -473,6 +493,9 @@ impl From<FormField<kind::Signature>> for FieldKind {
 /// ```
 #[derive(Debug, Default)]
 pub struct FormField<T> {
+    // The address of a field can change before registration. A shared
+    // identity remains stable across moves and never enters the PDF.
+    owner: Arc<()>,
     widget_layout: Option<WidgetLayout>,
     name: String,
     alt_name: Option<String>,
@@ -498,17 +521,27 @@ impl<T> FormField<T> {
         self
     }
 
+    pub(crate) fn owns(&self, widget: &WidgetAnnotationKind) -> bool {
+        let owner = match widget {
+            WidgetAnnotationKind::Simple(w) => &w.owner,
+            WidgetAnnotationKind::Named(w) => &w.owner,
+            WidgetAnnotationKind::DualState(w) => &w.owner,
+        };
+        Arc::ptr_eq(&self.owner, owner)
+    }
+
     fn resolve_widgets(
         &self,
         default: WidgetLayout,
-        pending: &mut HashMap<AnnotationIdentifier, Ref>,
+        pending: &mut PendingWidgets<'_>,
         singles: &mut HashMap<AnnotationIdentifier, Ref>,
     ) -> KrillaResult<()> {
         for id in &self.annotations {
-            let parent = pending.remove(id).ok_or(KrillaError::InvalidWidget(
+            let (parent, widget) = pending.remove(id).ok_or(KrillaError::InvalidWidget(
                 "field references a missing or previously claimed widget",
             ))?;
-            if self.identifier != Some(parent) {
+            // Separate documents can allocate the same page index and PDF ref.
+            if self.identifier != Some(parent) || !self.owns(widget) {
                 return Err(KrillaError::InvalidWidget(
                     "widget parent does not match field",
                 ));
@@ -526,8 +559,8 @@ impl<T> FormField<T> {
     /// This is used to refer to this field in the user interface,
     /// as well as for accessibility purposes.
     ///
-    /// Note that the alt name might be required in some cases, for example
-    /// when exporting to PDF/UA.
+    /// For PDF/UA-1, supply a nonempty name or set alternate text on
+    /// the enclosing structure element of every visible widget.
     pub fn set_alt_name(&mut self, alt_name: Option<String>) {
         self.alt_name = alt_name;
     }
@@ -536,8 +569,8 @@ impl<T> FormField<T> {
     /// This is used to refer to this field in the user interface,
     /// as well as for accessibility purposes.
     ///
-    /// Note that the alt name might be required in some cases, for example
-    /// when exporting to PDF/UA.
+    /// For PDF/UA-1, supply a nonempty name or set alternate text on
+    /// the enclosing structure element of every visible widget.
     pub fn with_alt_name(mut self, alt_name: Option<String>) -> Self {
         self.set_alt_name(alt_name);
         self
@@ -621,7 +654,7 @@ impl FormField<kind::PushButton> {
         rect: Rect,
         appearance: Stream,
     ) -> WidgetAnnotation<NamedAppearanceStream> {
-        WidgetAnnotation::named(rect, "Yes".to_string(), appearance)
+        WidgetAnnotation::named(self.owner.clone(), rect, "Yes".to_string(), appearance)
     }
 }
 
@@ -662,6 +695,7 @@ impl FormField<kind::Checkbox> {
         on_appearance: Stream,
     ) -> WidgetAnnotation<DualStateAppearanceStream> {
         WidgetAnnotation::dual(
+            self.owner.clone(),
             rect,
             self.kind.checked,
             "Off".to_string(),
@@ -673,6 +707,56 @@ impl FormField<kind::Checkbox> {
 }
 
 impl FormField<kind::Radio> {
+    // ISO 32000-1, Table 226 and §12.7.4.2.4. The field stores one
+    // value. Its widgets may repeat that name, even on different pages.
+    fn validate_states(&self, pending: &PendingWidgets<'_>) -> KrillaResult<()> {
+        if self.annotations.is_empty() {
+            return Ok(());
+        }
+        let invalid = |reason: &str| {
+            KrillaError::InvalidChoice(format!("radio group {:?}: {reason}", self.name))
+        };
+        let value = self.kind.value.as_deref().unwrap_or("Off");
+        let default = self.kind.default_value.as_deref().unwrap_or("Off");
+        let unison = self.flags.contains(FieldFlags::RADIOS_IN_UNISON);
+        if value == "Off" && self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
+            return Err(invalid("NoToggleToOff requires a selection"));
+        }
+
+        let mut selected = false;
+        let mut has_default = default == "Off";
+        for id in &self.annotations {
+            let Some((_, WidgetAnnotationKind::DualState(widget))) = pending.get(id) else {
+                return Err(invalid("missing two-state widget"));
+            };
+            let (name, active) = widget.on_state();
+            if name == "Off" {
+                return Err(invalid("Off is reserved for the unselected state"));
+            }
+            has_default |= name == default;
+            if active {
+                if name != value {
+                    return Err(invalid("active widget does not match the field value"));
+                }
+                if selected && !unison {
+                    return Err(invalid("multiple active widgets require RadiosInUnison"));
+                }
+                selected = true;
+            } else if unison && name == value {
+                return Err(invalid(
+                    "RadiosInUnison requires all matching widgets to be active",
+                ));
+            }
+        }
+        if !selected && value != "Off" {
+            return Err(invalid("no active widget for the field value"));
+        }
+        if !has_default {
+            return Err(invalid("no widget for the default value"));
+        }
+        Ok(())
+    }
+
     /// Create a radio group field.
     /// The field name must not contain any period character (`.`).
     /// If the provided value is [`None`], no option is selected.
@@ -704,25 +788,29 @@ impl FormField<kind::Radio> {
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
+    /// If disabled, a group with widgets needs an initial selection. Supply a
+    /// [default value](Self::set_default_value) separately for form resets.
     /// Default: true
     pub fn set_allow_toggling_off(&mut self, allow_off: bool) {
         self.flags.set(FieldFlags::NO_TOGGLE_TO_OFF, !allow_off);
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
+    /// If disabled, a group with widgets needs an initial selection. Supply a
+    /// [default value](Self::set_default_value) separately for form resets.
     /// Default: true
     pub fn with_allow_toggling_off(mut self, allow_off: bool) -> Self {
         self.set_allow_toggling_off(allow_off);
         self
     }
 
-    /// Set whether to toggle on all buttons with the same value simultaneously.
+    /// Set whether to toggle on all buttons with the same value simultaneously (PDF 1.5+).
     /// Default: false
     pub fn set_radios_in_unison(&mut self, in_unison: bool) {
         self.flags.set(FieldFlags::RADIOS_IN_UNISON, in_unison);
     }
 
-    /// Set whether to toggle on all buttons with the same value simultaneously.
+    /// Set whether to toggle on all buttons with the same value simultaneously (PDF 1.5+).
     /// Default: false
     pub fn with_radios_in_unison(mut self, in_unison: bool) -> Self {
         self.set_radios_in_unison(in_unison);
@@ -772,11 +860,8 @@ impl FormField<kind::Radio> {
         off_appearance: Stream,
         on_appearance: Stream,
     ) -> WidgetAnnotation<DualStateAppearanceStream> {
-        debug_assert_ne!(
-            value, "Off",
-            "A radio button cannot have reserved value 'Off'"
-        );
         WidgetAnnotation::dual(
+            self.owner.clone(),
             rect,
             selected,
             "Off".to_string(),
@@ -868,14 +953,21 @@ impl<T: SupportsFieldActions> FormField<T> {
     }
 }
 
+const HARD_BREAKS: &[char] = &[
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
 impl FormField<kind::Text> {
     fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
+        use unicode_segmentation::UnicodeSegmentation;
         use KrillaError::InvalidTextAppearance;
+
         // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
         if self.kind.max_length.is_some_and(|n| n < 0) {
             return Err(InvalidTextAppearance("MaxLen cannot be negative"));
         }
-        if self.flags.contains(FieldFlags::COMB) {
+        let comb = self.flags.contains(FieldFlags::COMB);
+        if comb {
             // ISO 32000-1, Table 228. These constraints apply even without an /AP.
             if version < PdfVersion::Pdf15 {
                 return Err(InvalidTextAppearance(
@@ -892,6 +984,29 @@ impl FormField<kind::Text> {
                 return Err(InvalidTextAppearance(
                     "comb fields require a positive MaxLen",
                 ));
+            }
+        }
+
+        // Validate the final values once, even for custom or absent widgets.
+        // A formatted label can exceed MaxLen, but must fit a comb and must
+        // never prefill a password. Do not copy sensitive text into errors.
+        let password = self.flags.contains(FieldFlags::PASSWORD);
+        let values = self.kind.value.iter().chain(&self.kind.default_value);
+        #[cfg(feature = "simple-text")]
+        let values = values.chain(self.kind.display_value.iter().filter(|_| comb || password));
+        for value in values {
+            if password && !value.is_empty() {
+                return Err(InvalidTextAppearance("password fields must start empty"));
+            }
+            if comb && value.contains(HARD_BREAKS) {
+                return Err(InvalidTextAppearance(
+                    "comb values cannot contain line breaks",
+                ));
+            }
+            if let Some(limit) = self.kind.max_length {
+                if value.graphemes(true).nth(limit as usize).is_some() {
+                    return Err(InvalidTextAppearance("text field value exceeds MaxLen"));
+                }
             }
         }
         Ok(())
@@ -942,13 +1057,14 @@ impl FormField<kind::Text> {
     }
 
     /// Set whether the field should be treated as secret input (e.g., a password).
+    /// Nonempty current values, defaults and display overrides fail at export.
+    /// Keep custom appearance streams empty. Krilla does not inspect their contents.
     /// Default: false
     pub fn set_password(&mut self, password: bool) {
         self.flags.set(FieldFlags::PASSWORD, password);
     }
 
-    /// Set whether the field should be treated as secret input (e.g., a password).
-    /// Default: false
+    /// Set whether to use secret input. See [Self::set_password].
     pub fn with_password(mut self, password: bool) -> Self {
         self.set_password(password);
         self
@@ -971,12 +1087,13 @@ impl FormField<kind::Text> {
 
     /// Set a nonnegative character limit. Comb fields require a positive limit.
     /// If the provided length is [`None`], the field accepts any number of characters.
+    /// Krilla counts extended grapheme clusters in current and default values
+    /// and rejects overflow at export. PDF readers may count differently during editing.
     pub fn set_max_length(&mut self, max_len: Option<i32>) {
         self.kind.max_length = max_len;
     }
 
-    /// Set a nonnegative character limit. Comb fields require a positive limit.
-    /// If the provided length is [`None`], the field accepts any number of characters.
+    /// Set a character limit. See [Self::set_max_length].
     pub fn with_max_length(mut self, max_len: Option<i32>) -> Self {
         self.set_max_length(max_len);
         self
@@ -1059,7 +1176,7 @@ impl FormField<kind::Text> {
         rect: Rect,
         appearance: Stream,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        WidgetAnnotation::simple(rect, appearance)
+        WidgetAnnotation::simple(self.owner.clone(), rect, appearance)
     }
 }
 
@@ -1164,7 +1281,7 @@ impl FormField<kind::ListBox> {
         rect: Rect,
         appearance: Stream,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        WidgetAnnotation::simple(rect, appearance)
+        WidgetAnnotation::simple(self.owner.clone(), rect, appearance)
     }
 }
 
@@ -1204,14 +1321,14 @@ impl FormField<kind::ComboBox> {
     }
 
     /// Set whether to enable spell checking on this field.
-    /// Only has effect if [the edit flag](Self::set_edit) is true.
+    /// Disabling spell checking requires [the edit flag](Self::set_edit) at export.
     /// Default: true
     pub fn set_spellcheck(&mut self, spellcheck: bool) {
         self.flags.set(FieldFlags::DO_NOT_SPELL_CHECK, !spellcheck);
     }
 
     /// Set whether to enable spell checking on this field.
-    /// Only has effect if [the edit flag](Self::set_edit) is true.
+    /// Disabling spell checking requires [the edit flag](Self::set_edit) at export.
     /// Default: true
     pub fn with_spellcheck(mut self, spellcheck: bool) -> Self {
         self.set_spellcheck(spellcheck);
@@ -1286,7 +1403,7 @@ impl FormField<kind::ComboBox> {
         rect: Rect,
         appearance: Stream,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        WidgetAnnotation::simple(rect, appearance)
+        WidgetAnnotation::simple(self.owner.clone(), rect, appearance)
     }
 }
 
@@ -1322,7 +1439,7 @@ impl FormField<kind::Signature> {
         rect: Rect,
         appearance: Stream,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        WidgetAnnotation::simple(rect, appearance)
+        WidgetAnnotation::simple(self.owner.clone(), rect, appearance)
     }
 }
 
@@ -1338,14 +1455,9 @@ impl<T: SerializableField> FormField<T> {
         let pre_serialize_data = self.kind.pre_serialize(sc, chunk_container);
         let mut field = chunk_container.non_stream.fields.form_field(root_ref);
 
-        let mut flags = self.flags;
-        if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15 {
-            // TODO: throw error instead; cannot use a ValidationError::RequiresNewerPdfVersion
-            // since that requires exporting to PDF/A or PDF/UA
-            flags.remove(FieldFlags::RADIOS_IN_UNISON);
-        }
-
-        field.partial_name(TextStr(&self.name)).field_flags(flags);
+        field
+            .partial_name(TextStr(&self.name))
+            .field_flags(self.flags);
 
         if let Some(parent_ref) = parent_ref {
             field.parent(parent_ref);
@@ -1354,8 +1466,17 @@ impl<T: SerializableField> FormField<T> {
         if let Some(alt_name) = &self.alt_name {
             field.alternate_name(TextStr(alt_name));
         }
-        if self.alt_name.as_ref().is_none_or(String::is_empty) {
-            sc.register_validation_error(ValidationError::MissingFieldAltName(self.location));
+        // ISO 14289-1 §7.18.1 applies per visible widget. A hidden or
+        // cropped sibling cannot make another widget's description optional.
+        if self.alt_name.as_ref().is_none_or(String::is_empty) && sc.validates_accessibility() {
+            let widgets = &sc.validation_store().widgets;
+            if self
+                .annotations
+                .iter()
+                .any(|id| widgets.get(id).is_some_and(|w| w.visible && !w.has_alt))
+            {
+                sc.register_validation_error(ValidationError::MissingFieldAltName(self.location));
+            }
         }
 
         if let Some(mapping_name) = &self.mapping_name {
@@ -1600,6 +1721,19 @@ pub mod kind {
             }
         }
 
+        // ISO 32000-1 Table 231 and ISO 32000-2 Table 234 (errata).
+        // Different labels with a shared export value require /I even
+        // for single-select fields. Do not retain a redundant index that
+        // can become stale when an editor changes only /V.
+        fn ambiguous(options: &[Self]) -> bool {
+            let mut labels = std::collections::HashMap::new();
+            options.iter().any(|option| {
+                labels
+                    .insert(&option.value, option.label())
+                    .is_some_and(|previous| previous != option.label())
+            })
+        }
+
         fn serialize<'a>(&self, options: &mut pdf_writer::writers::ChoiceOptions<'a>) {
             match &self.display_name {
                 Some(display_name) => options.export(TextStr(display_name), TextStr(&self.value)),
@@ -1640,7 +1774,9 @@ pub mod kind {
             if self.top_index != 0 {
                 field.choice_top_index(self.top_index as i32);
             }
-            field.choice_indices(self.value.iter().map(|i| *i as i32));
+            if self.value.len() > 1 || ChoiceOption::ambiguous(&self.options) {
+                field.choice_indices(self.value.iter().map(|i| *i as i32));
+            }
 
             let mut value = self.value.iter().map(|i| self.get_option_value(*i));
             match self.value.len() {
@@ -1695,16 +1831,7 @@ pub mod kind {
         ) {
             field.field_type(pdf_writer::types::FieldType::Choice);
 
-            // ISO 32000-2 Table 234 (errata). Some editors update only /V,
-            // leaving an obsolete /I after a change. Keep indices only when
-            // an export value can refer to different display names.
-            let mut exports = std::collections::HashMap::new();
-            if self.options.iter().any(|option| {
-                let label = option.display_name.as_ref().unwrap_or(&option.value);
-                exports
-                    .insert(&option.value, label)
-                    .is_some_and(|previous| previous != label)
-            }) {
+            if ChoiceOption::ambiguous(&self.options) {
                 field.choice_indices(self.value.map(|i| i as i32));
             }
 
@@ -1813,6 +1940,7 @@ pub mod variable_text {
     use crate::{
         chunk_container::ChunkContainer,
         content::{set_solid_fill, ContentColorSpace},
+        error::{KrillaError::InvalidTextAppearance, KrillaResult},
         graphics_state::ExtGState,
         num::NormalizedF32,
         paint::{InnerPaint, Paint},
@@ -1829,6 +1957,23 @@ pub mod variable_text {
     }
 
     impl VariableText {
+        // Check the final editing style before any automatic widget can
+        // inherit it, even for fields with no widgets or custom artwork.
+        pub(super) fn validate(&self) -> KrillaResult<()> {
+            let VariableAppearanceData::Value(appearance) = &self.appearance else {
+                return Err(InvalidTextAppearance("editing style already serialized"));
+            };
+            if !appearance.font_size.is_finite() || appearance.font_size < 0.0 {
+                return Err(InvalidTextAppearance("invalid editing font size"));
+            }
+            if !matches!(appearance.paint, None | Some(Paint(InnerPaint::Color(_)))) {
+                return Err(InvalidTextAppearance(
+                    "variable text requires a solid color",
+                ));
+            }
+            Ok(())
+        }
+
         pub(super) fn serialize<'a>(&self, field: &mut pdf_writer::writers::Field<'a>) {
             if self.text_alignment != TextAlignment::default() {
                 field.vartext_quadding(self.text_alignment.into());
@@ -1869,10 +2014,10 @@ pub mod variable_text {
     pub struct VariableAppearance {
         /// The font family of the text.
         pub font: FormFont,
-        /// The font size of the text.
+        /// The font size in points. Must be finite and nonnegative.
         /// If set to 0, the PDF processor should automatically size it to fit.
         pub font_size: f32,
-        /// The color of the text. Currently only solid colors are supported.
+        /// The color of the text. Export rejects gradients and patterns.
         pub paint: Option<Paint>,
         /// The opacity of the text.
         pub opacity: NormalizedF32,
@@ -1905,24 +2050,18 @@ pub mod variable_text {
                 content.set_parameters(graphics_state.to_pdf_name());
             }
 
-            if let Some(paint) = &self.paint {
-                match &paint.0 {
-                    InnerPaint::Color(color) => {
-                        let color = color.to_regular();
-                        // Most readers only support device color spaces in the `/DA` field.
-                        let color_space = color.color_space_prefer_device(sc);
-                        let content_color_space = ContentColorSpace::from_color_space(
-                            sc,
-                            chunk_container,
-                            rd_builder,
-                            color_space.into(),
-                        );
-                        set_solid_fill(&mut content, content_color_space, &color.into());
-                    }
-                    _ => {
-                        panic!("Only solid colors are supported on variable text");
-                    }
-                }
+            // The field tree has already rejected non-solid paints.
+            if let Some(Paint(InnerPaint::Color(color))) = &self.paint {
+                let color = color.to_regular();
+                // Most readers only support device color spaces in the `/DA` field.
+                let color_space = color.color_space_prefer_device(sc);
+                let content_color_space = ContentColorSpace::from_color_space(
+                    sc,
+                    chunk_container,
+                    rd_builder,
+                    color_space.into(),
+                );
+                set_solid_fill(&mut content, content_color_space, &color.into());
             }
 
             content.finish()

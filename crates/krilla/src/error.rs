@@ -27,10 +27,12 @@ pub enum KrillaError {
     ScriptTooLong(usize),
     /// Invalid widget presentation settings or field association.
     InvalidWidget(&'static str),
-    /// A choice field has an invalid selection or default selection.
+    /// A choice field or radio group has an invalid selection, default or flag.
     InvalidChoice(String),
     /// A field or group has an empty, dotted or duplicate partial name.
     InvalidFieldName(String),
+    /// A non-terminal field has no children and therefore no field type.
+    EmptyFieldGroup(String),
     /// A typed JavaScript helper received an invalid argument.
     InvalidScriptArgument(&'static str),
     /// A form action refers to an unknown field or group.
@@ -52,6 +54,15 @@ pub enum KrillaError {
     /// The same destination name has been associated with two different destinations,
     /// which is prohibited.
     DuplicateNamedDestination(Arc<String>),
+    /// An annotation does not have exactly one parent in the tag tree.
+    InvalidAnnotationTag {
+        /// Zero-based index of the page.
+        page_index: usize,
+        /// Zero-based index of the annotation on this page.
+        annotation_index: usize,
+        /// Why the tag association failed.
+        reason: &'static str,
+    },
     /// A duplicate [`Tag::id`] was provided.
     ///
     /// [`Tag::id`]: crate::interchange::tagging::Tag::id
@@ -97,6 +108,7 @@ impl Display for KrillaError {
             KrillaError::InvalidChoice(reason) => {
                 write!(f, "invalid form choice: {reason}")
             }
+            KrillaError::EmptyFieldGroup(path) => write!(f, "empty field group {path:?}"),
             KrillaError::InvalidFieldName(path) => {
                 write!(f, "invalid or ambiguous field name {path:?}")
             }
@@ -124,6 +136,18 @@ impl Display for KrillaError {
             KrillaError::Limit(error) => write!(f, "PDF version limit exceeded: {error}"),
             KrillaError::DuplicateNamedDestination(name) => {
                 write!(f, "duplicate named destination: {name}")
+            }
+            KrillaError::InvalidAnnotationTag {
+                page_index,
+                annotation_index,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "invalid tag for annotation {} on page {}: {reason}",
+                    annotation_index + 1,
+                    page_index + 1
+                )
             }
             KrillaError::DuplicateTagId(id, location) => {
                 write!(f, "duplicate tag id {id:?}")?;

@@ -124,9 +124,13 @@ impl AcroForm {
             for node in nodes {
                 match node {
                     Node::Group(group) => visit(&mut group.fields, version)?,
-                    Node::Leaf(FieldKind::Text(field)) => field.validate_limits(version)?,
+                    Node::Leaf(FieldKind::Text(field)) => {
+                        field.kind.variable_text.validate()?;
+                        field.validate_limits(version)?;
+                    }
                     Node::Leaf(FieldKind::ListBox(field)) => {
                         let list = &mut field.kind;
+                        list.variable_text.validate()?;
                         check_flags(field.flags, version)?;
                         if list.top_index != 0 && list.top_index >= list.options.len() {
                             return Err(InvalidChoice(format!(
@@ -150,7 +154,17 @@ impl AcroForm {
                     }
                     Node::Leaf(FieldKind::ComboBox(field)) => {
                         let combo = &mut field.kind;
+                        combo.variable_text.validate()?;
                         check_flags(field.flags, version)?;
+                        // ISO 32000-1, Table 230. Check the final flags, not setter order.
+                        if field.flags.contains(FieldFlags::DO_NOT_SPELL_CHECK)
+                            && !field.flags.contains(FieldFlags::COMBO | FieldFlags::EDIT)
+                        {
+                            return Err(InvalidChoice(format!(
+                                "{:?} requires an editable combo box to disable spell checking",
+                                field.name
+                            )));
+                        }
                         if (combo.custom_value.is_some() || combo.custom_default_value.is_some())
                             && !field.flags.contains(FieldFlags::EDIT)
                         {
@@ -172,25 +186,36 @@ impl AcroForm {
                             }
                         }
                     }
+                    Node::Leaf(FieldKind::Radio(field))
+                        if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
+                            && version < PdfVersion::Pdf15 =>
+                    {
+                        return Err(InvalidChoice(format!(
+                            "radio group {:?}: RadiosInUnison requires PDF 1.5",
+                            field.name
+                        )));
+                    }
                     _ => {}
                 }
             }
             Ok(())
         }
 
+        if let Some(reason) = self.registration_error {
+            return Err(KrillaError::InvalidWidget(reason));
+        }
         let Some(tree) = &mut self.field_tree else {
             return Ok(HashSet::new());
         };
-        let names = tree.validate_names().map_err(|path| {
-            if self.calculation_order.is_empty() {
-                KrillaError::InvalidFieldName(path)
-            } else {
+        let names = match tree.validate_names() {
+            Err(KrillaError::InvalidFieldName(path)) if !self.calculation_order.is_empty() => {
                 // Preserve the error reported by calculation order resolution.
-                KrillaError::InvalidCalculationOrder(format!(
+                return Err(KrillaError::InvalidCalculationOrder(format!(
                     "invalid or ambiguous field name {path:?}"
-                ))
+                )));
             }
-        })?;
+            result => result?,
+        };
         visit(&mut tree.fields, version)?;
         Ok(names)
     }

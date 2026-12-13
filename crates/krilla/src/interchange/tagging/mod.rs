@@ -68,14 +68,17 @@
 //! 4) Populate tag groups with [identifiers](Identifier), which represent the leaf nodes
 //!    in the tag tree. Identifiers are unique and point to a sequence of content on the
 //!    page. If you push an identifier to a tag group, then all content that is marked by
-//!    that identifier belongs semantically to that tag group. There are currently two ways
+//!    that identifier belongs semantically to that tag group. There are three ways
 //!    of obtaining an identifier:
 //!
 //!    - Use the `add_tagged_annotation` method on [`Page`], which allows you to associate
-//!      annotations to the content they correspond to. Currently, krilla only supports link
-//!      annotations, and a link annotation should always be a child in a tag group with the
+//!      annotations to the content they correspond to. A link annotation should be a child in
+//!      a tag group with the
 //!      [`TagKind`] [`Link`](TagKind::Link), with its sibling being an identifier or another tag group that is
 //!      to be associated with the link.
+//!    - Use [`Page::add_widget_annotation`](crate::page::Page::add_widget_annotation) for each form widget, giving each returned
+//!      identifier its own [`Tag::Form`] parent. For PDF/UA-1, describe the field with
+//!      an alternate name or provide alternate text on each visible widget's parent.
 //!    - Use the `start_tagged` command on [`Surface`], which returns an [Identifier], and
 //!      indicates that all content drawn on the surface should be associated with that
 //!      identifier, until you call the `end_tagged` method. *Important*: Note that you cannot
@@ -137,7 +140,7 @@ use pdf_writer::{Chunk, Finish, Name, Ref, Str, TextStr};
 use smallvec::SmallVec;
 
 use crate::chunk_container::ChunkContainer;
-use crate::configure::validate::VersionedFeature;
+use crate::configure::validate::{ValidationStore, VersionedFeature};
 use crate::configure::{PdfVersion, ValidationError};
 use crate::error::{KrillaError, KrillaResult};
 use crate::geom::Rect;
@@ -549,6 +552,14 @@ impl From<AnnotationIdentifier> for Identifier {
 }
 
 impl AnnotationIdentifier {
+    pub(crate) fn tag_error(self, reason: &'static str) -> KrillaError {
+        KrillaError::InvalidAnnotationTag {
+            page_index: self.page_index,
+            annotation_index: self.annot_index,
+            reason,
+        }
+    }
+
     pub fn new(page_index: usize, annot_index: usize) -> Self {
         Self {
             page_index,
@@ -1199,6 +1210,31 @@ impl From<Vec<Node>> for TagTree {
 }
 
 impl TagTree {
+    // Fields are written before tags. Index the descriptions on direct parents
+    // in the final tree so a field without /TU can be checked at serialization.
+    pub(crate) fn collect_widget_alts(&self, store: &mut ValidationStore) {
+        fn visit(nodes: &[Node], described: bool, store: &mut ValidationStore) {
+            for node in nodes {
+                match node {
+                    Node::Group(group) => visit(
+                        &group.children,
+                        group.tag.alt_text().is_some_and(|s| !s.is_empty()),
+                        store,
+                    ),
+                    Node::Leaf(Identifier(IdentifierInner::Real(
+                        IdentifierType::AnnotationIdentifier(id),
+                    ))) if described => {
+                        if let Some(widget) = store.widgets.get_mut(id) {
+                            widget.has_alt = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        visit(&self.children, false, store);
+    }
+
     /// Create a new tag tree.
     pub fn new() -> Self {
         Self {
@@ -1302,10 +1338,12 @@ fn validate_widget_tags(
     let mut has_widget = false;
     for child in children {
         if let Reference::ContentIdentifier(IdentifierType::AnnotationIdentifier(id)) = child {
-            if let Some(&(visible, location)) = sc.validation_store().widgets.get(id) {
+            if let Some(&widget) = sc.validation_store().widgets.get(id) {
                 has_widget = true;
-                if visible && form.is_none() {
-                    sc.register_validation_error(ValidationError::WidgetOutsideForm(location));
+                if widget.visible && form.is_none() {
+                    sc.register_validation_error(ValidationError::WidgetOutsideForm(
+                        widget.location,
+                    ));
                 }
             }
         }
@@ -1369,32 +1407,19 @@ fn serialize_children(
                     }
                 }
                 IdentifierType::AnnotationIdentifier(ai) => {
-                    let Some(page_info) = sc.page_infos_mut().get_mut(ai.page_index) else {
-                        panic!(
-                            "tag tree contains identifier from page {}, but document only has {} pages",
-                            ai.page_index + 1,
-                            sc.page_infos().len()
-                        );
-                    };
-
+                    let page_info = sc
+                        .page_infos()
+                        .get(ai.page_index)
+                        .ok_or_else(|| ai.tag_error("page does not exist"))?;
                     let page_ref = page_info.ref_();
-                    let Some((annotation_ref, struct_parent)) =
-                        page_info.annotations_mut().get_mut(ai.annot_index)
-                    else {
-                        panic!(
-                            "tag tree contains identifier from annotation {} on page {}, but page only has {} annotations",
-                            ai.annot_index + 1,
-                            ai.page_index + 1,
-                            page_info.annotations().len()
-                        );
-                    };
-
-                    if parent_tree_map.contains_key(&ai.into()) {
-                        panic!("identifier {ai:?} appears twice in the tag tree");
-                    }
-                    parent_tree_map.insert(ai.into(), *annotation_ref);
-
-                    struct_parent.set(parent_ref).expect("only one parent");
+                    let (annotation_ref, struct_parent) = page_info
+                        .annotations()
+                        .get(ai.annot_index)
+                        .ok_or_else(|| ai.tag_error("annotation does not exist"))?;
+                    // The same cell supplies the annotation's ParentTree entry.
+                    struct_parent
+                        .set(parent_ref)
+                        .map_err(|_| ai.tag_error("duplicate annotation reference"))?;
 
                     struct_children
                         .object_ref()

@@ -89,3 +89,91 @@ fn reject_unregistered_widget() {
     });
     assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
 }
+
+#[test]
+fn manual_widget_validates_final_values_without_shaping() {
+    for case in ["value", "default", "password", "reset", "comb", "valid"] {
+        let mut doc = Document::new();
+        let mut field = manual_widget(&mut doc);
+        field.set_max_length(Some(1));
+        match case {
+            "value" => field.set_value(Some("ab".into())),
+            "default" => field.set_default_value(Some("ab".into())),
+            "password" | "reset" => {
+                if case == "password" {
+                    field.set_value(Some("x".into()));
+                } else {
+                    field.set_default_value(Some("x".into()));
+                }
+                field.set_password(true);
+            }
+            "comb" => {
+                field.set_comb(true);
+                field.set_value(Some("\n".into()));
+            }
+            "valid" => field.set_value(Some("a\u{308}".into())),
+            _ => unreachable!(),
+        }
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        doc.set_calculation_order(vec!["answer".into()]);
+        let result = doc.finish();
+        if case == "valid" {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(result, Err(KrillaError::InvalidTextAppearance(_))),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reject_mismatched_widget_registration() {
+    use krilla::action::ResetFormAction;
+    use krilla::annotation::{LinkAnnotation, Target};
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        for case in ["link", "different type", "same name"] {
+            let mut doc = Document::new();
+            doc.set_widget_layout(layout);
+            let mut page = doc.start_page();
+            let rect = Rect::from_xywh(0., 0., 100., 20.).unwrap();
+            let stream = page.surface().stream_builder().finish();
+            let mut field = FormField::text("answer".into());
+            let annotation = match case {
+                "link" => {
+                    LinkAnnotation::new(rect, Target::Action(ResetFormAction::default().into()))
+                        .into()
+                }
+                "different type" => FormField::push_button("answer".into())
+                    .new_widget(rect, stream)
+                    .into(),
+                _ => FormField::text("answer".into())
+                    .new_widget(rect, stream)
+                    .into(),
+            };
+            page.add_widget_annotation(&mut field, annotation);
+            page.finish();
+            doc.set_field_tree(FieldTree {
+                fields: vec![field.into()],
+            });
+            assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
+        }
+    }
+}
+
+#[test]
+fn reject_swapped_fields_even_with_matching_object_numbers() {
+    let mut left = Document::new();
+    let mut right = Document::new();
+    let first = manual_widget(&mut left);
+    let second = manual_widget(&mut right);
+    for (mut doc, field) in [(left, second), (right, first)] {
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
+    }
+}

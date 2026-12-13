@@ -901,8 +901,7 @@ fn tagging_unknown_header_tag_id() {
 }
 
 #[test]
-#[should_panic]
-fn tagging_annotation_identifer_appears_twice() {
+fn tagging_annotation_identifier_appears_twice() {
     let mut document = Document::new();
     let mut tag_tree = TagTree::new();
     let mut fn_group_1 = TagGroup::new(Tag::P);
@@ -925,7 +924,14 @@ fn tagging_annotation_identifer_appears_twice() {
 
     document.set_tag_tree(tag_tree);
 
-    let _ = document.finish();
+    assert!(matches!(
+        document.finish(),
+        Err(KrillaError::InvalidAnnotationTag {
+            page_index: 0,
+            annotation_index: 0,
+            ..
+        })
+    ));
 }
 
 #[test]

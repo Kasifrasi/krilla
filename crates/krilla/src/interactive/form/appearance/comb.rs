@@ -1,24 +1,6 @@
 //! Cell layout for comb text widgets.
 
-use super::{FormField, InvalidTextAppearance, KrillaResult, Rect, Text, TextAlignment};
-use unicode_segmentation::UnicodeSegmentation;
-
-pub(super) fn validate(field: &FormField<Text>) -> KrillaResult<usize> {
-    // Field settings were checked before page serialization.
-    let count = field.kind.max_length.unwrap_or(0) as usize;
-    for value in field
-        .kind
-        .value
-        .iter()
-        .chain(&field.kind.default_value)
-        .chain(&field.kind.display_value)
-    {
-        if value.contains(super::HARD_BREAKS) || value.graphemes(true).count() > count {
-            return Err(InvalidTextAppearance("comb value does not fit the field"));
-        }
-    }
-    Ok(count)
-}
+use super::{InvalidTextAppearance, KrillaResult, Rect, TextAlignment};
 
 pub(super) fn layout(
     count: usize,

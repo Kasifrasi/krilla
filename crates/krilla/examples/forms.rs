@@ -32,7 +32,8 @@ fn main() {
     checkbox.set_alt_name(Some("A checkbox".to_string()));
 
     // Create a radio group.
-    let mut radio_group = FormField::radio("radio".to_string(), None);
+    let mut radio_group = FormField::radio("radio".to_string(), Some("option1".into()))
+        .with_default_value(Some("option1".into()));
     // Set an alternative name, for accessibility purposes.
     radio_group.set_alt_name(Some("A radio group".to_string()));
     // Disallow toggling the radio group back to off.

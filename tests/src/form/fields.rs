@@ -92,3 +92,79 @@ fn permits_matching_partial_names_under_different_parents() {
         finish(fields, ordered).unwrap();
     }
 }
+
+#[test]
+fn rejects_empty_groups_but_allows_widgetless_leaves() {
+    for ordered in [false, true] {
+        let mut group = FieldGroup::new("order".into());
+        group.push(FieldGroup::new("items".into()));
+        assert_eq!(
+            finish(vec![group.into()], ordered).err(),
+            Some(KrillaError::EmptyFieldGroup("order.items".into()))
+        );
+        finish(vec![FormField::text("answer".into()).into()], ordered).unwrap();
+    }
+}
+
+#[test]
+fn choice_indices_disambiguate_export_values_and_multiple_selection() {
+    use krilla::configure::{ConfigurationBuilder, PdfVersion};
+    use krilla::form::appearance::{FontSize, TextFieldStyle};
+
+    let style = TextFieldStyle::new(
+        Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+        FontSize::Auto,
+    )
+    .unwrap();
+    for version in [PdfVersion::Pdf14, PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let serialize = |field: Node| {
+            let mut doc = Document::new_with(krilla::SerializeSettings {
+                configuration: ConfigurationBuilder::new()
+                    .with_version(version)
+                    .finish()
+                    .unwrap(),
+                ..crate::settings_1()
+            });
+            doc.start_page().finish();
+            doc.set_field_tree(FieldTree {
+                fields: vec![field],
+            });
+            String::from_utf8_lossy(&doc.finish().unwrap()).into_owned()
+        };
+        for ambiguous in [false, true] {
+            let options = || {
+                vec![
+                    ChoiceOption::new(
+                        if ambiguous { "de" } else { "at" }.into(),
+                        Some("First".into()),
+                    ),
+                    ChoiceOption::new("de".into(), Some("Germany".into())),
+                ]
+            };
+            let list = || {
+                FormField::listbox("list".into())
+                    .with_text_style(&style)
+                    .with_options(options())
+            };
+            let combo = || {
+                FormField::combobox("combo".into())
+                    .with_text_style(&style)
+                    .with_options(options())
+            };
+            for field in [
+                list().with_value(vec![1]).into(),
+                combo().with_value(Some(1)).into(),
+            ] {
+                let pdf = serialize(field);
+                assert!(pdf.contains("/V (de)"));
+                assert_eq!(pdf.contains("/I [1]"), ambiguous);
+                assert_eq!(pdf.contains("/I ["), ambiguous);
+            }
+            for field in [list().into(), combo().into()] {
+                assert_eq!(serialize(field).contains("/I []"), ambiguous);
+            }
+            let multi = list().with_multiple_options(true).with_value(vec![1, 0]);
+            assert!(serialize(multi.into()).contains("/I [0 1]"));
+        }
+    }
+}

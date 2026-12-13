@@ -33,8 +33,12 @@ def validate(cli, name, files, negative=False):
             if negative:
                 failures = {(rule.get("clause"), rule.get("testNumber"))
                             for rule in check.findall("./details/rule[@status='failed']")}
-                target = "1" if path.stem == "wrong_parent" else "2"
-                if failures != {("5", "1"), ("7.18.4", target)}:
+                target = {
+                    "wrong_parent": ("7.18.4", "1"),
+                    "shared_parent": ("7.18.4", "2"),
+                    "missing_widget_alt": ("7.18.1", "3"),
+                }[path.stem]
+                if failures != {("5", "1"), target}:
                     raise ValueError(f"{path.name} unexpected rules {failures}")
             if check.get("isCompliant") != ("false" if negative else "true"):
                 raise ValueError(f"{path.name} unexpected conformance, see {report}")
@@ -54,6 +58,7 @@ def main(cli):
     files[STORE / "repeated_A2b.pdf"] = "PDF/A-2b"
     files[STORE / "repeated_UA1.pdf"] = "PDF/UA-1"
     files[STORE / "long_scripts_A4.pdf"] = "PDF/A-4"
+    files[STORE / "full_drawing_A4.pdf"] = "PDF/A-4"
     files[STORE / "grouped_choices_A4.pdf"] = "PDF/A-4"
     files[STORE / "comb_password_A2b.pdf"] = "PDF/A-2b"
     files[STORE / "comb_password_A4.pdf"] = "PDF/A-4"
@@ -64,12 +69,14 @@ def main(cli):
             files[STORE / f"{prefix}_A{level.upper()}.pdf"] = f"PDF/A-{level}"
     for level in ["1b", "2b", "3b", "4", "4e", "4f"]:
         files[STORE / f"embedded_font_a{level}.pdf"] = f"PDF/A-{level}"
-    for prefix in ["automatic", "automatic_button", "automatic_outside", "combined", "document_scripts"]:
+    for prefix in ["automatic", "automatic_button", "automatic_outside", "combined",
+                   "document_scripts", "alt_widgets", "exempt_widgets"]:
         files[STORE / f"{prefix}_UA1.pdf"] = "PDF/UA-1"
     validate(cli, "conformance", files)
     validate(cli, "invalid-structure", {
         STORE / "wrong_parent.pdf": "PDF/UA-1",
         STORE / "shared_parent.pdf": "PDF/UA-1",
+        STORE / "missing_widget_alt.pdf": "PDF/UA-1",
     }, negative=True)
 
 
