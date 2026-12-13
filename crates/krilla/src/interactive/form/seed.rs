@@ -1,25 +1,37 @@
-//! Constraints for a future signer (ISO 32000-1, §12.7.4.5).
+//! Constraints for a future signer (ISO 32000-1, §12.7.4.5 and 32000-2, §12.7.5.5).
 use super::*;
 use pdf_writer::{Name, Str};
 
-/// A SHA-2 digest offered to the signing application.
+/// A digest offered to the signing application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignatureDigest {
+    /// Legacy SHA-1 (PDF 1.7 only). Prefer SHA-2 for new signatures.
+    Sha1,
     /// SHA-256.
     Sha256,
     /// SHA-384.
     Sha384,
     /// SHA-512.
     Sha512,
+    /// RIPEMD-160.
+    Ripemd160,
 }
 
-/// Detached signature encodings.
+/// Signature subfilters offered to the signing application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignatureEncoding {
     /// adbe.pkcs7.detached.
     Pkcs7,
+    /// Legacy adbe.pkcs7.sha1 (through PDF 1.7).
+    Pkcs7Sha1,
+    /// Legacy adbe.x509.rsa_sha1 (through PDF 1.7).
+    X509RsaSha1,
     /// ETSI.CAdES.detached (PDF 2.0 without extensions).
     Cades,
+    /// ETSI.RFC3161 document timestamp (PDF 2.0). Incompatible with an
+    /// explicit [SignatureType]. For a timestamp on a regular signature,
+    /// use [SignatureSeed::with_timestamp] instead.
+    Rfc3161,
 }
 
 /// Minimum seed dictionary capability of a signing application.
@@ -111,7 +123,7 @@ impl SignatureSeed {
     }
 
     /// Request revocation checks and inclusion of the results in the signature
-    /// value (PDF 1.7 or later). Only detached PKCS#7 supports this option here.
+    /// value (PDF 1.7 or later). Only PKCS#7 supports this option here.
     pub fn with_revocation_info(mut self, include: bool, required: bool) -> Self {
         self.revocation_info = Some((include, required));
         self
@@ -142,7 +154,7 @@ impl SignatureSeed {
         self
     }
 
-    /// Offer detached signature formats in order of preference.
+    /// Offer signature formats in order of preference.
     pub fn with_encodings(mut self, encodings: Vec<SignatureEncoding>, required: bool) -> Self {
         self.encodings = Some((encodings, required));
         self
@@ -166,6 +178,15 @@ impl SignatureSeed {
     /// [issuer certificates](Self::with_issuer_certificates).
     pub fn with_certificate_policies(mut self, oids: Vec<String>, required: bool) -> Self {
         self.cert.policies = Some((oids, required));
+        self
+    }
+
+    /// Specify a signature policy by its dotted-decimal OID (PDF 2.0).
+    /// This is independent of the issuer's certificate policies. Pass an
+    /// empty list to omit the commitment types, a single empty string to
+    /// allow all types defined by the policy, or a list of ASCII identifiers.
+    pub fn with_signature_policy(mut self, oid: String, commitment_types: Vec<String>) -> Self {
+        self.cert.signature_policy = Some((oid, commitment_types));
         self
     }
 
@@ -276,16 +297,33 @@ impl SignatureSeed {
             if digests.is_empty() {
                 return Err(InvalidWidget("empty digest list"));
             }
+            if version >= PdfVersion::Pdf20 && digests.contains(&SignatureDigest::Sha1) {
+                return Err(InvalidWidget("SHA-1 digest deprecated in PDF 2.0"));
+            }
         }
         if let Some((encodings, _)) = &self.encodings {
+            use SignatureEncoding::*;
             if encodings.is_empty() {
                 return Err(InvalidWidget("empty signature encoding list"));
             }
-            if encodings.contains(&SignatureEncoding::Cades) {
-                if version < PdfVersion::Pdf20 {
-                    return Err(InvalidWidget("CAdES seed requires PDF 2.0"));
+            for encoding in encodings {
+                match encoding {
+                    Cades | Rfc3161 if version < PdfVersion::Pdf20 => {
+                        return Err(InvalidWidget("ETSI signature encoding requires PDF 2.0"));
+                    }
+                    Pkcs7Sha1 | X509RsaSha1 if version >= PdfVersion::Pdf20 => {
+                        return Err(InvalidWidget(
+                            "SHA-1 signature encoding deprecated in PDF 2.0",
+                        ));
+                    }
+                    Rfc3161 if self.signature_type.is_some() => {
+                        return Err(InvalidWidget("document timestamps cannot specify MDP"));
+                    }
+                    _ => {}
                 }
-                if matches!(self.revocation_info, Some((true, _))) {
+                if matches!(self.revocation_info, Some((true, _)))
+                    && !matches!(encoding, Pkcs7 | Pkcs7Sha1)
+                {
                     return Err(InvalidWidget("AddRevInfo requires PKCS#7"));
                 }
             }
@@ -341,7 +379,10 @@ impl SignatureSeed {
                 .array()
                 .items(encodings.iter().map(|s| match s {
                     SignatureEncoding::Pkcs7 => Name(b"adbe.pkcs7.detached"),
+                    SignatureEncoding::Pkcs7Sha1 => Name(b"adbe.pkcs7.sha1"),
+                    SignatureEncoding::X509RsaSha1 => Name(b"adbe.x509.rsa_sha1"),
                     SignatureEncoding::Cades => Name(b"ETSI.CAdES.detached"),
+                    SignatureEncoding::Rfc3161 => Name(b"ETSI.RFC3161"),
                 }));
         }
         if let Some((reasons, _)) = &self.reasons {
@@ -353,9 +394,11 @@ impl SignatureSeed {
             seed.insert(Name(b"DigestMethod"))
                 .array()
                 .items(digests.iter().map(|d| match d {
+                    SignatureDigest::Sha1 => Name(b"SHA1"),
                     SignatureDigest::Sha256 => Name(b"SHA256"),
                     SignatureDigest::Sha384 => Name(b"SHA384"),
                     SignatureDigest::Sha512 => Name(b"SHA512"),
+                    SignatureDigest::Ripemd160 => Name(b"RIPEMD160"),
                 }));
         }
         if self.cert != CertificateSeed::default() {
@@ -396,6 +439,7 @@ struct CertificateSeed {
     subject: Option<(Vec<Vec<u8>>, bool)>,
     issuer: Option<(Vec<Vec<u8>>, bool)>,
     policies: Option<(Vec<String>, bool)>,
+    signature_policy: Option<(String, Vec<String>)>,
     names: Option<(Vec<BTreeMap<String, String>>, bool)>,
     key_usage: Option<(Vec<String>, bool)>,
     url: Option<((String, Option<String>), bool)>,
@@ -421,6 +465,21 @@ impl CertificateSeed {
                 return Err(InvalidWidget(
                     "certificate policies require issuer certificates and valid OIDs",
                 ));
+            }
+        }
+        if let Some((oid, commitments)) = &self.signature_policy {
+            if version < PdfVersion::Pdf20 {
+                return Err(InvalidWidget("signature policy requires PDF 2.0"));
+            }
+            if !valid_oid(oid) {
+                return Err(InvalidWidget("invalid signature policy OID"));
+            }
+            if commitments.iter().any(|id| {
+                (id.is_empty() && commitments.len() > 1)
+                    || !id.is_ascii()
+                    || id.bytes().any(|c| c.is_ascii_control())
+            }) {
+                return Err(InvalidWidget("invalid signature policy commitment type"));
             }
         }
         if let Some((names, _)) = &self.names {
@@ -484,6 +543,15 @@ impl CertificateSeed {
             cert.insert(Name(b"OID"))
                 .array()
                 .items(oids.iter().map(|oid| Str(oid.as_bytes())));
+        }
+        // ISO 32000-2 Table 238 assigns no Ff bits to signature policy entries.
+        if let Some((oid, commitments)) = &self.signature_policy {
+            cert.pair(Name(b"SignaturePolicyOID"), Str(oid.as_bytes()));
+            if !commitments.is_empty() {
+                cert.insert(Name(b"SignaturePolicyCommitmentType"))
+                    .array()
+                    .items(commitments.iter().map(|id| Str(id.as_bytes())));
+            }
         }
         if let Some((names, _)) = &self.names {
             let mut array = cert.insert(Name(b"SubjectDN")).array();

@@ -332,6 +332,91 @@ fn certificate_preferences_are_independent_of_signing_preferences() {
 }
 
 #[test]
+fn subfilters_and_digests_follow_pdf_versions() {
+    let encode = |settings, seed| {
+        example(
+            settings,
+            WidgetLayout::Separate,
+            signature().without_lock().with_seed(Some(seed)),
+        )
+    };
+    let legacy = SignatureSeed::new()
+        .with_encodings(
+            vec![Encoding::Pkcs7, Encoding::Pkcs7Sha1, Encoding::X509RsaSha1],
+            true,
+        )
+        .with_digests(vec![Digest::Sha1, Digest::Ripemd160], true);
+    let pdf = encode(crate::settings_1(), legacy.clone()).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/SubFilter [/adbe.pkcs7.detached /adbe.pkcs7.sha1 /adbe.x509.rsa_sha1]"));
+    assert!(data.contains("/DigestMethod [/SHA1 /RIPEMD160]"));
+    assert!(data.contains("/Ff 66\n"));
+    let revocation = legacy.with_revocation_info(true, true);
+    assert!(matches!(
+        encode(crate::settings_1(), revocation.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pkcs7 = revocation.with_encodings(vec![Encoding::Pkcs7Sha1], true);
+    let pdf = encode(crate::settings_1(), pkcs7).unwrap();
+    assert!(unsigned(&pdf).contains("/AddRevInfo true"));
+
+    let timestamp = SignatureSeed::new().with_encodings(vec![Encoding::Rfc3161], true);
+    assert!(matches!(
+        encode(crate::settings_1(), timestamp.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = encode(crate::settings_25(), timestamp.clone()).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/SubFilter [/ETSI.RFC3161]"));
+    assert!(!data.contains("/TimeStamp ") && !data.contains("/Type /DocTimeStamp"));
+    for seed in [
+        timestamp
+            .clone()
+            .with_signature_type(SignatureType::Approval),
+        timestamp.with_revocation_info(true, false),
+        SignatureSeed::new().with_encodings(vec![Encoding::Pkcs7Sha1], false),
+        SignatureSeed::new().with_encodings(vec![Encoding::X509RsaSha1], false),
+        SignatureSeed::new().with_digests(vec![Digest::Sha256, Digest::Sha1], false),
+    ] {
+        assert!(matches!(
+            encode(crate::settings_25(), seed),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+}
+
+#[test]
+fn signature_policy_is_independent_of_certificate_policies() {
+    for (commitments, expected) in [
+        (vec![], None),
+        (vec![String::new()], Some("[()]")),
+        (
+            vec!["1.2.3.1".into(), "1.2.3.2".into()],
+            Some("[(1.2.3.1) (1.2.3.2)]"),
+        ),
+    ] {
+        let seed = SignatureSeed::new().with_signature_policy("1.2.3".into(), commitments);
+        let field = signature().without_lock().with_seed(Some(seed));
+        let pdf = example(crate::settings_25(), WidgetLayout::Separate, field).unwrap();
+        let data = unsigned(&pdf);
+        let cert = data
+            .split_once("/Type /SVCert")
+            .unwrap()
+            .1
+            .split_once(">>")
+            .unwrap()
+            .0;
+        assert!(cert.contains("/Ff 0\n") && cert.contains("/SignaturePolicyOID (1.2.3)"));
+        assert!(!cert.contains("/OID ") && !cert.contains("/Issuer "));
+        let entry = cert.split_once("/SignaturePolicyCommitmentType ");
+        assert_eq!(
+            entry.map(|(_, tail)| tail.lines().next().unwrap()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn invalid_and_unavailable_seed_constraints_are_rejected() {
     let bad = |settings, seed| {
         let field = signature().with_seed(Some(seed));
@@ -348,6 +433,10 @@ fn invalid_and_unavailable_seed_constraints_are_rejected() {
         crate::settings_1(),
         SignatureSeed::new().with_encodings(vec![Encoding::Cades], true),
     );
+    bad(
+        crate::settings_1(),
+        SignatureSeed::new().with_signature_policy("1.2.3".into(), vec![]),
+    );
     for seed in [
         SignatureSeed::new(),
         SignatureSeed::new().with_handler("bad\0name".into(), true),
@@ -360,6 +449,9 @@ fn invalid_and_unavailable_seed_constraints_are_rejected() {
             .with_revocation_info(true, true),
         SignatureSeed::new().with_subject_certificates(vec![vec![]], true),
         SignatureSeed::new().with_certificate_policies(vec!["1.2.3".into()], true),
+        SignatureSeed::new().with_signature_policy("1.40".into(), vec![]),
+        SignatureSeed::new().with_signature_policy("1.2.3".into(), vec!["ä".into()]),
+        SignatureSeed::new().with_signature_policy("1.2.3".into(), vec!["".into(), "1.2".into()]),
         SignatureSeed::new()
             .with_issuer_certificates(vec![vec![1]], true)
             .with_certificate_policies(vec!["1.40.2".into()], true),
