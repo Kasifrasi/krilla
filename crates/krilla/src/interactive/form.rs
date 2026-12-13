@@ -133,6 +133,7 @@ impl AcroForm {
                             f.resolve_widgets(layout, pending, singles, false)?
                         }
                         FieldKind::Radio(f) => {
+                            f.prepare_inherited_states(pending)?;
                             f.validate_states(pending)?;
                             f.prepare_exports(pending)?;
                             f.resolve_widgets(layout, pending, singles, false)?;
@@ -841,14 +842,25 @@ impl FormField<kind::Checkbox> {
             name,
             kind: Checkbox {
                 checked: checked.then_some(0),
+                explicit_checked: true,
                 ..Default::default()
             },
             ..Default::default()
         }
     }
 
-    /// Set whether the checkbox is checked by default.
+    /// Create a checkbox whose initial state is inherited from the closest
+    /// enclosing group, or unchecked if no group provides a value.
+    pub fn checkbox_inherited(name: String) -> Self {
+        Self {
+            name,
+            ..Default::default()
+        }
+    }
+
+    /// Set whether the checkbox is checked by default. `None` allows inheritance.
     pub fn set_default_checked(&mut self, checked: Option<bool>) {
+        self.kind.explicit_default_checked = checked.is_some();
         self.kind.default_checked = checked.unwrap_or(false).then_some(0);
     }
 
@@ -945,7 +957,8 @@ impl FormField<kind::Radio> {
 
     /// Create a radio group field.
     /// The field name must not contain any period character (`.`).
-    /// If the provided value is [`None`], no option is selected.
+    /// With [`None`], inherit the group value or leave all options unselected.
+    /// Use `Some("Off".into())` to explicitly clear an inherited selection.
     pub fn radio(name: String, value: Option<String>) -> Self {
         Self {
             name,
@@ -959,15 +972,15 @@ impl FormField<kind::Radio> {
     }
 
     /// Set the value restored by a reset. Use a value of one of the widgets.
-    /// With [`None`], the reset clears the selection if allowed. Otherwise it
-    /// restores the initial selection for groups with widgets.
+    /// With [`None`], inherit the group default or clear the selection if
+    /// allowed. Otherwise restore the initial selection for groups with widgets.
     pub fn set_default_value(&mut self, value: Option<String>) {
         self.kind.default_value = value;
     }
 
     /// Set the value restored by a reset. Use a value of one of the widgets.
-    /// With [`None`], the reset clears the selection if allowed. Otherwise it
-    /// restores the initial selection for groups with widgets.
+    /// With [`None`], inherit the group default or clear the selection if
+    /// allowed. Otherwise restore the initial selection for groups with widgets.
     pub fn with_default_value(mut self, value: Option<String>) -> Self {
         self.set_default_value(value);
         self
@@ -1912,6 +1925,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::checkbox`](super::FormField::checkbox).
     #[derive(Debug, Clone, Default)]
     pub struct Checkbox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
+        pub(super) explicit_checked: bool,
+        pub(super) explicit_default_checked: bool,
         pub(super) checked: Option<usize>,
         pub(super) default_checked: Option<usize>,
         pub(super) on_name: Option<String>,
@@ -1927,11 +1944,15 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = self.state_name(self.checked);
-            let default = self.state_name(self.default_checked);
-            field
-                .pair(Name(b"V"), Name(value.as_bytes()))
-                .pair(Name(b"DV"), Name(default.as_bytes()));
+            if !self.inherit_value {
+                field.pair(Name(b"V"), Name(self.state_name(self.checked).as_bytes()));
+            }
+            if !self.inherit_default_value {
+                field.pair(
+                    Name(b"DV"),
+                    Name(self.state_name(self.default_checked).as_bytes()),
+                );
+            }
             if let Some(values) = &self.export_values {
                 field.button_options(values.iter().map(|value| TextStr(value)));
             }
@@ -1942,6 +1963,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::radio`](super::FormField::radio).
     #[derive(Debug, Clone, Default)]
     pub struct Radio {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) export_values: Option<Vec<String>>,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
@@ -1956,20 +1979,14 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = if let Some(value) = &self.value {
-                value.as_bytes()
-            } else {
-                b"Off"
-            };
-            let default_value = if let Some(value) = &self.default_value {
-                value.as_bytes()
-            } else {
-                b"Off"
-            };
-
-            field
-                .radio_value(Name(value))
-                .radio_default_value(Name(default_value));
+            if !self.inherit_value {
+                field.radio_value(Name(self.value.as_deref().unwrap_or("Off").as_bytes()));
+            }
+            if !self.inherit_default_value {
+                field.radio_default_value(Name(
+                    self.default_value.as_deref().unwrap_or("Off").as_bytes(),
+                ));
+            }
             if let Some(values) = &self.export_values {
                 field.button_options(values.iter().map(|value| TextStr(value)));
             }
@@ -2100,6 +2117,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::listbox`](super::FormField::listbox).
     #[derive(Debug, Clone, Default)]
     pub struct ListBox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) top_index: usize,
         pub(super) variable_text: VariableText,
         pub(super) value: Vec<usize>,
@@ -2132,17 +2151,22 @@ pub mod kind {
                 field.choice_indices(self.value.iter().map(|i| *i as i32));
             }
 
-            let mut value = self.value.iter().map(|i| self.get_option_value(*i));
-            match self.value.len() {
-                0 | 1 => field.choice_value(value.next()),
-                _ => field.choice_values(value),
-            };
+            if !self.inherit_value {
+                let mut value = self.value.iter().map(|i| self.get_option_value(*i));
+                match self.value.len() {
+                    0 | 1 => field.choice_value(value.next()),
+                    _ => field.choice_values(value),
+                };
+            }
 
-            let mut default_value = self.default_value.iter().map(|i| self.get_option_value(*i));
-            match self.default_value.len() {
-                0 | 1 => field.choice_default_value(default_value.next()),
-                _ => field.choice_default_values(default_value),
-            };
+            if !self.inherit_default_value {
+                let mut default_value =
+                    self.default_value.iter().map(|i| self.get_option_value(*i));
+                match self.default_value.len() {
+                    0 | 1 => field.choice_default_value(default_value.next()),
+                    _ => field.choice_default_values(default_value),
+                };
+            }
 
             let mut options = field.choice_options();
             for opt in &self.options {
@@ -2158,6 +2182,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) custom_value: Option<String>,
         pub(super) custom_default_value: Option<String>,
         pub(super) variable_text: VariableText,
@@ -2188,19 +2214,23 @@ pub mod kind {
                 field.choice_indices(self.value.map(|i| i as i32));
             }
 
-            let value = self
-                .custom_value
-                .as_deref()
-                .map(TextStr)
-                .or_else(|| self.value.map(|i| self.get_option_value(i)));
-            field.choice_value(value);
+            if !self.inherit_value {
+                let value = self
+                    .custom_value
+                    .as_deref()
+                    .map(TextStr)
+                    .or_else(|| self.value.map(|i| self.get_option_value(i)));
+                field.choice_value(value);
+            }
 
-            let default_value = self
-                .custom_default_value
-                .as_deref()
-                .map(TextStr)
-                .or_else(|| self.default_value.map(|i| self.get_option_value(i)));
-            field.choice_default_value(default_value);
+            if !self.inherit_default_value {
+                let default_value = self
+                    .custom_default_value
+                    .as_deref()
+                    .map(TextStr)
+                    .or_else(|| self.default_value.map(|i| self.get_option_value(i)));
+                field.choice_default_value(default_value);
+            }
 
             let mut options = field.choice_options();
             for opt in &self.options {

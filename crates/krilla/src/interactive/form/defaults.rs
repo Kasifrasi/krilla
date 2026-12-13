@@ -1,7 +1,7 @@
 //! Resolve interactive form defaults before validation and widget generation.
 use super::*;
 use crate::Document;
-use pdf_writer::types::FieldType;
+use pdf_writer::{types::FieldType, Name};
 
 /// The field type inherited by the descendants of a field group.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,6 +27,13 @@ impl GroupFieldType {
     }
 }
 
+#[derive(Clone, Debug)]
+enum GroupValue {
+    Text(String),
+    Choice(Vec<String>),
+    Button(String),
+}
+
 /// Local names and inheritable entries for a [field group](FieldGroup).
 ///
 /// Configure a group with [Document::set_field_group_defaults]. Only the
@@ -43,8 +50,8 @@ pub struct FieldGroupDefaults {
     field_type: Option<GroupFieldType>,
     mask: FieldFlags,
     flags: FieldFlags,
-    value: Option<String>,
-    default_value: Option<String>,
+    value: Option<GroupValue>,
+    default_value: Option<GroupValue>,
     max_length: Option<i32>,
 }
 
@@ -112,13 +119,43 @@ impl FieldGroupDefaults {
     /// Set the initial text (/V). Implies [GroupFieldType::Text].
     /// Use an explicit empty string on a child to override this with blank text.
     pub fn with_text_value(mut self, value: String) -> Self {
-        self.value = Some(value);
+        self.value = Some(GroupValue::Text(value));
         self
     }
 
     /// Set the reset text (/DV). Implies [GroupFieldType::Text].
     pub fn with_text_default_value(mut self, value: String) -> Self {
-        self.default_value = Some(value);
+        self.default_value = Some(GroupValue::Text(value));
+        self
+    }
+
+    /// Set the initial choice (/V) by export value, independent of option
+    /// order. Supply one value, or several for multi-select lists. Each
+    /// value must identify a unique option in every inheriting field.
+    /// Editable combos also accept a single free-form value.
+    pub fn with_choice_value(mut self, values: Vec<String>) -> Self {
+        self.value = Some(GroupValue::Choice(values));
+        self
+    }
+
+    /// Set the reset choice (/DV). See [Self::with_choice_value].
+    pub fn with_choice_default_value(mut self, values: Vec<String>) -> Self {
+        self.default_value = Some(GroupValue::Choice(values));
+        self
+    }
+
+    /// Set the initial checkbox or radio state (/V) by PDF name, e.g.
+    /// `Yes`, `Off`, or a zero-based widget number for buttons with /Opt.
+    /// Use [FormField::checkbox_inherited] or [FormField::radio] with
+    /// `None` to take the initial state from the group.
+    pub fn with_button_value(mut self, name: String) -> Self {
+        self.value = Some(GroupValue::Button(name));
+        self
+    }
+
+    /// Set the reset state (/DV). See [Self::with_button_value].
+    pub fn with_button_default_value(mut self, name: String) -> Self {
+        self.default_value = Some(GroupValue::Button(name));
         self
     }
 
@@ -171,8 +208,8 @@ struct Inherited<'a> {
     appearance: Option<&'a VariableAppearance>,
     alignment: Option<TextAlignment>,
     flags: Option<FieldFlags>,
-    value: Option<&'a str>,
-    default_value: Option<&'a str>,
+    value: Option<&'a GroupValue>,
+    default_value: Option<&'a GroupValue>,
     max_length: Option<i32>,
 }
 
@@ -204,7 +241,20 @@ impl FieldGroupDefaults {
         path: &str,
     ) -> KrillaResult<Inherited<'a>> {
         let invalid = || KrillaError::InvalidFieldDefaults(path.into());
-        if (self.value.is_some() || self.default_value.is_some() || self.max_length.is_some())
+        for value in self.value.iter().chain(&self.default_value) {
+            let ty = match value {
+                GroupValue::Text(_) => GroupFieldType::Text,
+                GroupValue::Choice(values) if !values.is_empty() => GroupFieldType::Choice,
+                GroupValue::Button(name) if !name.is_empty() && !name.contains('\0') => {
+                    GroupFieldType::Button
+                }
+                _ => return Err(invalid()),
+            };
+            if *self.field_type.get_or_insert(ty) != ty {
+                return Err(invalid());
+            }
+        }
+        if self.max_length.is_some()
             && *self.field_type.get_or_insert(GroupFieldType::Text) != GroupFieldType::Text
         {
             return Err(invalid());
@@ -233,15 +283,17 @@ impl FieldGroupDefaults {
             self.flags |= parent.flags.unwrap_or_default() & !self.mask;
             parent.flags = Some(self.flags);
         }
-        parent.value = self.value.as_deref().or(parent.value);
-        parent.default_value = self.default_value.as_deref().or(parent.default_value);
+        parent.value = self.value.as_ref().or(parent.value);
+        parent.default_value = self.default_value.as_ref().or(parent.default_value);
         parent.max_length = self.max_length.or(parent.max_length);
         if let Some(limit) = parent.max_length {
             if limit < 0 {
                 return Err(invalid());
             }
             for value in parent.value.into_iter().chain(parent.default_value) {
-                check_length(value, limit)?;
+                if let GroupValue::Text(text) = value {
+                    check_length(text, limit)?;
+                }
             }
         }
         Ok(parent)
@@ -249,7 +301,9 @@ impl FieldGroupDefaults {
 
     pub(super) fn check_text(&self, version: PdfVersion) -> KrillaResult<()> {
         for value in self.value.iter().chain(&self.default_value) {
-            text_stream::check(version, value)?;
+            if let GroupValue::Text(text) = value {
+                text_stream::check(version, text)?;
+            }
         }
         Ok(())
     }
@@ -278,21 +332,30 @@ impl FieldGroupDefaults {
         if let Some(limit) = self.max_length {
             field.text_max_len(limit);
         }
-        if let Some(value) = &self.value {
-            text_stream::write(
-                field,
-                pdf_writer::Name(b"V"),
-                value,
-                text_stream::prepare(value, sc, streams),
-            );
-        }
-        if let Some(value) = &self.default_value {
-            text_stream::write(
-                field,
-                pdf_writer::Name(b"DV"),
-                value,
-                text_stream::prepare(value, sc, streams),
-            );
+        for (key, entry) in [
+            (Name(b"V"), &self.value),
+            (Name(b"DV"), &self.default_value),
+        ] {
+            match entry {
+                Some(GroupValue::Text(text)) => {
+                    text_stream::write(field, key, text, text_stream::prepare(text, sc, streams))
+                }
+                Some(GroupValue::Button(name)) => {
+                    field.pair(key, Name(name.as_bytes()));
+                }
+                Some(GroupValue::Choice(values)) => match values.as_slice() {
+                    [single] => {
+                        field.pair(key, TextStr(single));
+                    }
+                    many => {
+                        field
+                            .insert(key)
+                            .array()
+                            .items(many.iter().map(|v| TextStr(v)));
+                    }
+                },
+                None => {}
+            }
         }
     }
 }
@@ -391,11 +454,13 @@ impl AcroForm {
                                 text.max_length = parent.max_length;
                                 text.inherit_max_length = parent.max_length.is_some();
                             }
-                            if let Some(value) = parent.value.filter(|_| text.value.is_none()) {
+                            if let Some(GroupValue::Text(value)) =
+                                parent.value.filter(|_| text.value.is_none())
+                            {
                                 text.value = Some(value.into());
                                 text.inherit_value = true;
                             }
-                            if let Some(value) = parent
+                            if let Some(GroupValue::Text(value)) = parent
                                 .default_value
                                 .filter(|_| text.default_value.is_none())
                             {
@@ -407,14 +472,65 @@ impl AcroForm {
                         FieldKind::ListBox(f) => {
                             f.inherit(parent, prefix)?;
                             f.kind.variable_text.inherit(parent);
+                            if let Some(GroupValue::Choice(values)) = parent.value {
+                                f.inherit_choice(values, false)?;
+                            }
+                            if let Some(GroupValue::Choice(values)) = parent.default_value {
+                                f.inherit_choice(values, true)?;
+                            }
                         }
                         FieldKind::ComboBox(f) => {
                             f.inherit(parent, prefix)?;
                             f.kind.variable_text.inherit(parent);
+                            if let Some(GroupValue::Choice(values)) = parent.value {
+                                f.inherit_choice(values, false)?;
+                            }
+                            if let Some(GroupValue::Choice(values)) = parent.default_value {
+                                f.inherit_choice(values, true)?;
+                            }
                         }
-                        FieldKind::PushButton(f) => f.inherit(parent, prefix)?,
-                        FieldKind::Checkbox(f) => f.inherit(parent, prefix)?,
-                        FieldKind::Radio(f) => f.inherit(parent, prefix)?,
+                        FieldKind::PushButton(f) => {
+                            f.inherit(parent, prefix)?;
+                            if parent.value.is_some() || parent.default_value.is_some() {
+                                return Err(KrillaError::InvalidFieldDefaults(format!(
+                                    "{prefix}{}",
+                                    f.name
+                                )));
+                            }
+                        }
+                        FieldKind::Checkbox(f) => {
+                            f.inherit(parent, prefix)?;
+                            if let Some(GroupValue::Button(name)) =
+                                parent.value.filter(|_| !f.kind.explicit_checked)
+                            {
+                                f.kind.checked = f.inherited_index(name)?;
+                                f.kind.inherit_value = true;
+                            }
+                            if let Some(GroupValue::Button(name)) = parent
+                                .default_value
+                                .filter(|_| !f.kind.explicit_default_checked)
+                            {
+                                f.kind.default_checked = f.inherited_index(name)?;
+                                f.kind.inherit_default_value = true;
+                            }
+                        }
+                        FieldKind::Radio(f) => {
+                            f.inherit(parent, prefix)?;
+                            let radio = &mut f.kind;
+                            if let Some(GroupValue::Button(name)) =
+                                parent.value.filter(|_| radio.value.is_none())
+                            {
+                                radio.value = Some(name.clone());
+                                radio.inherit_value = true;
+                            }
+                            if let Some(GroupValue::Button(name)) = parent
+                                .default_value
+                                .filter(|_| radio.default_value.is_none())
+                            {
+                                radio.default_value = Some(name.clone());
+                                radio.inherit_default_value = true;
+                            }
+                        }
                         FieldKind::Signature(f) => f.inherit(parent, prefix)?,
                     },
                 }

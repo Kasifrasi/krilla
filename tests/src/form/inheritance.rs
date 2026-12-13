@@ -366,3 +366,164 @@ fn shared_button_and_signature_types() {
     assert!(object(&text, "go").contains("/Ff 65538"));
     assert!(object(&text, "ok").contains("/V /Yes"));
 }
+
+#[test]
+fn inherited_choice_values() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut group = FieldGroup::new("root".into());
+    let mut nested = FieldGroup::new("multi".into());
+    let options = vec![
+        ChoiceOption::new("z".into(), Some("Zulu".into())),
+        ChoiceOption::new("a".into(), Some("Alpha".into())),
+        ChoiceOption::new("m".into(), Some("Mike".into())),
+    ];
+    let mut combo = FormField::combobox("combo".into())
+        .with_options(options.clone())
+        .with_sorted(true);
+    let mut list = FormField::listbox("list".into())
+        .with_options(options.clone())
+        .with_sorted(true)
+        .with_multiple_options(true);
+    let mut page = doc.start_page();
+    let widget = combo.new_widget_auto(wh_to_rect(150., 24.), text_style());
+    page.add_widget_annotation(&mut combo, widget.into());
+    let widget = list.new_widget_auto(Rect::from_xywh(0., 30., 150., 80.).unwrap(), text_style());
+    page.add_widget_annotation(&mut list, widget.into());
+    page.finish();
+    group.push(combo);
+    group.push(FormField::combobox("free".into()).with_edit(true));
+    nested.push(list);
+    nested.push(
+        FormField::listbox("local".into())
+            .with_options(options)
+            .with_value(vec![2]),
+    );
+    group.push(nested);
+    doc.set_field_tree(FieldTree {
+        fields: vec![group.into()],
+    });
+    doc.set_field_group_defaults(
+        "root".into(),
+        FieldGroupDefaults::new()
+            .with_choice_value(vec!["z".into()])
+            .with_choice_default_value(vec!["m".into()]),
+    );
+    doc.set_field_group_defaults(
+        "root.multi".into(),
+        FieldGroupDefaults::new().with_choice_value(vec!["a".into(), "z".into()]),
+    );
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let root = object(&text, "root");
+    assert!(root.contains("/FT /Ch") && root.contains("/V (z)") && root.contains("/DV (m)"));
+    assert!(object(&text, "multi").contains("/V [(a) (z)]"));
+    assert!(object(&text, "list").contains("/I [0 2]"));
+    assert!(object(&text, "local").contains("/V (m)"));
+    assert_eq!(text.matches(" Tm").count(), 4);
+    for name in ["combo", "list", "free"] {
+        let leaf = object(&text, name);
+        assert!(!leaf.contains("/V ") && !leaf.contains("/DV "));
+    }
+}
+
+#[test]
+fn inherited_button_states() {
+    for indexed in [false, true] {
+        let mut doc = Document::new_with(crate::settings_1());
+        let mut check = FormField::checkbox_inherited("check".into());
+        let mut radio = FormField::radio("radio".into(), None);
+        let (current, reset) = if indexed {
+            let exports = vec!["First".into(), "Second".into()];
+            check.set_export_values(Some(exports.clone()));
+            radio.set_export_values(Some(exports));
+            ("1", "0")
+        } else {
+            check.set_on_name(Some("Accepted".into()));
+            ("Accepted", "Off")
+        };
+        let mut page = doc.start_page();
+        for (i, name) in ["Other", "Accepted"].into_iter().enumerate() {
+            let y = 30. * i as f32;
+            let widget = check.new_widget_auto(Rect::from_xywh(0., y, 20., 20.).unwrap());
+            page.add_widget_annotation(&mut check, widget.into());
+            let widget =
+                radio.new_widget_auto(Rect::from_xywh(40., y, 20., 20.).unwrap(), name.into());
+            page.add_widget_annotation(&mut radio, widget.into());
+        }
+        page.finish();
+        let mut group = FieldGroup::new("buttons".into());
+        group.push(check);
+        group.push(radio);
+        group.push(FormField::checkbox("local".into(), false).with_default_checked(Some(false)));
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults(
+            "buttons".into(),
+            FieldGroupDefaults::new()
+                .with_button_value(current.into())
+                .with_button_default_value(reset.into()),
+        );
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let buttons = object(&text, "buttons");
+        assert!(buttons.contains(&format!("/V /{current}")));
+        assert!(buttons.contains(&format!("/DV /{reset}")));
+        for name in ["check", "radio"] {
+            let leaf = object(&text, name);
+            assert!(!leaf.contains("/V ") && !leaf.contains("/DV "));
+        }
+        assert!(object(&text, "local").contains("/V /Off"));
+        assert!(object(&text, "local").contains("/DV /Off"));
+        assert_eq!(
+            text.matches(&format!("/AS /{current}")).count(),
+            if indexed { 2 } else { 3 }
+        );
+        assert_eq!(
+            text.matches("/AS /Off").count(),
+            if indexed { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn invalid_group_values() {
+    use krilla::form::Node;
+    let choice = || FieldGroupDefaults::new().with_choice_value(vec!["a".into()]);
+    let button = || FieldGroupDefaults::new().with_button_default_value("Missing".into());
+    let duplicate = ChoiceOption::new("a".into(), None);
+    for (field, defaults) in [
+        (Node::from(FormField::combobox("missing".into())), choice()),
+        (
+            FormField::listbox("ambiguous".into())
+                .with_options(vec![duplicate.clone(), duplicate])
+                .into(),
+            choice(),
+        ),
+        (
+            FormField::combobox("multiple".into())
+                .with_edit(true)
+                .into(),
+            FieldGroupDefaults::new().with_choice_value(vec!["a".into(), "b".into()]),
+        ),
+        (FormField::checkbox("unknown".into(), true).into(), button()),
+        (FormField::push_button("push".into()).into(), button()),
+        (
+            FormField::listbox("mixed".into()).into(),
+            choice().with_button_default_value("Off".into()),
+        ),
+    ] {
+        let mut doc = Document::new();
+        doc.start_page().finish();
+        let mut group = FieldGroup::new("root".into());
+        group.push(field);
+        doc.set_field_tree(FieldTree {
+            fields: vec![group.into()],
+        });
+        doc.set_field_group_defaults("root".into(), defaults);
+        assert!(matches!(
+            doc.finish(),
+            Err(KrillaError::InvalidChoice(_) | KrillaError::InvalidFieldDefaults(_))
+        ));
+    }
+}
