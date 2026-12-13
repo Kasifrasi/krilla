@@ -540,13 +540,18 @@ pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
         return Err("invalid URL scheme, body or control character");
     }
     let http = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
-    if let Some(authority) = rest.strip_prefix("//") {
-        let authority = authority.split(['/', '?', '#']).next().unwrap();
-        if (http && authority.is_empty()) || !authority.is_ascii() || authority.contains(' ') {
-            return Err("expected an ASCII URL authority");
+    let mut path_start = scheme.len() + 1;
+    if let Some(tail) = rest.strip_prefix("//") {
+        let authority = tail.split(['/', '?', '#']).next().unwrap();
+        if !valid_authority(authority, http) {
+            return Err("invalid URL authority");
         }
+        path_start += 2 + authority.len();
     } else if http {
         return Err("missing HTTP authority");
+    }
+    if rest.matches('#').count() > 1 {
+        return Err("multiple URL fragment delimiters");
     }
     let mut encoded = String::with_capacity(url.len());
     for (i, c) in url.bytes().enumerate() {
@@ -558,7 +563,8 @@ pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
         {
             return Err("invalid percent escape");
         }
-        if c.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&c) {
+        // Brackets delimit an IP literal only in the authority.
+        if i < path_start || url_char(c) || b":/?#@%".contains(&c) {
             encoded.push(c as char);
         } else {
             const HEX: &[u8] = b"0123456789ABCDEF";
@@ -568,6 +574,56 @@ pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
         }
     }
     Ok(encoded)
+}
+
+// RFC 3986 §§2.2–2.3, unreserved characters and sub-delimiters.
+fn url_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=".contains(&c)
+}
+
+// RFC 3986 §3.2. Percent escapes are checked once by encode_url for the
+// entire URI. International domain names must already be ASCII encoded.
+fn valid_authority(authority: &str, http: bool) -> bool {
+    let host_port = match authority.split_once('@') {
+        Some((user, rest))
+            if user
+                .bytes()
+                .all(|c| url_char(c) || matches!(c, b'%' | b':')) =>
+        {
+            rest
+        }
+        Some(_) => return false,
+        None => authority,
+    };
+    let (host, suffix) = if let Some(literal) = host_port.strip_prefix('[') {
+        let Some((ip, suffix)) = literal.split_once(']') else {
+            return false;
+        };
+        let future = ip
+            .strip_prefix(['v', 'V'])
+            .and_then(|s| s.split_once('.'))
+            .is_some_and(|(version, address)| {
+                !version.is_empty()
+                    && version.bytes().all(|c| c.is_ascii_hexdigit())
+                    && !address.is_empty()
+                    && address.bytes().all(|c| url_char(c) || c == b':')
+            });
+        if !future && ip.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        (ip, suffix)
+    } else {
+        let host = host_port.split(':').next().unwrap();
+        if !host.bytes().all(|c| url_char(c) || c == b'%') {
+            return false;
+        }
+        (host, &host_port[host.len()..])
+    };
+    (!http || !host.is_empty())
+        && (suffix.is_empty()
+            || suffix
+                .strip_prefix(':')
+                .is_some_and(|port| port.bytes().all(|c| c.is_ascii_digit())))
 }
 
 impl From<SubmitFormAction> for Action {

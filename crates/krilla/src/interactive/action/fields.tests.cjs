@@ -54,6 +54,22 @@ fields["row.list"].currentValueIndices = [1];
 run("multi");
 assert.deepEqual(fields["row.list"].currentValueIndices, [1]);
 
+// A reader can enumerate export values and indices in different orders.
+const options = [["a", "Alpha"], ["a", "Another"], ["z", "Zulu"]];
+function labels(indices, values) {
+  fields["row.list"] = {
+    numItems: options.length, currentValueIndices: indices, value: values,
+    getItemAt(i, exported) { return options[i][exported ? 0 : 1]; },
+  };
+  return run("labels").value;
+}
+assert.equal(labels([0, 2], ["z", "a"]), "Alpha | Zulu");
+assert.equal(labels([0, 1, 2], ["a", "z", "a"]), "Alpha | Another | Zulu");
+assert.equal(labels([0, 1], ["z", "a"]), "z | a");
+assert.equal(labels(1, "a"), "Another");
+assert.equal(labels(-1, "free"), "free");
+assert.equal(labels([], []), "");
+
 for (const [i, key] of [..."abcdefghijkl"].entries()) fields[key] = { value: (i + 1) * 10 };
 assert.equal(run("twelve").value, "780.00");
 fields.a.value = "30";

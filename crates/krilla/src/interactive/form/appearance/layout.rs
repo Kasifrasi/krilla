@@ -1,6 +1,5 @@
 //! Shared itemization for fitting, line breaking and drawing form text.
 use super::*;
-use crate::form::variable_text::needs_glyph;
 use crate::text::{cid::can_draw_fallback, KrillaGlyph};
 use skrifa::{charmap::Charmap, MetadataProvider};
 use std::ops::Range;
@@ -165,11 +164,7 @@ impl<'f> Layout<'f> {
         }
         self.fonts
             .iter()
-            .position(|(_, map)| {
-                grapheme
-                    .chars()
-                    .all(|ch| !needs_glyph(ch) || map.map(ch).is_some_and(|gid| gid.to_u32() != 0))
-            })
+            .position(|(_, map)| rich_text::covers(map, grapheme))
             .unwrap_or(0)
     }
 

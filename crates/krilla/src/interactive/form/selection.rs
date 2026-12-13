@@ -34,7 +34,8 @@ impl JavaScriptAction {
             ));
         }
         // Never pass -1 to getItemAt. Readers can use it for the last item.
-        // Match indices with the stored exports before using their labels.
+        // Compare export counts, since a reader can return values in a
+        // different order. Prefix keys to avoid Object prototype names.
         let mut action = Self::new(format!(
             r#"event.value = (function (f) {{
   if (!f || !f.numItems) return f && f.value != null ? String(f.value) : "";
@@ -42,14 +43,23 @@ impl JavaScriptAction {
   if (typeof selected === "number") selected = [selected];
   if (values == null) return "";
   if (typeof values !== "object") values = [values];
-  for (var i = 0; i < values.length; i++) {{
-    var index = selected && selected[i], value = String(values[i]);
-    if (typeof index === "number" && index >= 0 && index < f.numItems &&
-        String(f.getItemAt(index, true)) === value)
-      value = f.getItemAt(index, false);
-    labels.push(value);
+  var separator = {separator};
+  if (!selected || selected.length !== values.length) return values.join(separator);
+  var counts = {{}}, key, i;
+  for (i = 0; i < values.length; i++) {{
+    key = "$" + String(values[i]);
+    counts[key] = (counts[key] || 0) + 1;
   }}
-  return labels.join({separator});
+  for (i = 0; i < selected.length; i++) {{
+    var index = selected[i];
+    if (typeof index !== "number" || index % 1 !== 0 || index < 0 || index >= f.numItems)
+      return values.join(separator);
+    key = "$" + String(f.getItemAt(index, true));
+    if (!counts[key]) return values.join(separator);
+    counts[key]--;
+    labels.push(f.getItemAt(index, false));
+  }}
+  return labels.join(separator);
 }})(this.getField({field}));"#,
             field = literal(field),
             separator = literal(separator),

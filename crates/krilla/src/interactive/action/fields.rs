@@ -262,6 +262,7 @@ mod tests {
                 Js::set_field_visibility("row.code", Visibility::Hidden),
             ),
             ("single", Js::select_choice_indices("row.combo", &[0])),
+            ("labels", Js::calculate_choice_labels("row.list", " | ")),
             ("multi", Js::select_choice_indices("row.list", &[12, 2, 0])),
             ("missing", Js::calculate_missing_required(" • ")),
             ("sum", Js::calculate_amount_sum(&["a", "b"])),

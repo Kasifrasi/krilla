@@ -54,12 +54,23 @@ fn xhtml_is_versioned_and_escapes_text_only() {
         (PdfVersion::Pdf15, "2.0"),
         (PdfVersion::Pdf16, "2.2"),
         (PdfVersion::Pdf17, "2.4"),
+        (PdfVersion::Pdf20, "3.3"),
     ] {
-        let pdf = finish(version(v), rich("</p><script>&x;]]>"), false).unwrap();
+        let pdf = finish(
+            version(v),
+            rich("</p><script>&x;]]>"),
+            v == PdfVersion::Pdf20,
+        )
+        .unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/Ff 33554432"));
         assert!(text.contains("/V (</p><script>&x;]]>)"));
-        assert!(text.contains("/DS (text-align:left)"));
+        let alignment = if v == PdfVersion::Pdf20 {
+            "right"
+        } else {
+            "left"
+        };
+        assert!(text.contains(&format!("/DS (text-align:{alignment})")));
         let xml = text
             .split_once("/RV (")
             .unwrap()
@@ -68,7 +79,11 @@ fn xhtml_is_versioned_and_escapes_text_only() {
             .unwrap()
             .0;
         assert!(xml.contains(&format!("xfa:spec=\"{spec}\"")));
-        assert!(xml.contains("xfa:APIVersion=\"krilla:"));
+        if v == PdfVersion::Pdf20 {
+            assert!(!xml.contains("xfa:APIVersion"));
+        } else {
+            assert!(xml.contains("xfa:APIVersion=\"krilla:"));
+        }
         assert!(xml.contains("<p>&lt;/p&gt;&lt;script&gt;&amp;x;]]&gt;</p>"));
         assert!(!xml.contains("<script>"));
     }
@@ -376,12 +391,15 @@ fn rich_family_list_selects_the_first_face_covering_the_span() {
     let sans = Font::new(NOTO_SANS.clone(), 0).unwrap();
     let serif = Font::new(crate::LIBERTINUS_SERIF.clone(), 0).unwrap();
     assert!(value
-        .push_font_list_span("→", normal, std::slice::from_ref(&sans))
+        .push_font_list_span("A→", normal, std::slice::from_ref(&sans))
         .is_err());
+    // Only Noto Sans covers the tone bar. Only Libertinus covers the
+    // arrow and the combining mark, which must stay attached to its base.
+    let mixed = "A\u{02e5}→B\u{05b0}C";
     value
-        .push_font_list_span("→", normal, &[sans, serif])
+        .push_font_list_span(mixed, normal, &[sans, serif])
         .unwrap();
-    assert_eq!(value.plain_text(), "→");
+    assert_eq!(value.plain_text(), mixed);
     let field = FormField::text("notes".into()).with_rich_value(Some(value));
     let pdf = finish(settings_1(), field, true).unwrap();
     let text = String::from_utf8_lossy(&pdf);
@@ -390,12 +408,36 @@ fn rich_family_list_selects_the_first_face_covering_the_span() {
         .encode_utf16()
         .map(|unit| format!("{unit:04X}"))
         .collect();
-    assert!(
-        text.contains(&families),
-        "{}",
-        text.split_once("/RV ").unwrap().1.lines().next().unwrap()
-    );
+    assert_eq!(text.matches(&families).count(), 3);
     assert!(text.contains("LibertinusSerif-Regular"));
+    assert!(text.contains("NotoSans-Regular"));
+}
+
+#[test]
+fn pdf20_preserves_space_runs_in_styled_text_and_lists() {
+    let style = RichTextStyle::default().with_decoration(TextDecoration::Underline);
+    let mut value = RichText::new()
+        .with_span("A  B ", style)
+        .with_span(" C", RichTextStyle::default());
+    value
+        .push_list(krilla::form::rich_text::ListStyle::Ordered, &["D  &  E"])
+        .unwrap();
+    assert_eq!(value.plain_text(), "A  B  C\n1. D  &  E");
+    let field = FormField::text("notes".into())
+        .with_rich_value(Some(value))
+        .with_multiline(true);
+    let pdf = finish(version(PdfVersion::Pdf20), field, true).unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    let two = r#"<span style="xfa-spacerun:yes">&#160;&#160;</span>"#;
+    assert_eq!(data.matches(two).count(), 3);
+    assert_eq!(
+        data.matches(r#"<span style="xfa-spacerun:yes">&#160;</span>"#)
+            .count(),
+        2
+    );
+    assert!(data.contains(&format!("<li>D{two}&amp;{two}E</li>")));
+    let pdf = finish(version(PdfVersion::Pdf17), rich("A  B"), false).unwrap();
+    assert!(!String::from_utf8_lossy(&pdf).contains("xfa-spacerun"));
 }
 
 #[test]

@@ -202,7 +202,8 @@ impl SignatureSeed {
     /// the signing application, and the raw digest bytes. The table refers to
     /// signature subfilters for the spelling of algorithm names. Krilla writes
     /// the supplied name without inferring one from the signing preferences.
-    /// It neither computes nor verifies the digest.
+    /// Krilla checks byte lengths for the PDF digest names it recognizes.
+    /// The caller must compute the digest over the correct policy data.
     pub fn with_hashed_signature_policy(
         mut self,
         oid: String,
@@ -513,8 +514,17 @@ impl CertificateSeed {
                 if !valid_name(algorithm) || algorithm.trim().is_empty() {
                     return Err(InvalidWidget("invalid signature policy hash algorithm"));
                 }
-                if digest.is_empty() {
-                    return Err(InvalidWidget("empty signature policy hash"));
+                // Table 238 permits a precomputed policy digest. Preserve
+                // application-defined names without guessing their size.
+                let valid_length = match algorithm.as_str() {
+                    "SHA1" | "RIPEMD160" => digest.len() == 20,
+                    "SHA256" => digest.len() == 32,
+                    "SHA384" => digest.len() == 48,
+                    "SHA512" => digest.len() == 64,
+                    _ => !digest.is_empty(),
+                };
+                if !valid_length {
+                    return Err(InvalidWidget("invalid signature policy hash length"));
                 }
             }
             let commitments = &policy.commitment_types;

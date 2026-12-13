@@ -259,6 +259,15 @@ impl AcroForm {
                             }
                         }
                     }
+                    // ISO 32000-2 §12.7.5.5 limits the entire field across
+                    // all pages, independently of the chosen widget layout.
+                    Node::Leaf(FieldKind::Signature(field))
+                        if version >= PdfVersion::Pdf20 && field.annotations.len() > 1 =>
+                    {
+                        return Err(KrillaError::InvalidWidget(
+                            "PDF 2.0 signature fields allow at most one widget",
+                        ));
+                    }
                     Node::Leaf(FieldKind::Radio(field))
                         if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
                             && version < PdfVersion::Pdf15 =>

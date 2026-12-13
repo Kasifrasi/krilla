@@ -27,7 +27,7 @@ use super::*;
 use crate::color::rgb;
 use crate::error::KrillaError::InvalidTextAppearance;
 use crate::text::Font;
-use skrifa::{attribute::Style, raw::types::NameId, MetadataProvider};
+use skrifa::{attribute::Style, charmap::Charmap, raw::types::NameId, MetadataProvider};
 use std::fmt::Write;
 use tiny_skia_path::FiniteF32;
 use unicode_segmentation::UnicodeSegmentation;
@@ -186,7 +186,7 @@ pub(super) struct Span {
     pub(super) kind: SpanKind,
     pub(super) style: RichTextStyle,
     pub(super) font: Option<Font>,
-    families: Option<Box<[String]>>,
+    families: Option<Arc<[String]>>,
 }
 
 impl Span {
@@ -230,9 +230,8 @@ impl RichText {
     }
 
     /// Append a span with an ordered font-family list (ISO 32000-1, Table 225).
-    /// The first face covering the entire span supplies the initial artwork
-    /// and the weight, width and slant. All family names are preserved for
-    /// the reader. Split the span to use different faces for different scripts.
+    /// Each grapheme uses the first face covering the entire cluster for
+    /// drawing and style metrics. Keep every family name in the rich value.
     /// Fails without modifying the value on invalid names or missing coverage.
     pub fn push_font_list_span(
         &mut self,
@@ -240,16 +239,36 @@ impl RichText {
         style: RichTextStyle,
         fonts: &[Font],
     ) -> KrillaResult<()> {
+        if fonts.is_empty() {
+            return Err(InvalidTextAppearance("empty rich text font list"));
+        }
         let names = fonts
             .iter()
             .map(family)
-            .collect::<Option<Box<[_]>>>()
+            .collect::<Option<Arc<[_]>>>()
             .ok_or(InvalidTextAppearance("invalid rich text font family"))?;
-        let chosen = fonts
-            .iter()
-            .find(|font| covers(font, text))
-            .ok_or(InvalidTextAppearance("no rich text font covers the span"))?;
-        self.append(text, style, Some(chosen.clone()), Some(names));
+        let maps: Vec<_> = fonts.iter().map(|font| font.font_ref().charmap()).collect();
+        // Resolve all clusters before appending anything, including a possible
+        // paragraph separator after a list. Coalesce adjacent equal faces.
+        let mut runs = Vec::new();
+        for (start, cluster) in text.grapheme_indices(true) {
+            let face = maps
+                .iter()
+                .position(|map| covers(map, cluster))
+                .ok_or(InvalidTextAppearance("no rich text font covers a grapheme"))?;
+            if !matches!(runs.last(), Some((_, last)) if *last == face) {
+                runs.push((start, face));
+            }
+        }
+        for (i, &(start, face)) in runs.iter().enumerate() {
+            let end = runs.get(i + 1).map_or(text.len(), |r| r.0);
+            self.append(
+                &text[start..end],
+                style,
+                Some(fonts[face].clone()),
+                Some(names.clone()),
+            );
+        }
         Ok(())
     }
 
@@ -258,7 +277,7 @@ impl RichText {
         text: &str,
         style: RichTextStyle,
         font: Option<Font>,
-        families: Option<Box<[String]>>,
+        families: Option<Arc<[String]>>,
     ) {
         if text.is_empty() {
             return;
@@ -443,7 +462,7 @@ impl FormField<kind::Text> {
                 if family(font).is_none() {
                     return Err(InvalidTextAppearance("invalid rich text font family"));
                 }
-                if !covers(font, part) {
+                if !covers(&font.font_ref().charmap(), part) {
                     return Err(InvalidTextAppearance(
                         "rich text font lacks a required glyph",
                     ));
@@ -463,16 +482,15 @@ pub(super) fn default_style(alignment: TextAlignment) -> &'static str {
     }
 }
 
-// Font names are untrusted metadata. Use a quoted CSS string with a restricted
-// alphabet, so neither the CSS string nor the XML attribute can be escaped.
-fn covers(font: &Font, text: &str) -> bool {
-    let map = font.font_ref().charmap();
+pub(super) fn covers(map: &Charmap<'_>, text: &str) -> bool {
     text.chars().all(|c| {
         let c = if c == '\t' { ' ' } else { c };
         !variable_text::needs_glyph(c) || map.map(c).is_some_and(|g| g.to_u32() != 0)
     })
 }
 
+// Font names are untrusted metadata. Use a quoted CSS string with a restricted
+// alphabet, so neither the CSS string nor the XML attribute can be escaped.
 fn family(font: &Font) -> Option<String> {
     [NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME]
         .into_iter()
@@ -577,18 +595,27 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
         PdfVersion::Pdf14 => unreachable!("checked in field preflight"),
         PdfVersion::Pdf15 => "2.0",
         PdfVersion::Pdf16 => "2.2",
-        PdfVersion::Pdf20 if spans.iter().any(Span::needs_xfa_33) => "3.3",
-        PdfVersion::Pdf17 | PdfVersion::Pdf20 => "2.4",
+        PdfVersion::Pdf17 => "2.4",
+        PdfVersion::Pdf20 => "3.3",
     };
-    let api = concat!(
-        env!("CARGO_PKG_VERSION_MAJOR"),
-        ".",
-        env!("CARGO_PKG_VERSION_MINOR"),
-        ".",
-        env!("CARGO_PKG_VERSION_PATCH")
-    );
+    // ISO 32000-1 Table 224 requires a product prefix. XFA 3.3 (PDF
+    // 2.0 Table 228) permits omission and treats numeric versions as
+    // compatibility hints. Krilla's package version is not an XFA level.
+    let api = if version == PdfVersion::Pdf20 {
+        ""
+    } else {
+        concat!(
+            r#" xfa:APIVersion="krilla:"#,
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_MINOR"),
+            ".",
+            env!("CARGO_PKG_VERSION_PATCH"),
+            '"'
+        )
+    };
     let mut out = format!(
-        r#"<body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html" xfa:APIVersion="krilla:{api}" xfa:spec="{spec}">"#
+        r#"<body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html"{api} xfa:spec="{spec}">"#
     );
     let mut start = 0;
     let mut in_paragraph = false;
@@ -617,7 +644,7 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
                     // Strip only the marker inserted by push_list.
                     let (_, content) = item.split_once(' ').unwrap();
                     out.push_str("<li>");
-                    escape(&mut out, content);
+                    escape(&mut out, content, true);
                     out.push_str("</li>");
                 }
                 write!(out, "</{tag}>").unwrap();
@@ -672,7 +699,7 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
             if !css.is_empty() {
                 write!(out, r#"<span style="{css}">"#).unwrap();
             }
-            escape(&mut out, part);
+            escape(&mut out, part, version == PdfVersion::Pdf20);
             if !css.is_empty() {
                 out.push_str("</span>");
             }
@@ -685,9 +712,27 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
     out
 }
 
-fn escape(out: &mut String, part: &str) {
-    for c in part.chars() {
+// XFA 3.3, chapter 27. Protect runs and boundary spaces (including
+// runs split by a style change). Leave genuine nonbreaking spaces alone.
+fn escape(out: &mut String, part: &str, preserve: bool) {
+    let mut chars = part.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
         match c {
+            ' ' if preserve => {
+                let mut end = i + 1;
+                while chars.next_if(|&(_, ch)| ch == ' ').is_some() {
+                    end += 1;
+                }
+                if end - i > 1 || i == 0 || end == part.len() {
+                    out.push_str(r#"<span style="xfa-spacerun:yes">"#);
+                    for _ in i..end {
+                        out.push_str("&#160;");
+                    }
+                    out.push_str("</span>");
+                } else {
+                    out.push(' ');
+                }
+            }
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
