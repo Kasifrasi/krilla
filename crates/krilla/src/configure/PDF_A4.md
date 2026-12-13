@@ -128,7 +128,7 @@ See `README.md` for the meaning of each color.
 - Widgets carry normal appearances. Rollover and down streams trigger AnnotationHasConditionalAppearance. 🟢
 
 ### 6.3.4 Display of annotation contents
-- Widget appearances are supplied by the caller or generated for single-line text. 🟢
+- Callers supply widget appearances or use the automatic drawing helpers for text, choices, buttons and unsigned signature fields. 🟢
 
 ## 6.4 Interactive forms
 

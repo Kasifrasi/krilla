@@ -100,10 +100,10 @@ See `README.md` for the meaning of each color.
 - krilla does not support digital signatures. 🔵
 
 # 7.14 Non-interactive forms
-- krilla does not support forms. 🔵
+- krilla does not emit PrintField attributes for static form content. 🔵
 
 # 7.15 XFA
-- krilla does not support forms. 🔵
+- krilla does not emit XFA packets. 🔵
 
 # 7.16 Security
 - krilla does not support encryption. 🔵
@@ -152,7 +152,7 @@ See `README.md` for the meaning of each color.
 - krilla does not support printer mark annotations. 🔵
 
 # 7.19 Actions
-- krilla does not support adding (JavaScript) scripts. 🔵
+- Krilla can emit JavaScript. Check the accessibility of the resulting interaction manually, including keyboard use and alternatives to scripted behavior. 🟣
 
 # 7.20 XObjects
 - krilla never creates reference XObjects. 🔵
