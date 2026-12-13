@@ -187,7 +187,10 @@ fn signature_hint_depends_on_fields_even_without_widgets() {
     }
 }
 
-use krilla::form::seed::{SignatureDigest as Digest, SignatureEncoding as Encoding, SignatureSeed};
+use krilla::form::seed::{
+    DocumentLock, SeedVersion, SignatureDigest as Digest, SignatureEncoding as Encoding,
+    SignatureSeed, SignatureType,
+};
 
 #[test]
 fn seed_constraints_do_not_require_a_lock_or_a_signature() {
@@ -223,6 +226,112 @@ fn seed_constraints_do_not_require_a_lock_or_a_signature() {
 }
 
 #[test]
+fn signing_preferences_follow_pdf_versions() {
+    let build = |version, seed| {
+        let settings = SerializeSettings {
+            configuration: ConfigurationBuilder::new()
+                .with_version(version)
+                .finish()
+                .unwrap(),
+            ..crate::settings_1()
+        };
+        example(
+            settings,
+            WidgetLayout::Separate,
+            signature().without_lock().with_seed(Some(seed)),
+        )
+    };
+    let advisory = SignatureSeed::new()
+        .with_handler("Example.Handler".into(), false)
+        .with_parser_version(SeedVersion::Pdf15, false)
+        .with_encodings(vec![Encoding::Pkcs7], false);
+    let pdf = build(PdfVersion::Pdf15, advisory.clone()).unwrap();
+    let data = unsigned(&pdf);
+    let seed = data
+        .split_once("/Type /SV\n")
+        .unwrap()
+        .1
+        .split_once("endobj")
+        .unwrap()
+        .0;
+    assert!(seed.contains("/Filter /Example.Handler") && seed.contains("/V 1\n"));
+    assert!(!seed.contains("/Ff "));
+    let timestamp = advisory
+        .with_timestamp("https://example.org/tsa".into(), true)
+        .with_signature_type(SignatureType::Certification(
+            SignaturePermissions::FillAndSign,
+        ))
+        .with_legal_attestations(vec!["Confirmed".into()], false);
+    assert!(matches!(
+        build(PdfVersion::Pdf15, timestamp.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = build(PdfVersion::Pdf16, timestamp.clone()).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/MDP <<") && data.contains("/P 2\n"));
+    assert!(data.contains("/TimeStamp <<") && data.contains("/URL (https://example.org/tsa)"));
+    assert!(data.contains("/Ff 1\n") && data.contains("/LegalAttestation [(Confirmed)]"));
+    let required = timestamp
+        .with_handler("Example.Handler".into(), true)
+        .with_parser_version(SeedVersion::Pdf17, true)
+        .with_legal_attestations(vec!["Confirmed".into()], true)
+        .with_revocation_info(true, true);
+    assert!(matches!(
+        build(PdfVersion::Pdf16, required.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = build(PdfVersion::Pdf17, required.clone()).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/AddRevInfo true") && data.contains("/Ff 53\n"));
+    let lock = required
+        .with_parser_version(SeedVersion::Pdf20, true)
+        .with_document_lock(DocumentLock::Lock, true)
+        .with_appearance_filter("Initials".into(), true);
+    assert!(matches!(
+        build(PdfVersion::Pdf17, lock.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = build(PdfVersion::Pdf20, lock).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/V 3\n") && data.contains("/Ff 437\n"));
+    assert!(data.contains("/LockDocument /true") && data.contains("/AppearanceFilter (Initials)"));
+    assert!(!data.contains("/Lock "));
+}
+
+#[test]
+fn certificate_preferences_are_independent_of_signing_preferences() {
+    // Opaque test bytes exercise binary output without embedding real credentials.
+    let seed = SignatureSeed::new()
+        .with_subject_certificates(vec![vec![0x30, 3, 4, 1, 0x82]], true)
+        .with_issuer_certificates(vec![vec![0x30, 3, 4, 1, 0x83]], false)
+        .with_certificate_policies(vec!["1.2.3.4".into()], true)
+        .with_subject_names(vec![[("CN".into(), "Example".into())].into()], true)
+        .with_certificate_url(
+            "https://example.org/enroll".into(),
+            Some("Example.Enroll".into()),
+            true,
+        )
+        .with_reasons(vec!["Reviewed".into()], true);
+    let field = signature().without_lock().with_seed(Some(seed));
+    let pdf = example(crate::settings_1(), WidgetLayout::Separate, field).unwrap();
+    let data = unsigned(&pdf);
+    let cert = data.split_once("/Type /SVCert").unwrap().1;
+    for entry in [
+        "/Ff 77\n",
+        "/Subject [<3003040182>]",
+        "/Issuer [<3003040183>]",
+        "/OID [(1.2.3.4)]",
+        "/SubjectDN [",
+        "/CN (Example)",
+        "/URL (https://example.org/enroll)",
+        "/URLType /Example.Enroll",
+    ] {
+        assert!(cert.contains(entry), "{entry} missing in {cert}");
+    }
+    assert!(data.contains("/Ff 8\n"));
+}
+
+#[test]
 fn invalid_and_unavailable_seed_constraints_are_rejected() {
     let bad = |settings, seed| {
         let field = signature().with_seed(Some(seed));
@@ -241,6 +350,22 @@ fn invalid_and_unavailable_seed_constraints_are_rejected() {
     );
     for seed in [
         SignatureSeed::new(),
+        SignatureSeed::new().with_handler("bad\0name".into(), true),
+        SignatureSeed::new().with_timestamp("https://invalid host/tsa".into(), true),
+        SignatureSeed::new().with_timestamp("https://example.org/ä".into(), false),
+        SignatureSeed::new().with_legal_attestations(vec![], false),
+        SignatureSeed::new().with_appearance_filter(String::new(), false),
+        SignatureSeed::new()
+            .with_encodings(vec![Encoding::Cades], true)
+            .with_revocation_info(true, true),
+        SignatureSeed::new().with_subject_certificates(vec![vec![]], true),
+        SignatureSeed::new().with_certificate_policies(vec!["1.2.3".into()], true),
+        SignatureSeed::new()
+            .with_issuer_certificates(vec![vec![1]], true)
+            .with_certificate_policies(vec!["1.40.2".into()], true),
+        SignatureSeed::new()
+            .with_subject_names(vec![[("bad name".into(), "Example".into())].into()], false),
+        SignatureSeed::new().with_certificate_url("https://example.org/enroll".into(), None, true),
         SignatureSeed::new().with_digests(vec![], true),
         SignatureSeed::new().with_encodings(vec![], false),
         SignatureSeed::new().with_reasons(vec![".".into(), "yes".into()], true),
