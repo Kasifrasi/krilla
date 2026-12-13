@@ -264,3 +264,36 @@ export reproduced the discrepancy. The original export had 13 matching EUR
 appearances. Check saved copies with [VerifyRepeatedChoice](README.md#repeated-choice-fields-after-editing).
 This is a reader interoperability limitation. Recompute amounts from the raw
 inputs before processing a returned form.
+
+### Krilla-only regression pass (2026-12-13)
+
+The field tree now rejects empty, dotted and duplicate sibling names at
+document finish. A group shares its namespace with terminal fields.
+An explicit calculation order keeps the previous InvalidCalculationOrder
+diagnostic. Other invalid names produce InvalidFieldName with the field
+path. This additional public KrillaError variant can affect exhaustive
+matches. Register manual widgets through Page::add_widget_annotation and
+include their fields in the same document. Missing links now report
+InvalidWidget. A field without a widget remains valid.
+
+With Rust 1.100.1 on Linux the workspace passed 407 tests including doctests.
+The optimized form suite passed 65 tests. The standalone manual_forms suite
+passed four cases with default features disabled. Both reduced and all-feature
+cargo checks passed. The automatic sizing algorithm is unchanged. PDFBox
+3.0.8 regenerated the four styled_auto sizes within the fixture's 0.1 pt
+tolerance. The largest difference was about 0.094 pt on the narrower code
+widget. The action verifier passed 12 generated PDFs and the button snapshot.
+veraPDF 1.31.40 confirmed 65 positive files and identified both negative controls.
+
+The direct funds_request test has two calculations. Firefox 153 saved a change
+from 25.20 to 25.21 and showed 125.31 and 110.01 in a fresh process with
+scripting disabled. PDFBox independently read all three updated values and
+the corresponding normal appearance text from the saved copy. PDF.js
+5.6.205 passed both sandbox fixtures in Chromium 158. Chromium 143 lacked
+Map.getOrInsertComputed, so that version could not run the sandbox check.
+
+Next, build a standalone fixture with 12 line calculations and a final sum,
+plus one editable currency field with 13 widgets across two pages. Exercise
+edits at both ends and a custom value outside the list. Compare each saved
+appearance with the field value. Check Acrobat Reader and Edge separately
+and keep manual printing and accessibility checks open.

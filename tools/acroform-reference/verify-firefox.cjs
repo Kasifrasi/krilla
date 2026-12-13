@@ -6,11 +6,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-async function main() {
+async function withViewer(scripting, check) {
   const browser = await firefox.launch({
-    firefoxUserPrefs: { "pdfjs.disabled": false, "pdfjs.enableScripting": true },
+    firefoxUserPrefs: { "pdfjs.disabled": false, "pdfjs.enableScripting": scripting },
   });
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "krilla-firefox-"));
   try {
     async function open(file) {
       const page = await browser.newPage();
@@ -19,6 +18,15 @@ async function main() {
       await page.locator(".annotationLayer [name]").first().waitFor();
       return page;
     }
+    await check(open);
+    console.log("Firefox", browser.version(), scripting ? "edit and save OK" : "reopen without scripts OK");
+  } finally {
+    await browser.close();
+  }
+}
+
+async function editAndSave(file) {
+  await withViewer(true, async (open) => {
     const fixture = (name) => open("store/snapshots/" + name + ".pdf");
     const special = await fixture("auto_comb_password");
     for (let i = 0; i < 3; i++) {
@@ -67,18 +75,42 @@ async function main() {
     // Exercise Firefox's PDF.js save path without a platform file dialog.
     const bytes = await page.evaluate(async () =>
       Array.from(await window.PDFViewerApplication.pdfDocument.saveDocument()));
-    const file = path.join(dir, "saved.pdf");
-    await fs.writeFile(file, Buffer.from(bytes));
+    await fs.writeFile(file, Buffer.from(bytes), { flag: "wx" });
+  });
+}
+
+async function verifySaved(file) {
+  // A fresh browser with scripts disabled prevents the document's OpenAction
+  // from recalculating the totals and masking missing or stale saved values.
+  await withViewer(false, async (open) => {
     const saved = await open(file);
+    const fields = await saved.evaluate(() =>
+      window.PDFViewerApplication.pdfDocument.getFieldObjects());
     for (const [name, value] of Object.entries({
       cost2: "25.21", request: "110.01", total: "125.31",
     })) {
-      assert.equal(await saved.locator('input[name="' + name + '"]').inputValue(), value);
+      assert.equal(fields[name][0].value, value, name + " stored value");
+      assert.equal(await saved.locator('input[name="' + name + '"]').inputValue(),
+        value, name + " displayed value");
     }
-    console.log("Verified form controls and save/reopen in Firefox", browser.version());
+  });
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length && args[0] !== "--keep-saved")) {
+    throw new Error("Usage: node tools/acroform-reference/verify-firefox.cjs [--keep-saved]");
+  }
+  const keep = args[0] === "--keep-saved";
+  const base = keep ? path.resolve("store") : os.tmpdir();
+  const dir = await fs.mkdtemp(path.join(base, "krilla-firefox-"));
+  const file = path.join(dir, "funds_request.saved.pdf");
+  try {
+    await editAndSave(file);
+    if (keep) console.log("Saved copy for independent checks:", file);
+    await verifySaved(file);
   } finally {
-    await browser.close();
-    await fs.rm(dir, { recursive: true, force: true });
+    if (!keep) await fs.rm(dir, { recursive: true, force: true });
   }
 }
 

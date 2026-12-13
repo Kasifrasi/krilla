@@ -38,6 +38,35 @@ value and the manual stream retains its own text. It also checks decoded
 Unicode and CRLF in the format script. The [profile checks](IMPLEMENTATION_PLAN.md)
 use the same generated PDFs.
 
+## Field and widget action ownership
+
+The button snapshot is already checked in. For the other inputs, run
+`STORE=1 cargo test --locked -p tests form::actions::` or use the workspace
+run above. Pass the original filenames so the verifier selects the right fixture.
+
+```sh
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyActionOwners.java \
+  refs/snapshots/forms_button_actions.txt \
+  store/snapshots/actions*.pdf store/snapshots/trigger_*.pdf \
+  store/snapshots/widget_events.pdf store/snapshots/nested_actions.pdf
+```
+
+The check walks PDFBox's raw COS dictionaries and follows the original indirect
+references. It verifies the exact /AA keys on merged fields and separate widgets,
+including a widget whose events were cleared. Two pages in the nested fixture
+have distinct focus actions. Both widgets belong to `first.sum`, while
+`second.sum` has no widget and must still come first in /CO. No scripts run.
+
+## Manual appearances without default features
+
+The workspace test package enables simple-text. Exercise Krilla separately
+to cover manual appearance streams, both widget layouts, calculation order,
+and broken links between the field tree and pages.
+
+```sh
+cargo test --locked -p krilla --no-default-features --test manual_forms
+```
+
 ## Automatic text widget regression
 
 After running `cargo test -p tests form::`, check the two-page Krilla snapshot
@@ -171,8 +200,11 @@ NODE_PATH="$deps/node_modules" node tools/acroform-reference/verify-firefox.cjs
 The test drives the built-in Firefox viewer. It checks multiline text,
 checkboxes, radio buttons, combo and list selections, then edits a cost
 and waits for the calculated results. It saves through the viewer's internal
-PDF.js API and checks all three values in a new tab. The native save dialog
-and print preview still need manual testing.
+PDF.js API and checks the stored and displayed values in a fresh Firefox
+process with PDF scripting disabled. Pass `--keep-saved` to retain the edited
+copy in a unique directory under `store/` for independent checks. Copy it
+elsewhere before running the Rust tests with STORE enabled again. The native
+save dialog and print preview still need manual testing.
 
 ### Large scripts
 
