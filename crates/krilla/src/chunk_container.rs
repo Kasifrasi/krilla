@@ -6,7 +6,8 @@ use xmp_writer::{RenditionClass, Settings, XmpWriter};
 use crate::action::JavaScriptAction;
 use crate::configure::{PdfVersion, ValidationError};
 use crate::document::{
-    name_tree_key, DocumentEvent, DocumentRequirement, RequirementHandler, RequirementOptions,
+    name_tree_key, DocumentEvent, DocumentRequirement, RequirementExtension, RequirementHandler,
+    RequirementOptions,
 };
 use crate::error::{KrillaError, KrillaResult};
 use crate::interchange::metadata::Metadata;
@@ -23,7 +24,8 @@ pub(crate) struct ChunkContainer {
     pub(crate) page_templates: BTreeMap<Vec<u8>, Ref>,
     pub(crate) document_scripts: BTreeMap<Vec<u8>, JavaScriptAction>,
     pub(crate) open_action: Option<JavaScriptAction>,
-    pub(crate) requirements: BTreeMap<DocumentRequirement, RequirementOptions>,
+    pub(crate) requirements:
+        BTreeMap<DocumentRequirement, (RequirementOptions, Vec<RequirementExtension>)>,
     pub(crate) document_actions: BTreeMap<DocumentEvent, JavaScriptAction>,
     pub(crate) streams: StreamChunks,
     pub(crate) mixed: MixedChunks,
@@ -253,7 +255,7 @@ impl ChunkContainer {
             let id = remapped_ref.bump();
             let mut array = pdf.indirect(id).array();
             let output_version = sc.serialize_settings().pdf_version();
-            for (requirement, options) in self.requirements {
+            for (requirement, (options, extensions)) in self.requirements {
                 let (version, name) = match requirement {
                     DocumentRequirement::EnableJavaScripts => {
                         (PdfVersion::Pdf17, Name(b"EnableJavaScripts"))
@@ -266,7 +268,9 @@ impl ChunkContainer {
                     return Err(KrillaError::UnsupportedRequirement(requirement));
                 }
                 // ISO 32000-1, 12.10.1 explicitly forbids RH in PDF 1.7.
-                if output_version < PdfVersion::Pdf20 && options != RequirementOptions::default() {
+                if output_version < PdfVersion::Pdf20
+                    && (options != RequirementOptions::default() || !extensions.is_empty())
+                {
                     return Err(KrillaError::InvalidRequirement(
                         "version, penalty and handlers require PDF 2.0",
                     ));
@@ -274,7 +278,9 @@ impl ChunkContainer {
                 let mut dict = array.push().dict();
                 dict.pair(Name(b"Type"), Name(b"Requirement"))
                     .pair(Name(b"S"), name);
-                if let Some(version) = options.version {
+                if !extensions.is_empty() {
+                    RequirementExtension::write_all(&extensions, dict.insert(Name(b"V")).dict())?;
+                } else if let Some(version) = options.version {
                     let name = match version {
                         PdfVersion::Pdf14 => Name(b"1.4"),
                         PdfVersion::Pdf15 => Name(b"1.5"),

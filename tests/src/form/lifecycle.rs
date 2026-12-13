@@ -380,3 +380,103 @@ fn requirement_options_and_handlers() {
             .1;
     }
 }
+
+#[test]
+fn requirement_extension_versions() {
+    use krilla::{
+        error::KrillaError, DocumentRequirement::*, RequirementExtension, RequirementOptions,
+    };
+
+    let build = |settings| {
+        let mut doc = Document::new_with(settings);
+        doc.start_page().finish();
+        doc
+    };
+    let ext = RequirementExtension {
+        prefix: "ISO_".into(),
+        base_version: PdfVersion::Pdf20,
+        level: 32001,
+        url: "https://www.iso.org/standard/45874.html".into(),
+        revision: Some(":2022".into()),
+    };
+    let second = RequirementExtension {
+        level: 32002,
+        url: "https://www.iso.org/standard/45875.html".into(),
+        ..ext.clone()
+    };
+    let example = RequirementExtension {
+        prefix: "ADBE".into(),
+        base_version: PdfVersion::Pdf17,
+        level: 3,
+        url: "https://example.org/Level 3".into(),
+        revision: None,
+    };
+    let mut doc = build(crate::settings_25());
+    let options = RequirementOptions {
+        version: Some(PdfVersion::Pdf17),
+        penalty: Some(50),
+        ..Default::default()
+    };
+    doc.set_requirement_options(AcroFormInteract, options.clone());
+    doc.set_requirement_extensions(AcroFormInteract, vec![ext.clone(), example.clone(), second]);
+    doc.set_requirement_extensions(EnableJavaScripts, vec![example]);
+    doc.set_requirement(EnableJavaScripts, true);
+    let pdf = doc.finish().unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("requirement_extensions", &pdf);
+    }
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/V <<").count(), 2);
+    assert_eq!(text.matches("/Type /Extensions").count(), 2);
+    assert_eq!(text.matches("/Type /DeveloperExtensions").count(), 4);
+    assert!(!text.contains("/V /") && !text.contains("/Extensions <<"));
+    let mut rest = text.as_ref();
+    for token in [
+        "/S /EnableJavaScripts",
+        "/ADBE <<",
+        "/BaseVersion /1.7",
+        "/URL (https://example.org/Level%203)",
+        "/S /AcroFormInteract",
+        "/ADBE <<",
+        "/ISO_ [",
+        "/BaseVersion /2.0",
+        "/ExtensionLevel 32001",
+        "/ExtensionRevision (:2022)",
+        "/ExtensionLevel 32002",
+        "/Penalty 50",
+    ] {
+        rest = rest
+            .split_once(token)
+            .unwrap_or_else(|| panic!("missing {token}"))
+            .1;
+    }
+
+    let mut reserved = ext.clone();
+    reserved.prefix = "Type".into();
+    let mut outdated = ext.clone();
+    outdated.base_version = PdfVersion::Pdf16;
+    let mut missing_url = ext.clone();
+    missing_url.url.clear();
+    for (settings, list) in [
+        (settings_1(), vec![ext.clone()]),
+        (crate::settings_25(), vec![ext.clone(), ext.clone()]),
+        (crate::settings_25(), vec![reserved]),
+        (crate::settings_25(), vec![outdated]),
+        (crate::settings_25(), vec![missing_url]),
+    ] {
+        let mut doc = build(settings);
+        doc.set_requirement_extensions(EnableJavaScripts, list);
+        assert!(matches!(
+            doc.finish(),
+            Err(KrillaError::InvalidRequirement(_))
+        ));
+    }
+    let mut doc = build(crate::settings_25());
+    doc.set_requirement_extensions(EnableJavaScripts, vec![ext.clone()]);
+    doc.set_requirement_extensions(AcroFormInteract, vec![ext]);
+    doc.set_requirement_extensions(EnableJavaScripts, vec![]);
+    doc.set_requirement_options(AcroFormInteract, options);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("/Extensions") && text.matches("/V /1.7").count() == 1);
+}

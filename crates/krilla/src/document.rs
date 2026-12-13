@@ -47,6 +47,9 @@ pub enum DocumentEvent {
     AfterPrint,
 }
 
+mod extensions;
+pub use extensions::RequirementExtension;
+
 /// Reader capabilities that can be declared with [`Document::set_requirement`].
 /// See ISO 32000-1, section 12.10 and ISO 32000-2, section 12.11.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -62,7 +65,8 @@ pub enum DocumentRequirement {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequirementOptions {
     /// PDF version for this capability (`/V`, name form). This does not
-    /// change the version of the output file.
+    /// change the version of the output file. For the dictionary form, call
+    /// [`Document::set_requirement_extensions`] after setting these options.
     pub version: Option<PdfVersion>,
     /// Penalty when this capability is unavailable, from 0 to 100 (default 100).
     pub penalty: Option<u8>,
@@ -289,7 +293,8 @@ impl Document {
         }
     }
 
-    /// Declare a capability and replace its options. Calling
+    /// Declare a capability and replace its options, clearing any previous
+    /// [extension requirements](Self::set_requirement_extensions). Calling
     /// [`Self::set_requirement`] with `true` preserves these options.
     ///
     /// At export, non-default options require PDF 2.0, penalties must be
@@ -301,7 +306,7 @@ impl Document {
     ) {
         self.chunk_container
             .requirements
-            .insert(requirement, options);
+            .insert(requirement, (options, Vec::new()));
     }
 
     /// Set the interactive form's field tree of the document.
