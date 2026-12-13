@@ -14,13 +14,15 @@ a document using krilla.
 
 The following example shows some of the features of krilla in action.
 
-The example creates a PDF file with two pages. On the first page,
-we add two small pieces of text, and on the second page we draw a triangle
-with a gradient fill.
+The example uses the default `simple-text` feature to create a two-page PDF.
+On the first page, we add two small pieces of text, and on the second page
+we draw a triangle with a gradient fill.
 
 For more examples, feel free to take a look at the [examples] directory of the GitHub repository.
 
 ```
+# #[cfg(feature = "simple-text")]
+# {
 use std::path::{self, PathBuf};
 
 use krilla::color::rgb;
@@ -133,6 +135,7 @@ eprintln!("Saved PDF to '{}'", path.display());
 
 // Write the PDF to a file.
 std::fs::write(path, &pdf).unwrap();
+# }
 ```
 
 # Minimum Supported Rust Version (MSRV)
