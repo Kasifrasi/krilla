@@ -4,6 +4,15 @@ use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 
 /// Naively shape some text with a single font.
 pub(crate) fn naive_shape(text: &str, font: Font, direction: TextDirection) -> Vec<KrillaGlyph> {
+    shape_with_features(text, font, direction, &[])
+}
+
+pub(crate) fn shape_with_features(
+    text: &str,
+    font: Font,
+    direction: TextDirection,
+    features: &[harfrust::Feature],
+) -> Vec<KrillaGlyph> {
     let mut buffer = Buffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
@@ -19,8 +28,12 @@ pub(crate) fn naive_shape(text: &str, font: Font, direction: TextDirection) -> V
     let dir = buffer.direction();
 
     let shaper_font = ShaperFont::new(font.shaping_font());
-    harfrust::shape(&shaper_font, &mut buffer, ShapeOptions::default())
-        .expect("fresh buffer with a direction and the OpenType shaper never fails");
+    harfrust::shape(
+        &shaper_font,
+        &mut buffer,
+        ShapeOptions::default().features(features),
+    )
+    .expect("fresh buffer with a direction and the OpenType shaper never fails");
 
     let positions = buffer.glyph_positions();
     let infos = buffer.glyph_infos();

@@ -64,6 +64,8 @@ pub(crate) struct AcroForm {
     pub(crate) fallback_fonts: Vec<crate::text::Font>,
     has_signature_field: bool,
     pub(crate) strict_appearances: bool,
+    #[cfg(feature = "simple-text")]
+    pub(crate) strict_text_fit: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
     pub(crate) widget_layout: WidgetLayout,
@@ -326,6 +328,8 @@ impl Default for AcroForm {
             fallback_fonts: Vec::new(),
             has_signature_field: false,
             strict_appearances: false,
+            #[cfg(feature = "simple-text")]
+            strict_text_fit: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
             field_tree: Default::default(),
@@ -1386,7 +1390,7 @@ impl FormField<kind::Text> {
     /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn set_value(&mut self, value: Option<String>) {
         self.flags.remove(FieldFlags::RICH_TEXT);
-        self.kind.rich_spans = None;
+        self.kind.rich = None;
         #[cfg(feature = "simple-text")]
         {
             self.kind.display_value = None;
@@ -2008,7 +2012,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::text`](super::FormField::text).
     #[derive(Debug, Clone, Default)]
     pub struct Text {
-        pub(super) rich_spans: Option<Vec<rich_text::Span>>,
+        pub(super) rich: Option<Box<rich_text::RichValue>>,
         #[cfg(feature = "simple-text")]
         pub(super) display_value: Option<String>,
         pub(super) variable_text: VariableText,
@@ -2029,7 +2033,6 @@ pub mod kind {
             sc: &mut SerializeContext,
             chunks: &mut ChunkContainer,
         ) -> Self::PreSerializeData {
-            let version = sc.serialize_settings().pdf_version();
             let mut prepare =
                 |s: &str| text_stream::prepare(s, sc, &mut chunks.streams.field_values);
             let value = self
@@ -2042,11 +2045,7 @@ pub mod kind {
                 .as_deref()
                 .filter(|_| !self.inherit_default_value)
                 .and_then(&mut prepare);
-            let rich = self.rich_spans.as_ref().map(|spans| {
-                let xml = rich_text::xml(self.value.as_deref().unwrap_or_default(), spans, version);
-                let stream = prepare(&xml);
-                (xml, stream)
-            });
+            let rich = self.rich.as_ref().and_then(|rich| prepare(&rich.xml));
             text_stream::Prepared { value, reset, rich }
         }
 
@@ -2065,11 +2064,9 @@ pub mod kind {
             {
                 text_stream::write(field, Name(b"DV"), value, data.reset);
             }
-            if let Some((xml, stream)) = data.rich {
-                field.vartext_default_style(TextStr(rich_text::default_style(
-                    self.variable_text.text_alignment,
-                )));
-                text_stream::write(field, Name(b"RV"), &xml, stream);
+            if let Some(rich) = &self.rich {
+                field.vartext_default_style(TextStr(&rich.css));
+                text_stream::write(field, Name(b"RV"), &rich.xml, data.rich);
             }
             if let Some(len) = self.max_length.filter(|_| !self.inherit_max_length) {
                 field.text_max_len(len);

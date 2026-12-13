@@ -193,6 +193,14 @@ impl AcroForm {
                                 .map(String::as_str),
                         )?;
                         field.validate_limits(version)?;
+                        if let Some(rich) = &mut field.kind.rich {
+                            rich.prepare(
+                                field.kind.value.as_deref().unwrap_or_default(),
+                                &field.kind.variable_text,
+                                version,
+                                field.flags.contains(FieldFlags::MULTILINE),
+                            )?;
+                        }
                     }
                     Node::Leaf(FieldKind::ListBox(field)) => {
                         let list = &mut field.kind;

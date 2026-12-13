@@ -3,13 +3,14 @@
 mod comb;
 mod frame;
 mod layout;
+mod overflow;
 use frame::Frame;
 use layout::{Layout, Run};
 use unicode_bidi::ParagraphBidiInfo;
 mod style;
 mod toggle;
 use super::kind::{ComboBox, ListBox};
-use super::rich_text::{self, RichTextStyle, TextDecoration};
+use super::rich_text::{self, RichTextStyle, UnderlineStyle};
 pub use style::{FontSize, TextFieldStyle};
 pub use toggle::ToggleSymbol;
 use unicode_segmentation::UnicodeSegmentation;
@@ -39,7 +40,7 @@ use crate::page::InternalPage;
 use crate::paint::{Fill, FillRule};
 use crate::serialize::SerializeContext;
 use crate::stream::{Stream, StreamBuilder};
-use crate::text::{shape::naive_shape, Font, Glyph, TextDirection};
+use crate::text::{shape::shape_with_features, Font, Glyph, TextDirection};
 
 /// Drawing settings for the initial appearance of a text widget.
 /// Set the field's variable appearance separately for subsequent edits in a viewer.
@@ -114,7 +115,7 @@ impl FormField<Text> {
             Content::Text(
                 text,
                 multiline,
-                self.kind.rich_spans.as_deref().unwrap_or_default(),
+                self.kind.rich.as_ref().map_or(&[], |r| r.spans.as_slice()),
             )
         };
         style.draw(
@@ -206,6 +207,7 @@ impl TextWidgetStyle {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
+        let strict_fit = sc.global_objects.forms.strict_text_fit;
         let multiline = matches!(content, Content::Text(_, true, _) | Content::List(_));
         let button = matches!(content, Content::Caption(_));
         let TextWidgetStyle {
@@ -317,6 +319,11 @@ impl TextWidgetStyle {
             Content::Text(text, true, _) => {
                 normalized = text.replace("\r\n", "\n").replace('\t', " ");
                 let flow = multiline_layout(&normalized, &layout, font_size, clip, line_height)?;
+                if strict_fit && overflow::exceeds(flow.height, clip.height()) {
+                    return Err(InvalidTextAppearance(
+                        "multiline text exceeds widget height",
+                    ));
+                }
                 positions = flow.positions;
                 flow.lines
             }
@@ -373,6 +380,32 @@ impl TextWidgetStyle {
             if !width.is_finite() || !x.is_finite() || !y.is_finite() {
                 return Err(InvalidTextAppearance("invalid text metrics"));
             }
+            for run in &mut line {
+                let size = run.size(font_size);
+                if [run.scale_x(), run.scale_y()].iter().any(|factor| {
+                    let scaled = size * factor;
+                    !scaled.is_finite() || scaled <= 0.
+                }) {
+                    return Err(InvalidTextAppearance("invalid scaled font size"));
+                }
+                run.apply_tracking(font_size);
+                if !run.width(font_size).is_finite() {
+                    return Err(InvalidTextAppearance("invalid rich text spacing"));
+                }
+            }
+            if strict_fit {
+                let bounds = cells.as_ref().map_or(clip, |c| c[i]);
+                let available = position.map_or(bounds.width(), |pos| pos.width);
+                // The last partially visible row of a scrollable list is
+                // deliberately clipped. Still check its horizontal bounds.
+                let partial = matches!(content, Content::List(_))
+                    && i > 0
+                    && (i + 1) as f32 * line_height > clip.height();
+                if overflow::exceeds(width, available) {
+                    return Err(InvalidTextAppearance("text exceeds available width"));
+                }
+                overflow::check_line(&line, x, y, font_size, bounds, partial)?;
+            }
             runs.push((i, x, y, line));
         }
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
@@ -404,11 +437,7 @@ impl TextWidgetStyle {
                 cell.push_rect(cells[i]);
                 surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
             }
-            for mut run in line {
-                run.apply_tracking(font_size);
-                if !run.width(font_size).is_finite() {
-                    return Err(InvalidTextAppearance("invalid rich text spacing"));
-                }
+            for run in line {
                 if current_color != run.style.color {
                     current_color = run.style.color;
                     let mut styled = fill.clone();
@@ -418,26 +447,26 @@ impl TextWidgetStyle {
                     surface.set_fill(Some(styled));
                 }
                 let y = y - run.style.shift.map_or(0., |v| v.get());
-                let pos = Point::from_xy(x, y);
                 let width = run.width(font_size);
                 let font_size = run.size(font_size);
-                if let Some(line) = run.style.decoration {
-                    let shift = match line {
-                        TextDecoration::Underline => 0.1,
-                        TextDecoration::LineThrough => -0.3,
-                    };
-                    if let Some(rect) =
-                        Rect::from_xywh(x, y + shift * font_size, width, font_size * 0.05)
-                    {
-                        let mut path = PathBuilder::new();
-                        path.push_rect(rect);
-                        if let Some(path) = path.finish() {
-                            surface.draw_path(&path);
-                        }
-                    }
+                if let Some(path) = decoration(&run, Point::from_xy(x, y), font_size, width) {
+                    surface.draw_path(&path);
+                }
+                // Transform only this run about its own baseline origin. Its
+                // position, shift and tracking are already in widget points.
+                let (sx, sy) = (run.scale_x(), run.scale_y());
+                let scaled = sx != 1. || sy != 1.;
+                let pos = if scaled {
+                    surface.push_transform(&Transform::from_row(sx, 0., 0., sy, x, y));
+                    Point::from_xy(0., 0.)
+                } else {
+                    Point::from_xy(x, y)
+                };
+                surface.draw_glyphs(pos, &run.glyphs, run.font, run.text, font_size, false);
+                if scaled {
+                    surface.pop();
                 }
                 x += width;
-                surface.draw_glyphs(pos, &run.glyphs, run.font, run.text, font_size, false);
             }
             if cells.is_some() {
                 surface.pop();
@@ -454,6 +483,55 @@ impl TextWidgetStyle {
         stream.bbox = frame.bounds;
         Ok(stream)
     }
+}
+
+// XFA 3.3, chapter 27. Use the span's shifted baseline and current fill.
+// Word breaks interrupt only the underline, never the strikethrough.
+fn decoration(run: &Run<'_>, pos: Point, size: f32, width: f32) -> Option<crate::geom::Path> {
+    if run.style.underline.is_none() && !run.style.line_through {
+        return None;
+    }
+    let em = size * run.scale_y();
+    let thickness = em * 0.05;
+    let mut path = PathBuilder::new();
+    let mut line = |x, y, width| {
+        if let Some(rect) = Rect::from_xywh(x, y, width, thickness) {
+            path.push_rect(rect);
+        }
+    };
+    if run.style.line_through {
+        line(pos.x, pos.y - 0.3 * em, width);
+    }
+    if let Some(style) = run.style.underline {
+        let mut underline = |start: f32, end: f32| {
+            if end <= start {
+                return;
+            }
+            line(pos.x + start, pos.y, end - start);
+            if matches!(style, UnderlineStyle::Double | UnderlineStyle::DoubleWord) {
+                line(pos.x + start, pos.y + 2. * thickness, end - start);
+            }
+        };
+        if matches!(style, UnderlineStyle::Word | UnderlineStyle::DoubleWord) {
+            // Advances are in visual order and already include justification
+            // and tracking. Never split the text or reshape individual words.
+            let advance_size = size * run.scale_x();
+            let mut start = 0.;
+            let mut x = 0.;
+            for glyph in &run.glyphs {
+                let next = x + glyph.x_advance(advance_size);
+                if run.text[glyph.text_range()].starts_with(char::is_whitespace) {
+                    underline(start, x);
+                    start = next;
+                }
+                x = next;
+            }
+            underline(start, x);
+        } else {
+            underline(0., width);
+        }
+    }
+    path.finish()
 }
 
 struct LinePosition {
@@ -484,15 +562,65 @@ fn multiline_layout<'a>(
     let mut offset = 0;
     let mut style = RichTextStyle::default();
     let mut continuation = false;
+    let mut list_inset = (0., 0.);
     let mut y = 0.;
-    for segment in text.split(HARD_BREAKS) {
-        if !continuation {
-            style = layout.span_at(offset).map(|s| s.style).unwrap_or_default();
-            y += style.paragraph.margins[0].get();
+    for mut segment in text.split(HARD_BREAKS) {
+        let first = if continuation {
+            None
+        } else {
+            let first = layout.paragraph_at(offset);
+            style = first.map(|s| s.style).unwrap_or_default();
+            y += style.paragraph.margins.unwrap_or_default()[0].get();
+            list_inset = (0., 0.);
+            first
+        };
+        if y >= clip.height() {
+            flow.height = f32::INFINITY;
+            break;
         }
         let p = style.paragraph;
-        let [_, right, bottom, left] = p.margins.map(|n| n.get());
-        let indent = if continuation { 0. } else { p.indent.get() };
+        let [_, right, bottom, left] = p.margins.unwrap_or_default().map(|n| n.get());
+        if let Some(rich_text::Span {
+            kind: rich_text::SpanKind::Marker { depth, .. },
+            end,
+            ..
+        }) = first
+        {
+            // XFA 3.3 §27. Measure the marker independently of the
+            // item so wrapping, bidi and justification exclude it.
+            let (prefix, content) = segment.split_at(*end - offset);
+            segment = content;
+            let label = prefix.trim();
+            let runs =
+                layout.shape_line(&ParagraphBidiInfo::new(label, None), offset, 0..label.len());
+            let width: f32 = runs.iter().map(|r| r.width(size)).sum();
+            let indent = (36. * (f32::from(*depth) + 1.)).max(width + 6.);
+            let rtl = unicode_bidi::get_base_direction(content) == unicode_bidi::Direction::Rtl;
+            list_inset = if rtl { (0., indent) } else { (indent, 0.) };
+            if !runs.is_empty() {
+                let (left, alignment) = if rtl {
+                    (clip.width() - right - indent + 6., TextAlignment::Left)
+                } else {
+                    (left, TextAlignment::Right)
+                };
+                flow.lines.push(runs);
+                flow.positions.push(LinePosition {
+                    left,
+                    width: indent - 6.,
+                    y,
+                    alignment: Some(alignment),
+                    justify: false,
+                });
+            }
+            offset = *end;
+        }
+        let left = left + list_inset.0;
+        let right = right + list_inset.1;
+        let indent = if continuation {
+            0.
+        } else {
+            p.indent.unwrap_or_default().get()
+        };
         let available = clip.width() - left - right;
         if available <= 0. || available <= indent || left + indent < 0. {
             return Err(InvalidTextAppearance(
@@ -501,10 +629,6 @@ fn multiline_layout<'a>(
         }
         let step = p.leading.map_or(line_height, |n| n.get());
         let start = flow.lines.len();
-        if y >= clip.height() {
-            flow.height = f32::INFINITY;
-            break;
-        }
         let remaining = ((clip.height() - y) / step).ceil() as usize;
         let limit = start.saturating_add(remaining).saturating_add(1);
         wrap(
@@ -560,7 +684,7 @@ fn justify(line: &mut [Run<'_>], size: f32, extra: f32) {
         return;
     }
     for run in line {
-        let delta = extra / count as f32 / run.size(size);
+        let delta = extra / count as f32 / (run.size(size) * run.scale_x());
         for glyph in &mut run.glyphs {
             if &run.text[glyph.text_range()] == " " {
                 glyph.x_advance += delta;
@@ -583,14 +707,14 @@ fn wrap<'a>(
     let mut width = widths[0];
     let paragraph = ParagraphBidiInfo::new(text, None);
     let mut glyphs = Vec::new();
-    for mut run in layout.shape_line(&paragraph, offset, 0..text.len()) {
-        run.apply_tracking(size);
-        let size = run.size(size);
+    for run in layout.shape_line(&paragraph, offset, 0..text.len()) {
+        let spacing = (run.style.spacing, run.style.spacing(run.size(size)));
+        let size = run.size(size) * run.scale_x();
         for mut glyph in run.glyphs {
             glyph.text_range.start += run.offset;
             glyph.text_range.end += run.offset;
             let advance = glyph.x_advance(size);
-            glyphs.push((glyph.text_range(), advance));
+            glyphs.push((glyph.text_range(), advance, spacing));
         }
     }
     let push = |lines: &mut Vec<Vec<Run<'a>>>, start: usize, end: usize| {
@@ -602,10 +726,18 @@ fn wrap<'a>(
     let mut start = 0;
     let mut used = 0.0;
     let mut last_break = None;
+    let mut previous_spacing = (None, 0.);
     for cluster in glyphs.chunk_by(|a, b| a.0 == b.0) {
         let range = cluster[0].0.clone();
         let advance: f32 = cluster.iter().map(|g| g.1).sum();
         let pos = range.start;
+        // Count a gap only between successive clusters. Charge it before
+        // recording a break so wrapping discards the gap at the new edge.
+        let spacing = cluster[0].2;
+        if spacing.0 == previous_spacing.0 {
+            used += previous_spacing.1;
+        }
+        previous_spacing = spacing;
         while let Some(&(offset, _)) = breaks.peek() {
             if offset > pos {
                 break;

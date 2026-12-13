@@ -178,12 +178,14 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             for run in font.shape(text) {
                 if run.style.size.is_some() {
                     fixed += run.width(1.);
+                } else if matches!(run.style.spacing, Some(rich_text::Spacing::Em(_))) {
+                    scalable += run.width(1.);
                 } else {
-                    fixed += run.tracking();
-                    scalable += run.width(1.) - run.tracking();
+                    fixed += run.tracking(1.);
+                    scalable += run.advance(1.);
                 }
             }
-            let mut high = max_height;
+            let mut high = max_height / font.inherited_scale;
             if scalable > 0. {
                 high = high.min((clip.width() - fixed) / scalable);
             }

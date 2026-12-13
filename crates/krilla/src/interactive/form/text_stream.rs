@@ -6,7 +6,7 @@ use pdf_writer::{writers::Field, Chunk, Name, Str};
 const MAX_INLINE_BYTES: usize = 32767;
 
 // Match pdf_writer::TextStr, including the two-byte BOM for UTF-16BE.
-fn inline(text: &str) -> bool {
+pub(super) fn inline(text: &str) -> bool {
     if text.bytes().all(|b| matches!(b, 32..=126)) {
         text.len() <= MAX_INLINE_BYTES
     } else {
@@ -59,5 +59,5 @@ pub(super) fn write(field: &mut Field<'_>, key: Name<'_>, value: &str, stream: O
 pub(crate) struct Prepared {
     pub(super) value: Option<Ref>,
     pub(super) reset: Option<Ref>,
-    pub(super) rich: Option<(String, Option<Ref>)>,
+    pub(super) rich: Option<Ref>,
 }

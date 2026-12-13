@@ -208,14 +208,30 @@ repeating the indent. `with_justification(false)` expands spaces on all but
 the final line. Use `true` for every line. Fixed values remain in points
 during automatic fitting. A negative indent needs enough left margin.
 
-For PDF 2.0, `with_letter_spacing` adjusts the space between shaped
-clusters within each run. Ligatures stay intact. `push_list` accepts
-plain, single-line items in a flat ordered or unordered list. Only the
-fallback and drawing include marker characters. The structured value uses
-XHTML list elements. These two features use the XFA 3.3 rich text grammar
-([chapter 27](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1204)) inside
-`/RV`. No XFA form packet is added. Custom tab stops, nested list styling,
-general CSS parsing and arbitrary HTML import are outside this API.
+Use `RichText::with_default_style` to override the field defaults for rich
+text. The writer resolves the editing appearance and alignment before
+writing `/DS`. The structured `/RV` retains local overrides. Automatic
+editing sizes stay at zero in `/DA`. For a CMYK editing color, specify
+an RGB equivalent if the default rich text color must be explicit.
+
+For PDF 2.0, use `with_letter_spacing` for points or
+`with_letter_spacing_em` for a gap relative to the font size. Shaped
+clusters stay intact. `with_font_scale` accepts independent horizontal
+and vertical percentages. `with_kerning` controls pair kerning. Combine
+`with_underline` and `with_line_through` for word or continuous underlines
+with a strike. `push_list` accepts plain items. `push_rich_list` supports
+styled items, nested lists, hanging indents and compound numbering.
+The fallback and drawing include markers. The structured value uses
+XHTML list elements. These features use the XFA 3.3 rich text grammar
+([chapter 27](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1204)).
+Custom tab stops, some localized counters and arbitrary markup are outside
+this API.
+
+Enable `Document::set_strict_form_text_fit(true)` to reject overflow in
+automatic initial appearances. The check covers each placement, including
+fixed runs, scaled glyph bounds where available, and hidden multiline
+rows. It leaves custom artwork, scrolling beyond the list box viewport and
+subsequent edits to the caller and reader.
 
 For choice fields, `with_sorted(true)` keeps Unicode code point order.
 Use `with_sort_by` with a locale-aware comparator to sort by display label.
