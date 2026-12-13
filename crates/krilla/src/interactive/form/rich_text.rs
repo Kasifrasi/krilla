@@ -6,8 +6,9 @@
 //! font, size and default paint. Custom artwork remains the caller's responsibility.
 //!
 //! Each line break starts a new paragraph and requires a multiline field.
-//! This subset supports RGB colors and text decorations. It accepts neither
-//! raw XML nor CSS, external resources or scripts.
+//! Spans may override the face, point size, baseline, RGB color and decoration.
+//! The first span of each paragraph may override the alignment. Raw XML,
+//! CSS, external resources and scripts are not accepted.
 //!
 //! ```
 //! use krilla::color::rgb;
@@ -24,7 +25,10 @@
 use super::*;
 use crate::color::rgb;
 use crate::error::KrillaError::InvalidTextAppearance;
+use crate::text::Font;
+use skrifa::{attribute::Style, raw::types::NameId, MetadataProvider};
 use std::fmt::Write;
+use tiny_skia_path::FiniteF32;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Decoration applied to a span.
@@ -41,9 +45,39 @@ pub enum TextDecoration {
 pub struct RichTextStyle {
     pub(super) color: Option<rgb::Color>,
     pub(super) decoration: Option<TextDecoration>,
+    pub(super) size: Option<FiniteF32>,
+    pub(super) shift: Option<FiniteF32>,
+    pub(super) alignment: Option<TextAlignment>,
 }
 
 impl RichTextStyle {
+    /// Use a fixed, positive size in points. Auto-fitting only scales text
+    /// without an explicit size. Oversized fixed runs are clipped to the widget.
+    pub fn with_font_size(mut self, points: f32) -> KrillaResult<Self> {
+        self.size = Some(
+            FiniteF32::new(points)
+                .filter(|n| n.get() > 0.0)
+                .ok_or(InvalidTextAppearance("invalid rich text font size"))?,
+        );
+        Ok(self)
+    }
+
+    /// Raise (positive) or lower (negative) the baseline by a finite number of points.
+    pub fn with_baseline_shift(mut self, points: f32) -> KrillaResult<Self> {
+        self.shift = Some(
+            FiniteF32::new(points)
+                .ok_or(InvalidTextAppearance("invalid rich text baseline shift"))?,
+        );
+        Ok(self)
+    }
+
+    /// Override the field alignment for every paragraph starting in this span.
+    /// A conflicting setting in the middle of a paragraph is an error.
+    pub fn with_paragraph_alignment(mut self, alignment: TextAlignment) -> Self {
+        self.alignment = Some(alignment);
+        self
+    }
+
     /// Select a text color.
     pub fn with_color(mut self, color: rgb::Color) -> Self {
         self.color = Some(color);
@@ -61,6 +95,8 @@ impl RichTextStyle {
 pub(super) struct Span {
     pub(super) end: usize,
     pub(super) style: RichTextStyle,
+    pub(super) font: Option<Font>,
+    families: Option<Box<[String]>>,
 }
 
 /// A sequence of styled text spans. Text is escaped during XML generation.
@@ -79,6 +115,55 @@ impl RichText {
     /// Append text. Tabs become spaces and paragraph breaks become line feeds.
     /// The boundary between different styles must not split a grapheme.
     pub fn push_span(&mut self, text: &str, style: RichTextStyle) {
+        self.append(text, style, None, None);
+    }
+
+    /// Append text with a specific OpenType face. Supply the actual bold,
+    /// italic or stretched face to draw. The rich value describes its family,
+    /// weight, slant and width using the closest keywords in PDF Table 225.
+    /// The face must cover the span. Readers may substitute fonts when editing,
+    /// since the appearance font is separate from the field's editing resources.
+    pub fn push_font_span(&mut self, text: &str, style: RichTextStyle, font: Font) {
+        self.append(text, style, Some(font), None);
+    }
+
+    /// Append a [span with its own face](Self::push_font_span).
+    pub fn with_font_span(mut self, text: &str, style: RichTextStyle, font: Font) -> Self {
+        self.push_font_span(text, style, font);
+        self
+    }
+
+    /// Append a span with an ordered font-family list (ISO 32000-1, Table 225).
+    /// The first face covering the entire span supplies the initial artwork
+    /// and the weight, width and slant. All family names are preserved for
+    /// the reader. Split the span to use different faces for different scripts.
+    /// Fails without modifying the value on invalid names or missing coverage.
+    pub fn push_font_list_span(
+        &mut self,
+        text: &str,
+        style: RichTextStyle,
+        fonts: &[Font],
+    ) -> KrillaResult<()> {
+        let names = fonts
+            .iter()
+            .map(family)
+            .collect::<Option<Box<[_]>>>()
+            .ok_or(InvalidTextAppearance("invalid rich text font family"))?;
+        let chosen = fonts
+            .iter()
+            .find(|font| covers(font, text))
+            .ok_or(InvalidTextAppearance("no rich text font covers the span"))?;
+        self.append(text, style, Some(chosen.clone()), Some(names));
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        text: &str,
+        style: RichTextStyle,
+        font: Option<Font>,
+        families: Option<Box<[String]>>,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -88,10 +173,19 @@ impl RichText {
             .replace('\t', " ");
         self.text.push_str(&text);
         let end = self.text.len();
-        if let Some(last) = self.spans.last_mut().filter(|s| s.style == style) {
+        if let Some(last) = self
+            .spans
+            .last_mut()
+            .filter(|s| s.style == style && s.font == font && s.families == families)
+        {
             last.end = end;
         } else {
-            self.spans.push(Span { end, style });
+            self.spans.push(Span {
+                end,
+                style,
+                font,
+                families,
+            });
         }
     }
 
@@ -161,10 +255,34 @@ impl FormField<kind::Text> {
             .grapheme_indices(true)
             .map(|(i, _)| i)
             .chain([text.len()]);
+        let mut start = 0;
+        let mut alignment = None;
         for span in spans {
             if !boundaries.any(|i| i == span.end) {
                 return Err(InvalidTextAppearance("rich text style splits a grapheme"));
             }
+            let part = &text[start..span.end];
+            if start == 0 || text[..start].ends_with('\n') {
+                alignment = span.style.alignment;
+            } else if span.style.alignment.is_some() && span.style.alignment != alignment {
+                return Err(InvalidTextAppearance(
+                    "conflicting rich text paragraph alignment",
+                ));
+            }
+            if part.contains('\n') {
+                alignment = span.style.alignment;
+            }
+            if let Some(font) = &span.font {
+                if family(font).is_none() {
+                    return Err(InvalidTextAppearance("invalid rich text font family"));
+                }
+                if !covers(font, part) {
+                    return Err(InvalidTextAppearance(
+                        "rich text font lacks a required glyph",
+                    ));
+                }
+            }
+            start = span.end;
         }
         Ok(())
     }
@@ -178,8 +296,87 @@ pub(super) fn default_style(alignment: TextAlignment) -> &'static str {
     }
 }
 
-// ISO 32000-1, §12.7.3.4, Tables 223–225. Use the same restricted vocabulary
-// in every version. No interpolated user data is allowed in attributes.
+// Font names are untrusted metadata. Use a quoted CSS string with a restricted
+// alphabet, so neither the CSS string nor the XML attribute can be escaped.
+fn covers(font: &Font, text: &str) -> bool {
+    let map = font.font_ref().charmap();
+    text.chars().all(|c| {
+        let c = if c == '\t' { ' ' } else { c };
+        !variable_text::needs_glyph(c) || map.map(c).is_some_and(|g| g.to_u32() != 0)
+    })
+}
+
+fn family(font: &Font) -> Option<String> {
+    [NameId::TYPOGRAPHIC_FAMILY_NAME, NameId::FAMILY_NAME]
+        .into_iter()
+        .find_map(|id| {
+            font.font_ref()
+                .localized_strings(id)
+                .english_or_first()
+                .map(|s| s.to_string())
+        })
+        .filter(|s| {
+            !s.trim().is_empty()
+                && s.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        })
+}
+
+fn font_css(css: &mut String, font: &Font, families: Option<&[String]>) {
+    let source = font.font_ref();
+    let axis = |key: &[u8; 4]| {
+        let axis = source.axes().get_by_tag(skrifa::Tag::new(key))?;
+        let value = font
+            .variation_coordinates()
+            .iter()
+            .rev()
+            .find(|(tag, _)| tag.get() == key)
+            .map_or(axis.default_value(), |(_, n)| n.get());
+        Some(value.max(axis.min_value()).min(axis.max_value()))
+    };
+    let weight = (axis(b"wght").unwrap_or(font.weight()) / 100.)
+        .round()
+        .clamp(1., 9.) as u16
+        * 100;
+    let italic = axis(b"ital").map_or(source.attributes().style != Style::Normal, |n| n >= 0.5)
+        || axis(b"slnt").is_some_and(|n| n != 0.);
+    let width = axis(b"wdth").unwrap_or(font.stretch() * 100.);
+    let stretch = [
+        (50., "ultra-condensed"),
+        (62.5, "extra-condensed"),
+        (75., "condensed"),
+        (87.5, "semi-condensed"),
+        (100., "normal"),
+        (112.5, "semi-expanded"),
+        (125., "expanded"),
+        (150., "extra-expanded"),
+        (200., "ultra-expanded"),
+    ]
+    .into_iter()
+    .min_by(|a, b| (a.0 - width).abs().total_cmp(&(b.0 - width).abs()))
+    .unwrap()
+    .1;
+    let family = match families {
+        Some(names) => names.join("','"),
+        None => family(font).expect("checked in field preflight"),
+    };
+    let style = if italic { "italic" } else { "normal" };
+    write!(
+        css,
+        "font-family:'{family}';font-weight:{weight};font-style:{style};font-stretch:{stretch};"
+    )
+    .unwrap();
+}
+
+fn paragraph(out: &mut String, style: Option<RichTextStyle>) {
+    if let Some(alignment) = style.and_then(|s| s.alignment) {
+        write!(out, r#"<p style="{}">"#, default_style(alignment)).unwrap();
+    } else {
+        out.push_str("<p>");
+    }
+}
+
+// ISO 32000-1, §12.7.3.4, Tables 223–225.
 pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
     let spec = match version {
         PdfVersion::Pdf14 => unreachable!("checked in field preflight"),
@@ -195,11 +392,21 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
         env!("CARGO_PKG_VERSION_PATCH")
     );
     let mut out = format!(
-        r#"<body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html" xfa:APIVersion="krilla:{api}" xfa:spec="{spec}"><p>"#
+        r#"<body xmlns="http://www.w3.org/1999/xhtml" xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/" xfa:contentType="text/html" xfa:APIVersion="krilla:{api}" xfa:spec="{spec}">"#
     );
     let mut start = 0;
-    for span in spans {
+    paragraph(&mut out, spans.first().map(|s| s.style));
+    for (i, span) in spans.iter().enumerate() {
         let mut css = String::new();
+        if let Some(font) = &span.font {
+            font_css(&mut css, font, span.families.as_deref());
+        }
+        if let Some(size) = span.style.size {
+            write!(css, "font-size:{}pt;", size.get()).unwrap();
+        }
+        if let Some(shift) = span.style.shift {
+            write!(css, "vertical-align:{}pt;", shift.get()).unwrap();
+        }
         if let Some(rgb::Color(r, g, b)) = span.style.color {
             write!(css, "color:#{r:02x}{g:02x}{b:02x};").unwrap();
         }
@@ -209,9 +416,16 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
                 TextDecoration::LineThrough => "text-decoration:line-through;",
             });
         }
-        for (index, part) in text[start..span.end].split('\n').enumerate() {
+        let mut parts = text[start..span.end].split('\n').enumerate().peekable();
+        while let Some((index, part)) = parts.next() {
             if index != 0 {
-                out.push_str("</p><p>");
+                out.push_str("</p>");
+                let next = if part.is_empty() && parts.peek().is_none() {
+                    spans.get(i + 1)
+                } else {
+                    Some(span)
+                };
+                paragraph(&mut out, next.map(|s| s.style));
             }
             if part.is_empty() {
                 continue;

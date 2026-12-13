@@ -2577,16 +2577,17 @@ pub mod variable_text {
     /// A font family used to fill out a form field.
     #[derive(Debug, Clone)]
     pub enum FormFont {
-        /// A fully embedded, standalone, static TrueType font for editing.
+        /// A fully embedded, standalone, static OpenType or TrueType font for editing.
         ///
         /// The font must have a Unicode character map and permit editable embedding.
         /// The complete font is shared across fields, independently of any subsets
         /// used for page content or a widget's initial appearance. This increases
         /// file size but lets readers use characters absent from the initial value.
-        /// A TrueType collection embeds only the selected face. Variable TrueType
+        /// A font collection embeds only the selected face. Variable TrueType
         /// and CFF2 fonts become static TrueType instances containing all glyphs
         /// and the original Unicode map. Instances omit advanced layout tables.
-        /// Static CFF and variable fonts that forbid subsetting are unsupported.
+        /// Static CFF requires PDF 1.6 or later. Fonts that forbid subsetting
+        /// cannot be instantiated or converted to an identity CID mapping.
         /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
         /// when finishing the document.
         Embedded(Font),

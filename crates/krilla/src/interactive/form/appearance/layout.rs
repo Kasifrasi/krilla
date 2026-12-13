@@ -16,7 +16,12 @@ pub(super) struct Run<'a> {
 }
 
 impl Run<'_> {
+    pub fn size(&self, default: f32) -> f32 {
+        self.style.size.map_or(default, |size| size.get())
+    }
+
     pub fn width(&self, size: f32) -> f32 {
+        let size = self.size(size);
         self.glyphs.iter().map(|g| g.x_advance(size)).sum()
     }
 }
@@ -34,9 +39,18 @@ pub(super) struct Layout<'f> {
 }
 
 impl<'f> Layout<'f> {
-    pub fn new(primary: &'f Font, fallback: &'f [Font], content: &Content<'f>) -> Self {
+    pub fn new(
+        primary: &'f Font,
+        fallback: &'f [Font],
+        content: &Content<'f>,
+        version: crate::configure::PdfVersion,
+    ) -> Self {
         let fonts = std::iter::once(primary)
-            .chain(fallback.iter().filter(|font| can_draw_fallback(font)))
+            .chain(
+                fallback
+                    .iter()
+                    .filter(|font| can_draw_fallback(font, version)),
+            )
             .map(|font| (font, font.font_ref().charmap()))
             .collect();
         let mut layout = Self {
@@ -71,10 +85,47 @@ impl<'f> Layout<'f> {
             };
             match content {
                 Content::List(list) => list.options.iter().for_each(|o| include(o.label())),
+                Content::Text(s, _, spans) if !spans.is_empty() => {
+                    // Explicit faces have their own metrics in extents(). An unused
+                    // document fallback must not shrink a styled paragraph.
+                    let mut start = 0;
+                    for span in *spans {
+                        if span.font.is_none() {
+                            include(&s[start..span.end]);
+                        }
+                        start = span.end;
+                    }
+                }
                 Content::Text(s, _, _) | Content::Comb(s, _) | Content::Caption(s) => include(s),
             }
         }
         layout
+    }
+
+    pub fn has_rich_metrics(&self) -> bool {
+        self.styles
+            .iter()
+            .any(|s| s.font.is_some() || s.style.size.is_some() || s.style.shift.is_some())
+    }
+
+    // Use the same conservative leading for all rows, including wrapped rows.
+    // The inherited size remains a minimum for blank lines.
+    pub fn extents(&self, size: f32) -> (f32, f32) {
+        let mut top = self.ascent / self.em * size;
+        let mut bottom = self.descent / self.em * size;
+        for span in self.styles {
+            let (ascent, descent, em) = span
+                .font
+                .as_ref()
+                .map_or((self.ascent, self.descent, self.em), |f| {
+                    (f.ascent(), f.descent(), f.units_per_em())
+                });
+            let scale = span.style.size.map_or(size, |v| v.get()) / em;
+            let shift = span.style.shift.map_or(0., |v| v.get());
+            top = top.max(ascent * scale + shift);
+            bottom = bottom.min(descent * scale + shift);
+        }
+        (top, bottom)
     }
 
     fn select(&self, grapheme: &str) -> usize {
@@ -111,16 +162,24 @@ impl<'f> Layout<'f> {
         let mut spans: Vec<Span> = Vec::new();
         // Rich text normalizes every paragraph separator to a single LF.
         // Look up styles in logical order before visual bidi reordering.
+        let alignment = self
+            .styles
+            .get(self.styles.partition_point(|s| s.end <= offset))
+            .and_then(|s| s.style.alignment);
         let base = offset + line.start;
         let mut styles = &self.styles[self.styles.partition_point(|s| s.end <= base)..];
         for (start, cluster) in text.grapheme_indices(true) {
             while styles.first().is_some_and(|s| s.end <= base + start) {
                 styles = &styles[1..];
             }
-            let style = styles
+            let mut style = styles
                 .first()
                 .map_or_else(RichTextStyle::default, |s| s.style);
-            let font = self.select(cluster);
+            style.alignment = alignment;
+            let font = styles
+                .first()
+                .and_then(|s| s.font.as_ref())
+                .unwrap_or_else(|| self.fonts[self.select(cluster)].0);
             let level = levels
                 .as_ref()
                 .map_or(Level::ltr(), |v| v[line.start + start]);
@@ -154,7 +213,7 @@ impl<'f> Layout<'f> {
             .into_iter()
             .map(|i| {
                 let span = &spans[i];
-                let font = self.fonts[span.font].0;
+                let font = span.font;
                 let direction = if span.level.is_rtl() {
                     TextDirection::RightToLeft
                 } else {
@@ -173,10 +232,10 @@ impl<'f> Layout<'f> {
     }
 }
 
-struct Span {
+struct Span<'f> {
     style: RichTextStyle,
     range: Range<usize>,
-    font: usize,
+    font: &'f Font,
     level: Level,
     script: Option<Script>,
 }

@@ -227,7 +227,22 @@ impl TextWidgetStyle {
         }
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
-        let layout = Layout::new(&font, &sc.global_objects.forms.fallback_fonts, &content);
+        let version = sc.serialize_settings().pdf_version();
+        if let Content::Text(_, _, spans) = &content {
+            if spans
+                .iter()
+                .filter_map(|s| s.font.as_ref())
+                .any(|f| !crate::text::cid::can_draw_fallback(f, version))
+            {
+                return Err(InvalidTextAppearance("rich text font cannot be embedded"));
+            }
+        }
+        let layout = Layout::new(
+            &font,
+            &sc.global_objects.forms.fallback_fonts,
+            &content,
+            version,
+        );
         let auto = font_size == 0.0;
         let font_size = if auto {
             style::fit(&layout, &content, clip)
@@ -239,12 +254,18 @@ impl TextWidgetStyle {
         let path = path
             .finish()
             .ok_or(InvalidTextAppearance("empty clip path"))?;
-        let mut line_height = (layout.ascent - layout.descent) / layout.em * font_size;
+        let rich = layout.has_rich_metrics().then(|| layout.extents(font_size));
+        let mut line_height = rich.map_or_else(
+            || (layout.ascent - layout.descent) / layout.em * font_size,
+            |(top, bottom)| top - bottom,
+        );
         if auto && matches!(content, Content::Text(_, true, _)) {
             line_height = line_height.max(layout.bbox_height / layout.em * font_size);
         }
         let baseline = if multiline {
-            inset + layout.ascent / layout.em * font_size
+            inset + rich.map_or(layout.ascent / layout.em * font_size, |(top, _)| top)
+        } else if let Some((top, bottom)) = rich {
+            (h + top + bottom) * 0.5
         } else if auto {
             let cap = layout.cap;
             (h + cap / layout.em * font_size) * 0.5
@@ -338,7 +359,7 @@ impl TextWidgetStyle {
                 let cell = cells[i];
                 (cell.left() + (cell.width() - width) * 0.5, baseline)
             } else {
-                let x = match alignment {
+                let x = match line[0].style.alignment.unwrap_or(alignment) {
                     TextAlignment::Left => inset,
                     TextAlignment::Center => (w - width) * 0.5,
                     TextAlignment::Right => w - inset - width,
@@ -388,8 +409,10 @@ impl TextWidgetStyle {
                     }
                     surface.set_fill(Some(styled));
                 }
+                let y = y - run.style.shift.map_or(0., |v| v.get());
                 let pos = Point::from_xy(x, y);
                 let width = run.width(font_size);
+                let font_size = run.size(font_size);
                 if let Some(line) = run.style.decoration {
                     let shift = match line {
                         TextDecoration::Underline => 0.1,
@@ -439,24 +462,26 @@ fn wrap<'a>(
     let paragraph = ParagraphBidiInfo::new(text, None);
     let mut glyphs = Vec::new();
     for run in layout.shape_line(&paragraph, offset, 0..text.len()) {
+        let size = run.size(size);
         for mut glyph in run.glyphs {
             glyph.text_range.start += run.offset;
             glyph.text_range.end += run.offset;
-            glyphs.push(glyph);
+            let advance = glyph.x_advance(size);
+            glyphs.push((glyph.text_range(), advance));
         }
     }
     let push = |lines: &mut Vec<Vec<Run<'a>>>, start: usize, end: usize| {
         let line = text[start..end].trim_end_matches(' ');
         lines.push(layout.shape_line(&paragraph, offset, start..start + line.len()));
     };
-    glyphs.sort_by_key(|g| g.text_range().start);
+    glyphs.sort_by_key(|g| g.0.start);
     let mut breaks = unicode_linebreak::linebreaks(text).peekable();
     let mut start = 0;
     let mut used = 0.0;
     let mut last_break = None;
-    for cluster in glyphs.chunk_by(|a, b| a.text_range() == b.text_range()) {
-        let range = cluster[0].text_range();
-        let advance: f32 = cluster.iter().map(|g| g.x_advance(size)).sum();
+    for cluster in glyphs.chunk_by(|a, b| a.0 == b.0) {
+        let range = cluster[0].0.clone();
+        let advance: f32 = cluster.iter().map(|g| g.1).sum();
         let pos = range.start;
         while let Some(&(offset, _)) = breaks.peek() {
             if offset > pos {

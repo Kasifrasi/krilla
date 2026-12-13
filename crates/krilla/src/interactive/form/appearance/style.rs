@@ -145,10 +145,17 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
     let width = match content {
         Content::Text(text, true, _) => {
             let text = text.replace("\r\n", "\n").replace('\t', " ");
+            let rich = font.has_rich_metrics();
             let leading = font.bbox_height.max(font.ascent - font.descent) / em;
             for points in (5..=12).rev() {
                 let size = points as f32;
-                let rows = (clip.height() / (leading * size)).floor() as usize;
+                let height = if rich {
+                    let (top, bottom) = font.extents(size);
+                    (font.bbox_height / em * size).max(top - bottom)
+                } else {
+                    leading * size
+                };
+                let rows = (clip.height() / height).floor() as usize;
                 if rows == 0 {
                     continue;
                 }
@@ -178,6 +185,33 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
                 }
             }
             return 4.0;
+        }
+        Content::Text(text, false, _) if font.has_rich_metrics() => {
+            // Fixed-size spans and baseline shifts are absolute offsets. Measure
+            // once, then solve for the part that still scales with the field.
+            let (mut fixed, mut scalable) = (0., 0.);
+            for run in font.shape(text) {
+                if run.style.size.is_some() {
+                    fixed += run.width(1.);
+                } else {
+                    scalable += run.width(1.);
+                }
+            }
+            let mut high = max_height;
+            if scalable > 0. {
+                high = high.min((clip.width() - fixed) / scalable);
+            }
+            let mut low = 0.;
+            for _ in 0..20 {
+                let mid = (low + high) * 0.5;
+                let (top, bottom) = font.extents(mid);
+                if top - bottom <= clip.height() {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return low.max(0.01);
         }
         Content::Text(text, false, _) | Content::Caption(text) => advance(font, text),
         Content::Comb(text, count) => {

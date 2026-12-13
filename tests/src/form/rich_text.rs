@@ -238,3 +238,162 @@ fn inherited_long_values_are_checked_and_written_once() {
         1
     );
 }
+
+#[test]
+fn rich_faces_sizes_and_baselines_match_the_widget() {
+    use krilla::text::Tag;
+
+    let bold = Font::new_variable(
+        crate::NOTO_SANS_VAR.clone(),
+        0,
+        &[(Tag::new(b"wght"), 700.), (Tag::new(b"wdth"), 75.)],
+    )
+    .unwrap();
+    let normal = RichTextStyle::default();
+    let value = RichText::new()
+        .with_font_span(
+            "A",
+            normal
+                .with_paragraph_alignment(TextAlignment::Left)
+                .with_font_size(15.)
+                .unwrap(),
+            bold,
+        )
+        .with_span(
+            "2",
+            normal
+                .with_font_size(8.)
+                .unwrap()
+                .with_baseline_shift(4.)
+                .unwrap(),
+        )
+        .with_span("\n", normal)
+        .with_span(
+            "B",
+            normal
+                .with_paragraph_alignment(TextAlignment::Center)
+                .with_baseline_shift(-2.5)
+                .unwrap(),
+        );
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let pdf = finish(settings_1(), field, true).unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("rich_faces", &pdf);
+    }
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/DS (text-align:right)"));
+    assert!(text.contains(r#"<p style="text-align:left"><span style="font-family:'Noto Sans';font-weight:700;font-style:normal;font-stretch:condensed;font-size:15pt;">A</span>"#));
+    assert!(text.contains(r#"<span style="font-size:8pt;vertical-align:4pt;">2</span>"#));
+    assert!(text
+        .contains(r#"<p style="text-align:center"><span style="vertical-align:-2.5pt;">B</span>"#));
+    let ap = text
+        .split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .split_once("EMC")
+        .unwrap()
+        .0;
+    assert!(ap.contains(" 15 Tf") && ap.contains(" 8 Tf"), "{ap}");
+    let origins: Vec<_> = ap
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(" Tm"))
+        .map(|line| {
+            let mut numbers = line
+                .split_whitespace()
+                .rev()
+                .map(|n| n.parse::<f32>().unwrap());
+            let y = numbers.next().unwrap();
+            (numbers.next().unwrap(), y)
+        })
+        .collect();
+    assert_eq!(origins.len(), 3, "{ap}");
+    assert_eq!(origins[0].0, 2.);
+    assert!((60.0..70.0).contains(&origins[2].0), "{ap}");
+    assert!(
+        ((origins[1].1 - origins[0].1).abs() - 4.).abs() < 0.001,
+        "{ap}"
+    );
+}
+
+#[test]
+fn rich_styles_reject_invalid_geometry_conflicts_and_missing_glyphs() {
+    let normal = RichTextStyle::default();
+    for size in [0., -1., f32::NAN, f32::INFINITY] {
+        assert!(normal.with_font_size(size).is_err());
+    }
+    assert!(normal.with_baseline_shift(f32::NAN).is_err());
+    for value in [
+        RichText::new()
+            .with_span("a", normal)
+            .with_span("b", normal.with_paragraph_alignment(TextAlignment::Center)),
+        RichText::new().with_font_span("漢", normal, Font::new(NOTO_SANS.clone(), 0).unwrap()),
+    ] {
+        let field = FormField::text("notes".into()).with_rich_value(Some(value));
+        assert!(matches!(
+            finish(settings_1(), field, false),
+            Err(KrillaError::InvalidTextAppearance(_))
+        ));
+    }
+}
+
+#[test]
+fn rich_single_line_reserves_fixed_width_before_autosizing() {
+    // All glyphs have the same advance. Raising the fixed run by twelve
+    // points should cost each of the twelve scalable glyphs one point.
+    let measure = |fixed| {
+        let normal = RichTextStyle::default();
+        let value = RichText::new()
+            .with_span("W", normal.with_font_size(fixed).unwrap())
+            .with_span("WWWWWWWWWWWW", normal);
+        let field = FormField::text("notes".into()).with_rich_value(Some(value));
+        let pdf = finish(settings_1(), field, true).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/DA (/ff0 0 Tf"));
+        let sizes: Vec<f32> = text
+            .split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .split_once("EMC")
+            .unwrap()
+            .0
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" Tf"))
+            .map(|line| line.split_whitespace().last().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0], fixed);
+        sizes[1]
+    };
+    assert!((measure(8.) - measure(20.) - 1.).abs() < 0.001);
+}
+
+#[test]
+fn rich_family_list_selects_the_first_face_covering_the_span() {
+    let mut value = RichText::new();
+    let normal = RichTextStyle::default();
+    let sans = Font::new(NOTO_SANS.clone(), 0).unwrap();
+    let serif = Font::new(crate::LIBERTINUS_SERIF.clone(), 0).unwrap();
+    assert!(value
+        .push_font_list_span("→", normal, std::slice::from_ref(&sans))
+        .is_err());
+    value
+        .push_font_list_span("→", normal, &[sans, serif])
+        .unwrap();
+    assert_eq!(value.plain_text(), "→");
+    let field = FormField::text("notes".into()).with_rich_value(Some(value));
+    let pdf = finish(settings_1(), field, true).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    // The arrow forces a UTF-16BE hex string for the rich value.
+    let families: String = "font-family:'Noto Sans','Libertinus Serif'"
+        .encode_utf16()
+        .map(|unit| format!("{unit:04X}"))
+        .collect();
+    assert!(
+        text.contains(&families),
+        "{}",
+        text.split_once("/RV ").unwrap().1.lines().next().unwrap()
+    );
+    assert!(text.contains("LibertinusSerif-Regular"));
+}
