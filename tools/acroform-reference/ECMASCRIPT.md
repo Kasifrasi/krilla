@@ -102,3 +102,77 @@ The page and catalog lifecycle tests verify objects and archival diagnostics.
 Actual before/after-save and print callbacks require a separate interactive
 test. Inspect the existing ASCIIHex encoder separately for a missing EOD
 marker in ASCII-compatible test output.
+
+## Percent, calendar and clock actions (J20, J21, J25, J26, J30)
+
+The writer emits scripts for a viewer. The [language](https://ecma-international.org/publications-and-standards/standards/ecma-262/)
+and the [PDF scripting API](https://pdfa.org/resource/iso-21757-ecmascript/)
+serve different purposes. Keep Acrobat-style AF helpers in the reader
+compatibility tests. They require a viewer that implements these functions.
+
+| Input | Keystroke (K) | Format (F) | Optional validation (V) |
+| --- | --- | --- | --- |
+| Fraction | keystroke_percent | format_percent | validate_range for numeric bounds |
+| Date | keystroke_date | format_date | validate_date |
+| Time | keystroke_time | format_time | validate_time |
+
+Use matching options for K and F. For example, 0.125 as a fraction with two
+display decimals gives 12.50%. The stored fraction can have more digits than
+the formatted percentage. The calendar uses three date patterns and the
+clock supports 12 and 24 hours with or without seconds. In the viewer's
+patterns, lowercase mm denotes month and uppercase MM denotes minutes.
+
+The optional validation actions use ordinary ECMAScript and event.rc.
+Each can be attached alone. A blank is allowed. Calendar validation checks
+years 0001 to 9999, month lengths and the Gregorian leap year rule. Time
+validation checks the entire string including seconds and AM/PM as applicable.
+Validate imported data independently. A reader can skip scripts, clear a
+rejected input, or normalize input before delivering the validate event.
+
+With PDF.js 5.6.205, committing 2025-02-31 or 25:61 to the AF-only example
+produced 2025-03-03 or 02:01. The separate calendar_validation fixture uses
+plain text widgets and only validation actions, so the submitted strings reach
+the validator directly. The sandbox test covers 62 commits including blank
+fields, leap centuries, bad delimiters, midnight and noon. It checks rejection
+separately from restoration of the previous field value.
+
+### Reproduce the input checks
+
+Generate the store with the workspace command above. Install Playwright,
+Firefox and pdfjs-dist with its sandbox module. Set CHROMIUM to a compatible
+browser executable. Use a fresh working directory with access to the store
+and tools. The Firefox script does not overwrite existing saved copies.
+
+```sh
+node tools/acroform-reference/verify-pdfjs.cjs
+node tools/acroform-reference/verify-formats.cjs
+node tools/acroform-reference/verify-formats.cjs keyboard
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyFormats.java \
+  store/snapshots/input_formats.pdf 0.25 25.00% 2026-12-13 2026-12-13 09:05 09:05
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyFormats.java \
+  input_formats.saved.pdf 0.125 12.50% 2028-02-29 2028-02-29 23:59 23:59
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyFormats.java \
+  input_formats.keyboard.pdf 0.125 12.50% 2028-02-29 2028-02-29 00:00 00:00
+```
+
+The two Firefox paths commit by clicking outside or moving focus with the
+keyboard. Both reopen with scripting disabled. PDFBox checks the six action
+strings, three stored values and normal appearances without executing scripts.
+The original PDF/A-4 variant is included in the veraPDF suite. Edited copies
+need independent conformance checks.
+
+The following separate diagnostic saves with the last input still focused.
+Run both commands even if the viewer assertion fails.
+
+```sh
+node tools/acroform-reference/verify-formats.cjs focused
+java -cp pdfbox-app-3.0.8.jar tools/acroform-reference/VerifyFormats.java \
+  input_formats.focused.pdf 0.125 12.50% 2028-02-29 2028-02-29 00:00 00:00
+```
+
+In Firefox 153 the PDF.js saveDocument call during an active edit stored
+00:00 but retained the 09:05 appearance. Moving focus first produced 00:00
+in both places. Compare the viewer's own save command and print workflow
+in Acrobat Reader and PDFium. Keep this failure separate from the exporter
+tests. Next, exercise change/changeEx and currentValueIndices with editable
+choices (J19 and J23) and compare reset and recalculation (J18).
