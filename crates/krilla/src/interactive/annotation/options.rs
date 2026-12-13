@@ -1,6 +1,8 @@
 //! Widget-specific interaction options and descriptions.
 use super::*;
+use crate::blend::BlendMode;
 use crate::error::KrillaError;
+use crate::metadata::{pdf_date, DateTime};
 
 /// How a widget reacts visually to a press (ISO 32000-1, Table 188).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,10 +42,17 @@ impl WidgetHighlight {
 #[derive(Default)]
 pub(super) struct WidgetOptions {
     pub(super) icons: Option<Box<ButtonIcons>>,
+    pub(super) dashes: Option<Box<[f32]>>,
+    pub(super) colors: style::WidgetColors,
     pub(super) highlight: WidgetHighlight,
     no_zoom: bool,
     no_rotate: bool,
     toggle_no_view: bool,
+    locked_contents: bool,
+    name: Option<Box<str>>,
+    modified: Option<DateTime>,
+    blend_mode: Option<BlendMode>,
+    associated_files: Box<[String]>,
     pub(super) contents: Option<String>,
     lang: Option<Box<str>>,
     pub(super) captions: Option<Box<Captions>>,
@@ -55,6 +64,18 @@ pub(super) struct Captions {
     pub(super) normal: Option<String>,
     pub(super) rollover: Option<String>,
     pub(super) alternate: Option<String>,
+}
+
+impl Annotation {
+    pub(crate) fn annotation_name(&self) -> Option<&str> {
+        let options = match &self.annotation_type {
+            AnnotationType::Link(_) => return None,
+            AnnotationType::Widget(WidgetAnnotationKind::Simple(w)) => &w.options,
+            AnnotationType::Widget(WidgetAnnotationKind::Named(w)) => &w.options,
+            AnnotationType::Widget(WidgetAnnotationKind::DualState(w)) => &w.options,
+        };
+        options.name.as_deref()
+    }
 }
 
 impl WidgetOptions {
@@ -70,6 +91,42 @@ impl WidgetOptions {
             return Err(KrillaError::InvalidWidget(
                 "ToggleNoView requires PDF 1.5 or later",
             ));
+        }
+        if self.locked_contents && version < PdfVersion::Pdf17 {
+            return Err(KrillaError::InvalidWidget(
+                "LockedContents requires PDF 1.7 or later",
+            ));
+        }
+        if let Some(name) = &self.name {
+            annotation.name(TextStr(name));
+        }
+        if let Some(date) = self.modified {
+            annotation.modified(pdf_date(date));
+        }
+        if let Some(mode) = self.blend_mode {
+            if version < PdfVersion::Pdf20 {
+                return Err(KrillaError::InvalidWidget(
+                    "widget blend mode requires PDF 2.0",
+                ));
+            }
+            if mode != BlendMode::Normal {
+                sc.register_validation_error(ValidationError::Transparency(location));
+            }
+            annotation.pair(Name(b"BM"), mode.to_pdf_name());
+        }
+        if !self.associated_files.is_empty() {
+            if !sc.serialize_settings().supports_associated_files() {
+                return Err(KrillaError::InvalidWidget(
+                    "widget file associations require PDF 2.0 or PDF/A-3",
+                ));
+            }
+            let mut files = annotation.insert(Name(b"AF")).array();
+            for path in &self.associated_files {
+                let file = sc.global_objects.embedded_files.get(path).ok_or(
+                    KrillaError::InvalidWidget("widget refers to a file that was not embedded"),
+                )?;
+                files.item(*file);
+            }
         }
         if let Some(lang) = &self.lang {
             if version < PdfVersion::Pdf20 {
@@ -89,11 +146,12 @@ impl WidgetOptions {
             Visibility::Hidden => AnnotationFlags::HIDDEN,
         };
         flags.set(AnnotationFlags::LOCKED, style.locked);
+        flags.set(AnnotationFlags::LOCKED_CONTENTS, self.locked_contents);
         flags.set(AnnotationFlags::NO_ZOOM, self.no_zoom);
         flags.set(AnnotationFlags::NO_ROTATE, self.no_rotate);
         flags.set(AnnotationFlags::TOGGLE_NO_VIEW, self.toggle_no_view);
         annotation.flags(flags);
-        style.write(annotation, self.captions.as_deref());
+        style.write(annotation, self, sc)?;
         Ok(())
     }
 }
@@ -126,6 +184,41 @@ impl<T> WidgetAnnotation<T> {
         self
     }
 
+    /// Ask editors to lock this annotation's contents (`LockedContents`, PDF 1.7+).
+    /// This is independent of [WidgetStyle::with_locked] and the field's read-only flag.
+    pub fn with_locked_contents(mut self, locked: bool) -> Self {
+        self.options.locked_contents = locked;
+        self
+    }
+
+    /// Identify this placement with an annotation name (`/NM`). The name must
+    /// be unique on its page and is independent of the shared field name.
+    pub fn with_annotation_name(mut self, name: String) -> Self {
+        self.options.name = Some(name.into());
+        self
+    }
+
+    /// Specify when this individual annotation was last modified (`/M`).
+    pub fn with_modification_date(mut self, date: DateTime) -> Self {
+        self.options.modified = Some(date);
+        self
+    }
+
+    /// Blend the widget's appearance with the underlying page (`/BM`, PDF 2.0).
+    /// The default is [BlendMode::Normal].
+    pub fn with_blend_mode(mut self, mode: BlendMode) -> Self {
+        self.options.blend_mode = Some(mode);
+        self
+    }
+
+    /// Associate embedded files with this widget (`/AF`, PDF 2.0 or PDF/A-3).
+    /// Each path must match a file registered with [`Document::embed_file`](crate::Document::embed_file)
+    /// before export. An empty list clears the widget's associations.
+    pub fn with_associated_files(mut self, paths: Vec<String>) -> Self {
+        self.options.associated_files = paths.into();
+        self
+    }
+
     /// Describe this individual annotation (`/Contents`). Set the shared field
     /// tooltip (`/TU`) separately with [FormField::with_alt_name](crate::form::FormField::with_alt_name).
     /// For PDF/UA-2 this description is required when the widget has no
@@ -142,13 +235,22 @@ impl<T> WidgetAnnotation<T> {
         self.options.lang = Some(lang.into());
         self
     }
-}
 
-impl WidgetAnnotation<NamedAppearanceStream> {
     fn captions_mut(&mut self) -> &mut Captions {
         self.options.captions.get_or_insert_with(Default::default)
     }
+}
 
+impl WidgetAnnotation<DualStateAppearanceStream> {
+    /// Set a checkbox or radio button's normal caption (`/MK/CA`). The
+    /// caption leaves the on/off state names and their drawings unchanged.
+    pub fn with_normal_caption(mut self, caption: String) -> Self {
+        self.captions_mut().normal = Some(caption);
+        self
+    }
+}
+
+impl WidgetAnnotation<NamedAppearanceStream> {
     /// Set the pushbutton's normal caption (`/MK/CA`). Automatically drawn
     /// buttons use this text for the normal appearance too. Supply matching
     /// artwork yourself for custom appearance streams.

@@ -313,6 +313,95 @@ fn invalid_frame_dimensions() {
 }
 
 #[test]
+fn border_relief_and_dash_patterns_match_widget_metadata() {
+    let border = |kind| WidgetBorder::solid(2., rgb::Color::black()).with_style(kind);
+    for (kind, key, light_top) in [
+        (BorderStyle::Beveled, "/S /B", true),
+        (BorderStyle::Inset, "/S /I", false),
+    ] {
+        let style = WidgetStyle::new().with_border(border(kind));
+        let pdf = visibility_doc(settings_1(), style).finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(key));
+        // Recessed edges put the highlight on the lower right instead.
+        assert_eq!(text.contains("1 1 1 rg\n2 26 m\n2 2 l"), light_top);
+        assert_eq!(text.contains("1 1 1 rg\n2 26 m\n138 26 l"), !light_top);
+        assert!(text.contains("/Tx BMC\nq\n4 24 m\n136 24 l"));
+    }
+
+    let draw = |kind, pattern: Vec<f32>| {
+        let mut doc = Document::new_with(settings_1());
+        let mut page = doc.start_page();
+        let mut field = FormField::checkbox("check".into(), true);
+        let widget = field
+            .new_widget_auto(wh_to_rect(20., 20.))
+            .with_style(WidgetStyle::new().with_border(border(kind)))
+            .with_border_dashes(pattern);
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        doc.finish()
+    };
+    let pdf = draw(BorderStyle::Dashed, vec![2.5, 1., 3.]).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/D [2.5 1 3]"));
+    assert_eq!(text.matches("[2.5 1 3] 0 d").count(), 2);
+    for (kind, pattern) in [
+        (BorderStyle::Solid, vec![1.]),
+        (BorderStyle::Dashed, vec![0., 0.]),
+        (BorderStyle::Dashed, vec![-1., 2.]),
+        (BorderStyle::Dashed, vec![f32::NAN]),
+    ] {
+        assert!(matches!(
+            draw(kind, pattern),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+}
+
+#[test]
+fn widget_color_arrays_match_auto_appearances() {
+    use krilla::color::{cmyk, luma};
+    let draw = |settings, transparent| {
+        let mut doc = Document::new_with(settings);
+        let mut page = doc.start_page();
+        let mut field = FormField::checkbox("check".into(), true);
+        let widget = field
+            .new_widget_auto(wh_to_rect(20., 20.))
+            .with_style(framed());
+        let widget = if transparent {
+            widget.with_background_color(None).with_border_color(None)
+        } else {
+            widget
+                .with_background_color(Some(luma::Color::white().into()))
+                .with_border_color(Some(cmyk::Color::new(0, 255, 0, 0).into()))
+        };
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        doc.finish()
+    };
+    let pdf = draw(settings_1(), false).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/BG [1]") && text.contains("/BC [0 1 0 0]"));
+    assert_eq!(text.matches("0 1 0 0 K").count(), 2);
+    assert_eq!(text.matches("\n1 g\n").count(), 2);
+
+    let pdf = draw(settings_1(), true).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/BG []") && text.contains("/BC []"));
+    assert!(!text.contains("1.5 w"));
+
+    assert!(matches!(draw(crate::settings_19(), false),
+        Err(KrillaError::Validation(ref errors)) if errors.iter().any(|(e,_)|
+            matches!(e, krilla::configure::ValidationError::MissingCMYKProfile))));
+}
+
+#[test]
 fn explicit_and_implicit_borderless_widgets() {
     use krilla::form::WidgetLayout;
     let zero = WidgetBorder::solid(0., rgb::Color::black()).with_style(BorderStyle::Dashed);

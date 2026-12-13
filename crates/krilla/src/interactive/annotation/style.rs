@@ -1,6 +1,6 @@
 //! Properties shared by all widget annotations.
 use super::*;
-use crate::color::rgb;
+use crate::color::{rgb, RegularColor};
 use crate::error::KrillaError;
 use pdf_writer::types::BorderType;
 
@@ -37,8 +37,13 @@ pub enum WidgetRotation {
 pub enum BorderStyle {
     /// Continuous outline.
     Solid,
-    /// Three-point dashes with three-point gaps.
+    /// Three-point dashes with three-point gaps by default.
+    /// Override with [`WidgetAnnotation::with_border_dashes`].
     Dashed,
+    /// Raised edge with a highlight on the top and left.
+    Beveled,
+    /// Recessed edge with a shadow on the top and left.
+    Inset,
     /// Line below the field.
     Underline,
 }
@@ -47,7 +52,8 @@ pub enum BorderStyle {
 #[derive(Clone, Copy, Debug)]
 pub struct WidgetBorder {
     /// Line width in points. Zero hides the border. A positive width must
-    /// leave space inside the widget.
+    /// leave space inside the widget. Raised and recessed borders use
+    /// another line width on the inside for shading.
     pub width: f32,
     /// RGB line color.
     pub color: rgb::Color,
@@ -65,10 +71,37 @@ impl WidgetBorder {
         }
     }
 
+    pub(crate) fn inset(self) -> f32 {
+        match self.style {
+            BorderStyle::Beveled | BorderStyle::Inset => 2. * self.width,
+            _ => self.width,
+        }
+    }
+
     /// Set the line style.
     pub fn with_style(mut self, style: BorderStyle) -> Self {
         self.style = style;
         self
+    }
+}
+
+// Distinguish an absent override from an explicit empty color array.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WidgetColors {
+    background: Option<Option<RegularColor>>,
+    border: Option<Option<RegularColor>>,
+}
+
+impl WidgetColors {
+    fn resolve(self, style: WidgetStyle) -> Self {
+        Self {
+            background: self
+                .background
+                .or_else(|| style.background.map(|c| Some(c.into()))),
+            border: self
+                .border
+                .or_else(|| style.visible_border().map(|b| Some(b.color.into()))),
+        }
     }
 }
 
@@ -127,7 +160,7 @@ impl WidgetStyle {
         if let Some(border) = self.border {
             if !border.width.is_finite()
                 || border.width < 0.0
-                || 2.0 * border.width >= rect.width().min(rect.height())
+                || 2.0 * border.inset() >= rect.width().min(rect.height())
             {
                 return Err(KrillaError::InvalidWidget("invalid border width"));
             }
@@ -139,15 +172,36 @@ impl WidgetStyle {
         self.border.filter(|b| b.width > 0.0)
     }
 
+    // ISO 32000-1 §§8.4.3.6 and 12.5.4. The border dash phase is always zero.
+    fn dashes(self, custom: Option<&[f32]>) -> KrillaResult<Option<&[f32]>> {
+        if !matches!(self.border, Some(b) if b.style == BorderStyle::Dashed) {
+            if custom.is_some() {
+                return Err(KrillaError::InvalidWidget(
+                    "dash pattern requires a dashed border",
+                ));
+            }
+            return Ok(None);
+        }
+        let pattern = custom.unwrap_or(&[3., 3.]);
+        if pattern.iter().any(|d| !d.is_finite() || *d < 0.) || pattern.iter().all(|d| *d == 0.) {
+            return Err(KrillaError::InvalidWidget("invalid border dash pattern"));
+        }
+        Ok(Some(pattern))
+    }
+
     pub(super) fn write(
         self,
         annotation: &mut pdf_writer::writers::Annotation<'_>,
-        captions: Option<&options::Captions>,
-    ) {
+        options: &WidgetOptions,
+        sc: &mut SerializeContext,
+    ) -> KrillaResult<()> {
+        let captions = options.captions.as_deref();
+        let dashes = self.dashes(options.dashes.as_deref())?;
         let border = self.visible_border();
+        let colors = options.colors.resolve(self);
         if self.rotation != WidgetRotation::None
-            || self.background.is_some()
-            || border.is_some()
+            || colors.background.is_some()
+            || colors.border.is_some()
             || captions.is_some()
         {
             let mut mk = annotation.appearance_characteristics();
@@ -177,13 +231,21 @@ impl WidgetStyle {
                     mk.rotate(270);
                 }
             }
-            if let Some(color) = self.background {
-                let [r, g, b] = color.to_pdf_color();
-                mk.background_color_rgb(r, g, b);
-            }
-            if let Some(border) = border {
-                let [r, g, b] = border.color.to_pdf_color();
-                mk.border_color_rgb(r, g, b);
+            // Table 189 distinguishes absence, no color, gray, RGB and CMYK.
+            for (key, color) in [
+                (Name(b"BG"), colors.background),
+                (Name(b"BC"), colors.border),
+            ] {
+                if let Some(value) = color {
+                    let mut components = mk.insert(key).array();
+                    if let Some(color) = value {
+                        // Check the color profile even for caller-supplied appearances.
+                        if matches!(color, RegularColor::Cmyk(_)) {
+                            color.color_space(sc);
+                        }
+                        components.items(Color::from(color).to_pdf_color());
+                    }
+                }
             }
         }
         if let Some(border) = border {
@@ -191,15 +253,57 @@ impl WidgetStyle {
             bs.width(border.width).style(match border.style {
                 BorderStyle::Solid => BorderType::Solid,
                 BorderStyle::Dashed => BorderType::Dashed,
+                BorderStyle::Beveled => BorderType::Beveled,
+                BorderStyle::Inset => BorderType::Inset,
                 BorderStyle::Underline => BorderType::Underline,
             });
-            if border.style == BorderStyle::Dashed {
-                bs.dashes([3., 3.]);
+            if let Some(pattern) = dashes {
+                bs.dashes(pattern.iter().copied());
             }
         } else {
             // ISO 32000-1 §12.5.4 defaults to one point if /BS and /Border
             // are both absent. Match the borderless initial appearance.
             annotation.border_style().width(0.);
         }
+        Ok(())
+    }
+}
+
+impl<T> WidgetAnnotation<T> {
+    /// Override the style's background with gray, RGB or CMYK. Pass [`None`]
+    /// to request a transparent background even on push buttons.
+    pub fn with_background_color(mut self, color: Option<RegularColor>) -> Self {
+        self.options.colors.background = Some(color);
+        self
+    }
+
+    /// Override the border color with gray, RGB or CMYK. Pass [`None`] to
+    /// hide the border while retaining its width and inset.
+    pub fn with_border_color(mut self, color: Option<RegularColor>) -> Self {
+        self.options.colors.border = Some(color);
+        self
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn frame_background(&self) -> Option<Option<RegularColor>> {
+        self.options.colors.resolve(self.style).background
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn frame_border_color(&self) -> Option<RegularColor> {
+        self.options.colors.resolve(self.style).border.flatten()
+    }
+
+    /// Override the dash and gap lengths in points for a [`BorderStyle::Dashed`]
+    /// border. The pattern repeats from phase zero. Lengths must be finite,
+    /// nonnegative, and include at least one positive entry.
+    pub fn with_border_dashes(mut self, pattern: impl Into<Box<[f32]>>) -> Self {
+        self.options.dashes = Some(pattern.into());
+        self
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn border_dashes(&self) -> KrillaResult<Option<&[f32]>> {
+        self.style.dashes(self.options.dashes.as_deref())
     }
 }

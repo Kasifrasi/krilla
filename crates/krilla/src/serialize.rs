@@ -310,6 +310,9 @@ pub(crate) struct SerializeContext {
     // Actions can be written both on pages and later in merged widgets,
     // after the form has been taken out of global_objects.
     field_targets: HashMap<String, FieldTarget>,
+    // Widget names (/NM) are local to a page. Hide actions can target a
+    // placement on a later page, including a widget merged into its field.
+    named_widgets: HashMap<usize, HashMap<String, Ref>>,
     // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
     pub(crate) merged_widgets: HashMap<Ref, crate::annotation::MergedWidget>,
@@ -366,6 +369,7 @@ impl SerializeContext {
             cur_ref,
             page_tree_ref,
             field_targets: HashMap::new(),
+            named_widgets: HashMap::new(),
             merged_widgets: HashMap::new(),
             page_infos: vec![],
             location: None,
@@ -525,6 +529,16 @@ impl SerializeContext {
 
     pub(crate) fn action_field_targets(&self) -> &HashMap<String, FieldTarget> {
         &self.field_targets
+    }
+
+    pub(crate) fn named_widget_ref(&self, page: usize, name: &str) -> KrillaResult<Ref> {
+        self.named_widgets
+            .get(&page)
+            .and_then(|widgets| widgets.get(name))
+            .copied()
+            .ok_or(KrillaError::InvalidWidget(
+                "unknown widget name on target page",
+            ))
     }
 
     pub(crate) fn validate_action_fields(&self, names: &[String]) -> KrillaResult<()> {
@@ -936,6 +950,22 @@ impl SerializeContext {
             self.global_objects.forms.field_tree = tree;
         }
         let singles = self.global_objects.forms.single_widgets(&mut pages)?;
+        // Reserve only named placements before any annotation actions are written.
+        for (_, page) in &pages {
+            for (index, annotation) in page.annotations.iter().enumerate() {
+                let Some(name) = annotation.annotation_name() else {
+                    continue;
+                };
+                let key = AnnotationIdentifier::new(page.page_index, index);
+                let id = singles.get(&key).copied().unwrap_or_else(|| self.new_ref());
+                let widgets = self.named_widgets.entry(page.page_index).or_default();
+                if widgets.insert(name.to_owned(), id).is_some() {
+                    return Err(KrillaError::InvalidWidget(
+                        "duplicate annotation name on the same page",
+                    ));
+                }
+            }
+        }
         for (ref_, mut page) in pages {
             // Annotations reserve parent-tree keys before the caller can supply
             // the tag tree. Drop unused keys before splitting off merged widgets.

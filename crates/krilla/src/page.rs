@@ -489,7 +489,10 @@ impl InternalPage {
                     annotation_refs.push((id, OnceCell::new()));
                     continue;
                 }
-                let annot_ref = sc.new_ref();
+                let annot_ref = match annotation.annotation_name() {
+                    Some(name) => sc.named_widget_ref(self.page_index, name)?,
+                    None => sc.new_ref(),
+                };
 
                 annotation.serialize(
                     sc,

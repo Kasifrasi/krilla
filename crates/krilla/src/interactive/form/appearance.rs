@@ -549,13 +549,14 @@ pub(crate) fn prepare_widgets(
                 Automatic::Inherit => style::inherit(field)?,
                 style => style,
             };
-            let frame = Frame::new(widget.rect(), widget.style())?;
+            let rect = widget.rect();
             match (widget, style, field) {
                 (
                     WidgetAnnotationKind::Simple(w),
                     Automatic::Signature(label, style),
                     FieldKind::Signature(_),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     w.set_normal_stream(style.draw(
                         Content::Caption(&label),
                         TextAlignment::Center,
@@ -570,6 +571,7 @@ pub(crate) fn prepare_widgets(
                     Automatic::Button(style),
                     FieldKind::PushButton(_),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     if w.has_icons() {
                         return Err(crate::error::KrillaError::InvalidWidget(
                             "button icons require a manual appearance",
@@ -589,6 +591,7 @@ pub(crate) fn prepare_widgets(
                     Automatic::Text(style),
                     FieldKind::Text(field),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     w.set_normal_stream(field.draw_appearance(*style, inherit, frame, sc, chunks)?)
                 }
                 (
@@ -596,6 +599,7 @@ pub(crate) fn prepare_widgets(
                     Automatic::Text(style),
                     FieldKind::ListBox(field),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     w.set_normal_stream(style.draw(
                         Content::List(&field.kind),
                         field.kind.variable_text.text_alignment,
@@ -610,6 +614,7 @@ pub(crate) fn prepare_widgets(
                     Automatic::Text(style),
                     FieldKind::ComboBox(field),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     let combo = &field.kind;
                     let text = combo
                         .custom_value
@@ -629,6 +634,7 @@ pub(crate) fn prepare_widgets(
                     Automatic::Toggle(symbol),
                     FieldKind::Checkbox(_) | FieldKind::Radio(_),
                 ) => {
+                    let frame = Frame::new(rect, w)?;
                     let radio = matches!(field, FieldKind::Radio(_));
                     let off = toggle::draw(frame, radio, symbol, false, sc, chunks)?;
                     let on = toggle::draw(frame, radio, symbol, true, sc, chunks)?;
