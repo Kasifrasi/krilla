@@ -21,7 +21,10 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   on the appropriate release boundary before publishing.
 - FieldGroup still accepts existing struct literals. Defaults are keyed by
   qualified group name. The closest /Ff replaces the entire inherited mask.
-  /V and /DV inheritance currently covers text. Local explicit values win.
+  /V and /DV resolve independently for text, choices, checkboxes and radio
+  groups. Use checkbox_inherited for a checkbox without explicit local values.
+  For indexed buttons the inherited value is the PDF state name. Choice groups
+  use export strings. Ambiguous exports require explicit local indices.
   Typed groups can override document /DA and /Q. Verify /MaxLen before
   drawing combs. Without a document or group style, the first typed group
   reuses a descendant's resolved editing font. Leaf styles remain independent.
@@ -32,12 +35,21 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   always starts with JavaScript. FileSelect, ImportData and SubmitForm only
   encode instructions. Check URI escaping, data-format flags and PDF versions.
   Explicit catalog requirements are opt-in and prohibited under PDF/A.
+  PDF 2.0 handler names must resolve to registered document scripts. Check
+  forward references and penalty bounds. The version is a PDF name. Extension
+  dictionaries are pending. Named visible pages and hidden static templates
+  use separate name trees. Check the latter have no parent or page index.
+  Interactive widgets and page events on hidden templates remain open.
 - A custom shared checkbox state and indexed per-widget export text have
   different semantics. Reject their combination. For /Opt, use separate
   widgets and resolve index names after registration. For partial rollover
   or down artwork, retain both states by reusing the normal drawing.
 - Signature fields remain unsigned. Check /SigFlags, lock targets and the
   PDF 2.0 permission level. Do not claim AppendOnly or actual enforcement.
+  Check legacy encodings independently from digest choices. Signature policy
+  OIDs are distinct from certificate policies. The hash algorithm entry in
+  ISO 32000-2 Table 238 points to subfilters in Table 260. Resolve this
+  discrepancy before adding policy hashes.
 - With simple-text, automatic layout uses explicit fallback fonts and bidi
   runs. The editing font in /DA remains primary. Check strict glyph coverage
   separately. FontSize::Auto retains a zero editing size.
@@ -53,7 +65,8 @@ comparisons as independent verification. Never run untrusted PDF scripts.
   and the isolated Node.js harness. Only the generated programs are run in
   the harness. A PDF reader supplies the document, field, event and util APIs.
 - The rich_text tests cover structured paragraphs, RGB spans, underline and
-  strikeout. Check /RV, /V, /DS and /AP together. Long values use UTF-16BE
+  strikeout, face selection, ordered families, size, baseline and alignment.
+  Compare /RV, /V, /DS and /AP together. Long values use UTF-16BE
   streams. Arbitrary XHTML and CSS imports are outside this subset.
 - In signature.rs verify that an unsigned placeholder, optional /SV constraints
   and /Lock are independent. Check the separate /SV, /Cert and /TimeStamp
@@ -61,13 +74,29 @@ comparisons as independent verification. Never run untrusted PDF scripts.
 - In widget_options.rs check icon references in the same /MK as the caption.
   Manual icons need matching authored appearances. The icon-only constructor
   reuses its stream. PDF/A still rejects conditional appearances.
+  For /OC check shared group references, membership policies, /Order and
+  /OFF. The named configuration controls widget visibility from PDF 1.5.
+  Annotation flags still apply. Layer expressions are outside this API.
 - Embedded editing fonts now include TrueType collection faces and static
   instances of variable TrueType and CFF2. Instancing preserves the glyphs
-  and Unicode mapping but drops advanced layout tables. Static CFF1 and
-  instancing fonts with a no-subsetting restriction remain unsupported.
+  and Unicode mapping but drops advanced layout tables. PDF 1.6 and later allow
+  complete static OpenType CFF1 faces. Check stable IDs and Unicode mappings
+  even for unused characters. No-subsetting rights preclude instancing and
+  rekeying but allow an unchanged name-keyed or identity CFF1 program.
 - PDF/UA-2 is experimental. See tests/src/validate/ua2.rs and the positive and
   negative veraPDF checks. Full ISO 32005 containment and human assessment
   remain separate from this profile's form checks.
+
+## Choice inheritance across readers
+
+A PDFBox 3.0.8 comparison used two editable comboboxes in separate PDFs.
+Each had the same options, two widgets and the same initial label. With /V
+(EUR) and /DV (CHF) on the parent, PDField.getInheritableAttribute resolved
+both strings, while PDChoice.getValue and getDefaultValue returned empty
+lists. With the two entries on the leaf, those public methods returned EUR
+and CHF. Poppler rendered both placements with the expected label in both
+files. For consumers relying on these accessors, set the two values on the
+leaf. Keep inheritance opt-in and avoid copying values to every child.
 
 ## Scope of further acceptance
 
