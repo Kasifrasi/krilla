@@ -777,6 +777,15 @@ pub enum Node {
 }
 
 impl Node {
+    // Dummy identifiers (for example, print-only widgets in PDF/UA-2)
+    // disappear during serialization. An empty subgroup is not a label either.
+    fn has_content(&self) -> bool {
+        match self {
+            Self::Group(group) => group.children.iter().any(Self::has_content),
+            Self::Leaf(id) => matches!(id.0, IdentifierInner::Real(_)),
+        }
+    }
+
     pub(crate) fn serialize(
         &self,
         sc: &mut SerializeContext,
@@ -1338,10 +1347,13 @@ fn validate_widget_tags(
         return;
     };
     let form = parent.filter(|group| matches!(group.tag, TagKind::Form(_)));
-    let labeled = profile == Accessibility::UA2 && form.is_some_and(|group| {
-        group.children.iter().any(|child| matches!(child,
-            Node::Group(label) if matches!(label.tag, TagKind::Lbl(_)) && !label.children.is_empty()))
-    });
+    let labeled = profile == Accessibility::UA2
+        && form.is_some_and(|group| {
+            group.children.iter().any(|child| {
+                matches!(child, Node::Group(label) if matches!(label.tag, TagKind::Lbl(_)))
+                    && child.has_content()
+            })
+        });
 
     let mut count = 0;
     let mut conflicting_alt = false;

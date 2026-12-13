@@ -153,6 +153,20 @@ impl WidgetOptions {
                     "widget language requires PDF 2.0",
                 ));
             }
+            // Check subtag boundaries without requiring a language registry.
+            if !lang.is_empty() {
+                let first = lang.split('-').next().unwrap();
+                if !first.bytes().all(|b| b.is_ascii_alphabetic())
+                    || (first.len() == 1
+                        && (!matches!(first, "i" | "I" | "x" | "X") || lang.len() == 1))
+                    || lang.split('-').any(|part| {
+                        !(1..=8).contains(&part.len())
+                            || !part.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                {
+                    return Err(KrillaError::InvalidWidget("invalid language subtag"));
+                }
+            }
             annotation.pair(Name(b"Lang"), TextStr(lang));
         }
         if self.toggle_no_view || style.visibility != Visibility::Visible {
@@ -250,7 +264,9 @@ impl<T> WidgetAnnotation<T> {
     }
 
     /// Specify the natural language of this annotation's text as a BCP 47
-    /// language tag (`/Lang`, PDF 2.0).
+    /// language tag (`/Lang`, PDF 2.0). Use an empty string for unknown
+    /// language. Krilla checks basic subtag syntax. The author is responsible
+    /// for the full tag, including registered subtags and their order.
     pub fn with_lang(mut self, lang: String) -> Self {
         self.options.lang = Some(lang.into());
         self

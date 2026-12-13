@@ -78,29 +78,37 @@ impl Cacheable for EmbeddedFile {
             stream_chunk.embedded_file(stream_ref, file_stream.encoded_data());
         file_stream.write_filters(embedded_file_stream.deref_mut().deref_mut());
 
+        // PDF 2.0 associates embedded files with the catalog. Unknown
+        // media use the generic subtype specified by 14.13.2.
+        let pdf20 = sc.serialize_settings().pdf_version() >= PdfVersion::Pdf20;
         if let Some(mime_type) = &self.mime_type {
             embedded_file_stream.subtype(mime_type.0.to_pdf_name());
         } else {
+            if pdf20 {
+                embedded_file_stream.subtype(Name(b"application/octet-stream"));
+            }
             sc.register_validation_error(ValidationError::EmbeddedFile(
                 EmbedError::MissingMimeType,
                 self.location,
             ));
         }
 
-        let mut params = embedded_file_stream.params();
-        params.size(self.data.as_ref().len() as i32);
-
-        if let Some(date_time) = &self.modification_date {
-            let date = pdf_date(*date_time);
-            params.modification_date(date);
-        } else {
+        // A parameter dictionary on an associated file must include the
+        // source modification date. Omit it if that date is unknown.
+        if self.modification_date.is_some() || !pdf20 {
+            let mut params = embedded_file_stream.params();
+            params.size(self.data.as_ref().len() as i32);
+            if let Some(date) = self.modification_date {
+                params.modification_date(pdf_date(date));
+            }
+        }
+        if self.modification_date.is_none() {
             sc.register_validation_error(ValidationError::EmbeddedFile(
                 EmbedError::MissingDate,
                 self.location,
             ));
         }
 
-        params.finish();
         embedded_file_stream.finish();
 
         let mut file_spec = chunk.file_spec(root_ref);

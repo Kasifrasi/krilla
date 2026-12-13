@@ -882,7 +882,16 @@ fn automatic_push_button() {
     doc.set_field_tree(fields);
     let pdf = doc.finish().unwrap();
     let text = String::from_utf8_lossy(&pdf);
-    assert!(text.contains("/N <<") && text.contains("/S /ResetForm"));
+    assert!(text.contains("/S /ResetForm"));
+    assert!(text
+        .split_once("/N ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with(" 0 R"));
+    assert!(!text.contains("/AS "));
     assert_eq!(text.matches(" Tm").count(), 1);
     assert!(!text.contains("/Tx BMC"));
     if crate::STORE.is_some() {

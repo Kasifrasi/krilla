@@ -960,9 +960,14 @@ impl SerializeContext {
             self.global_objects.forms.field_tree = tree;
         }
         let singles = self.global_objects.forms.single_widgets(&mut pages)?;
-        // Reserve only named placements before any annotation actions are written.
+        // Validate resources and reserve names before writing annotation actions.
         for (_, page) in &pages {
             for (index, annotation) in page.annotations.iter().enumerate() {
+                if let crate::annotation::AnnotationType::Widget(widget) =
+                    &annotation.annotation_type
+                {
+                    widget.validate_streams(self)?;
+                }
                 let Some(name) = annotation.annotation_name() else {
                     continue;
                 };

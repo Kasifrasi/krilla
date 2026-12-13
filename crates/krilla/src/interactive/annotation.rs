@@ -720,7 +720,12 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         self.style.validate(self.rect)?;
         options.write(&mut annotation, sc, location, self.style)?;
 
-        T::serialize_appearance(&mut annotation, appearance_refs, options.highlight);
+        T::serialize_appearance(
+            &mut annotation,
+            appearance_refs,
+            options.highlight,
+            sc.serialize_settings().validators().archival().is_some(),
+        );
 
         let parent_ref = self
             .parent
@@ -769,21 +774,25 @@ impl MergedWidget {
         widget.rect(self.rect.to_pdf_rect()).page(self.page);
         self.options
             .write(&mut widget, sc, self.location, self.style)?;
+        let archival = sc.serialize_settings().validators().archival().is_some();
         match self.appearance {
             WidgetAppearance::Simple(refs) => SimpleAppearanceStream::serialize_appearance(
                 &mut widget,
                 refs,
                 self.options.highlight,
+                archival,
             ),
             WidgetAppearance::Named(refs) => NamedAppearanceStream::serialize_appearance(
                 &mut widget,
                 refs,
                 self.options.highlight,
+                archival,
             ),
             WidgetAppearance::DualState(refs) => DualStateAppearanceStream::serialize_appearance(
                 &mut widget,
                 refs,
                 self.options.highlight,
+                archival,
             ),
         }
         if let Some(parent) = self.struct_parent {
@@ -928,6 +937,7 @@ trait SerializableAppearance {
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
         highlight: WidgetHighlight,
+        archival: bool,
     );
 }
 
@@ -1051,6 +1061,7 @@ impl SerializableAppearance for SimpleAppearanceStream {
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
         highlight: WidgetHighlight,
+        _archival: bool,
     ) {
         highlight.write(annotation, refs.down.is_some());
 
@@ -1088,7 +1099,18 @@ impl SerializableAppearance for NamedAppearanceStream {
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
         highlight: WidgetHighlight,
+        archival: bool,
     ) {
+        // A push button has a single drawing per interaction (12.5.5).
+        // PDF/A requires a state dictionary for button fields.
+        if !archival {
+            return SimpleAppearanceStream::serialize_appearance(
+                annotation,
+                refs.appearance,
+                highlight,
+                archival,
+            );
+        }
         let name = Name(refs.name.as_bytes());
         annotation.appearance_state(name);
 
@@ -1129,6 +1151,7 @@ impl SerializableAppearance for DualStateAppearanceStream {
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
         highlight: WidgetHighlight,
+        _archival: bool,
     ) {
         let off_name = Name(refs.off.name.as_bytes());
         let on_name = Name(refs.on.name.as_bytes());

@@ -37,12 +37,22 @@ def check_da(pdf, form, da, name):
 def check_button(pdf, widget, flags, name):
     """Check all supplied state drawings, including the selected normal state."""
     normal = widget["/AP"]["/N"]
-    require(widget["/AS"] in normal, f"{name}: /AS has no matching /AP /N")
-    if not flags & (1 << 16):  # Check box or radio
-        require("/Off" in normal and len(normal) == 2, f"{name}: incomplete toggle states")
+    single = isinstance(normal, StreamObject)
+    push = flags & (1 << 16)
+    if single:
+        require(push and "/AS" not in widget, f"{name}: unexpected single-state drawing")
+    else:
+        require(widget["/AS"] in normal, f"{name}: /AS has no matching /AP /N")
+        if not push:
+            require("/Off" in normal and len(normal) == 2, f"{name}: incomplete toggle states")
     for mode in widget["/AP"]:
-        states = widget["/AP"][mode]
-        require(states.keys() == normal.keys(), f"{name}: {mode} mismatches normal states")
+        entry = widget["/AP"][mode]
+        if single:
+            states = {"push": entry}
+        else:
+            require(not isinstance(entry, StreamObject) and entry.keys() == normal.keys(),
+                    f"{name}: {mode} mismatches normal states")
+            states = entry
         for state in states:
             stream = states[state]
             require(isinstance(stream, StreamObject) and stream["/Subtype"] == "/Form",

@@ -3,6 +3,90 @@ use krilla::error::{KrillaError::InvalidTextAppearance, KrillaResult};
 use krilla::form::appearance::{FontSize, TextFieldStyle};
 use krilla::form::Node;
 
+#[test]
+fn widget_stream_resources_belong_to_the_target_document() {
+    use krilla::annotation::ButtonIcons;
+    use krilla::error::KrillaError;
+    use krilla::form::WidgetLayout;
+
+    let rect = wh_to_rect(50., 20.);
+    let mut source = Document::new_with(crate::settings_1());
+    let mut page = source.start_page();
+    let mut surface = page.surface();
+    let plain = square_stream(surface.stream_builder(), blue_fill(1.));
+    let mut builder = surface.stream_builder();
+    let mut text = builder.surface_with_bbox(rect);
+    text.draw_text(
+        Point::from_xy(1., 14.),
+        Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+        10.,
+        "Send",
+        false,
+        TextDirection::Auto,
+    );
+    text.finish();
+    let foreign = builder.finish();
+    surface.finish();
+    page.finish();
+    source.finish().unwrap();
+
+    for layout in [WidgetLayout::Separate, WidgetLayout::MergeSingle] {
+        for case in ["simple", "named", "dual", "icon", "local"] {
+            let mut doc = Document::new_with(crate::settings_1());
+            doc.set_widget_layout(layout);
+            let mut page = doc.start_page();
+            let mut tree = FieldTree::new();
+            match case {
+                "simple" => {
+                    let mut field = FormField::signature("sign".into());
+                    let widget = field.new_widget(rect, foreign.clone());
+                    page.add_widget_annotation(&mut field, widget.into());
+                    tree.push(field);
+                }
+                "dual" => {
+                    let mut field = FormField::checkbox("check".into(), false);
+                    let widget = field
+                        .new_widget_auto(rect)
+                        .with_on_rollover_appearance(Some(foreign.clone()));
+                    page.add_widget_annotation(&mut field, widget.into());
+                    tree.push(field);
+                }
+                _ => {
+                    let mut field = FormField::push_button("send".into());
+                    let widget = match case {
+                        "named" => field.new_widget_icon(rect, foreign.clone()),
+                        "icon" => field.new_widget(rect, plain.clone()).with_button_icons(
+                            ButtonIcons::new(plain.clone()).with_down(foreign.clone()),
+                        ),
+                        _ => {
+                            // Local graphics state and a foreign resource-free stream are safe.
+                            let local =
+                                square_stream(page.surface().stream_builder(), red_fill(0.5));
+                            field
+                                .new_widget_icon(rect, local)
+                                .with_down_appearance(Some(plain.clone()))
+                        }
+                    };
+                    page.add_widget_annotation(&mut field, widget.into());
+                    tree.push(field);
+                }
+            }
+            page.finish();
+            doc.set_field_tree(tree);
+            let result = doc.finish();
+            if case == "local" {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(result, Err(KrillaError::InvalidWidget(reason))
+                    if reason.contains("another document")),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 const MISSING: &str = "\u{10ffff}";
 
 fn export(field: Node, strict: bool) -> KrillaResult<Vec<u8>> {
@@ -157,5 +241,68 @@ fn check_replaceable_text_only_on_variable_fields() {
             )),
             "{case}"
         );
+    }
+}
+
+#[test]
+fn ua2_label_needs_content_after_artifact_removal() {
+    use krilla::annotation::{Visibility, WidgetStyle};
+    use krilla::configure::{Accessibility, ConfigurationBuilder, ValidationError};
+    use krilla::tagging::{ContentTag, SpanTag, Tag, TagGroup, TagTree};
+
+    for (nested, real) in [(false, false), (true, false), (true, true)] {
+        let mut settings = crate::settings_1();
+        settings.configuration = ConfigurationBuilder::new()
+            .with_accessibility_validator(Accessibility::UA2)
+            .finish()
+            .unwrap();
+        let mut doc = Document::new_with(settings);
+        doc.set_metadata(crate::metadata_2());
+        let mut page = doc.start_page();
+        let mut field = FormField::checkbox("paid".into(), false);
+        let print = field
+            .new_widget_auto(wh_to_rect(20., 20.))
+            .with_style(WidgetStyle::new().with_visibility(Visibility::PrintOnly));
+        let dummy = page.add_widget_annotation(&mut field, print.into());
+        let mut label = TagGroup::new(Tag::Lbl);
+        if nested {
+            let mut span = TagGroup::new(Tag::Span);
+            span.push(dummy);
+            if real {
+                let mut surface = page.surface();
+                span.push(surface.start_tagged(ContentTag::Span(SpanTag::empty())));
+                surface.draw_text(
+                    Point::from_xy(10., 50.),
+                    Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+                    12.,
+                    "Paid",
+                    false,
+                    TextDirection::Auto,
+                );
+                surface.end_tagged();
+            }
+            label.push(span);
+        } else {
+            label.push(dummy);
+        }
+        let mut form = TagGroup::new(Tag::Form);
+        form.push(label);
+        let shown = field.new_widget_auto(Rect::from_xywh(50., 35., 20., 20.).unwrap());
+        form.push(page.add_widget_annotation(&mut field, shown.into()));
+        page.finish();
+        let mut tags = TagTree::new();
+        tags.push(form);
+        doc.set_tag_tree(tags);
+        let mut fields = FieldTree::new();
+        fields.push(field);
+        doc.set_field_tree(fields);
+        if real {
+            doc.finish().unwrap();
+        } else {
+            assert_eq!(
+                crate::validation_errors(doc.finish()),
+                vec![ValidationError::MissingAnnotationAltText(None)]
+            );
+        }
     }
 }
