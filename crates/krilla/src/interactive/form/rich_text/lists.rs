@@ -2,6 +2,8 @@
 //! and widget layout see the same inline spans and logical byte offsets.
 use super::*;
 
+mod counters;
+
 /// A list element. [ListMarker] can override the default at each level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ListStyle {
@@ -20,8 +22,12 @@ impl ListStyle {
     }
 }
 
-/// Supported XFA 3.3 `list-style-type` values. Alphabetic counters below
-/// one and Roman counters outside 1–3999 fall back to decimal.
+/// XFA 3.3 `list-style-type` values. Aliases retain their spelling in XHTML.
+/// Alphabetic counters below one, Roman counters outside 1–3999 and Hebrew
+/// counters outside 1–10999 fall back to decimal. Chinese and Japanese
+/// numerals beyond ±9999 use CJK decimal digits for positive values and
+/// ordinary decimal for negative values. Supply fonts covering the markers
+/// as well as the item text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ListMarker {
@@ -59,6 +65,40 @@ pub enum ListMarker {
     Lao,
     /// Thai digits.
     Thai,
+    /// Alias of [Self::Khmer].
+    Cambodian,
+    /// Alias of [Self::Persian].
+    Urdu,
+    /// Alias of [Self::LowerLatin].
+    LowerAlpha,
+    /// Alias of [Self::UpperLatin].
+    UpperAlpha,
+    /// Korean syllables in alphabetical order.
+    Hangul,
+    /// Korean consonants in alphabetical order.
+    HangulConsonant,
+    /// Hiragana in gojūon order.
+    Hiragana,
+    /// Hiragana in iroha order.
+    HiraganaIroha,
+    /// Katakana in gojūon order.
+    Katakana,
+    /// Katakana in iroha order.
+    KatakanaIroha,
+    /// Hebrew additive numerals.
+    Hebrew,
+    /// Formal Japanese numerals.
+    JapaneseFormal,
+    /// Informal Japanese numerals.
+    JapaneseInformal,
+    /// Financial numerals in simplified Chinese.
+    SimplifiedChineseFormal,
+    /// Informal numerals in simplified Chinese.
+    SimplifiedChineseInformal,
+    /// Financial numerals in traditional Chinese.
+    TraditionalChineseFormal,
+    /// Informal numerals in traditional Chinese.
+    TraditionalChineseInformal,
 }
 
 impl ListMarker {
@@ -81,86 +121,25 @@ impl ListMarker {
             Self::Khmer => "khmer",
             Self::Lao => "lao",
             Self::Thai => "thai",
+            Self::Cambodian => "cambodian",
+            Self::Urdu => "urdu",
+            Self::LowerAlpha => "lower-alpha",
+            Self::UpperAlpha => "upper-alpha",
+            Self::Hangul => "hangul",
+            Self::HangulConsonant => "hangul-consonant",
+            Self::Hiragana => "hiragana",
+            Self::HiraganaIroha => "hiragana-iroha",
+            Self::Katakana => "katakana",
+            Self::KatakanaIroha => "katakana-iroha",
+            Self::Hebrew => "hebrew",
+            Self::JapaneseFormal => "japanese-formal",
+            Self::JapaneseInformal => "japanese-informal",
+            Self::SimplifiedChineseFormal => "simp-chinese-formal",
+            Self::SimplifiedChineseInformal => "simp-chinese-informal",
+            Self::TraditionalChineseFormal => "trad-chinese-formal",
+            Self::TraditionalChineseInformal => "trad-chinese-informal",
         }
     }
-
-    fn label(self, number: i64) -> String {
-        let digits = |zero: char| {
-            number
-                .to_string()
-                .chars()
-                .map(|c| {
-                    c.to_digit(10)
-                        .and_then(|d| char::from_u32(zero as u32 + d))
-                        .unwrap_or(c)
-                })
-                .collect::<String>()
-        };
-        let mut label = match self {
-            Self::Disc => return "•".into(),
-            Self::Circle => return "◦".into(),
-            Self::Square => return "▪".into(),
-            Self::None => return String::new(),
-            Self::DecimalLeadingZero if number < 0 => format!("{number:03}"),
-            Self::DecimalLeadingZero => format!("{number:02}"),
-            Self::LowerLatin => alphabetic(number, "abcdefghijklmnopqrstuvwxyz"),
-            Self::UpperLatin => alphabetic(number, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-            Self::LowerGreek => alphabetic(number, "αβγδεζηθικλμνξοπρστυφχψω"),
-            Self::UpperGreek => alphabetic(number, "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"),
-            Self::LowerRoman => roman(number).to_ascii_lowercase(),
-            Self::UpperRoman => roman(number),
-            Self::ArabicIndic => digits('٠'),
-            Self::Persian => digits('۰'),
-            Self::Khmer => digits('០'),
-            Self::Lao => digits('໐'),
-            Self::Thai => digits('๐'),
-            Self::Decimal => number.to_string(),
-        };
-        label.push('.');
-        label
-    }
-}
-
-fn alphabetic(mut number: i64, alphabet: &str) -> String {
-    if number < 1 {
-        return number.to_string();
-    }
-    let base = alphabet.chars().count() as i64;
-    let mut result = String::new();
-    while number > 0 {
-        number -= 1;
-        result.insert(0, alphabet.chars().nth((number % base) as usize).unwrap());
-        number /= base;
-    }
-    result
-}
-
-fn roman(mut number: i64) -> String {
-    if !(1..=3999).contains(&number) {
-        return number.to_string();
-    }
-    let mut result = String::new();
-    for (n, letters) in [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ] {
-        while number >= n {
-            result.push_str(letters);
-            number -= n;
-        }
-    }
-    result
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,7 +182,8 @@ pub struct RichTextListItem {
 impl RichTextListItem {
     /// Use inline spans and [line breaks](RichText::push_line_break).
     /// The first span sets paragraph properties. XFA ignores first-line
-    /// indents on list items. Set defaults on the enclosing field value only. Add nested lists with [Self::with_child].
+    /// indents on list items. Set defaults on the enclosing field value
+    /// only. Add nested lists with [Self::with_child].
     pub fn new(content: RichText) -> Self {
         Self {
             content,

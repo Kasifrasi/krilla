@@ -1156,3 +1156,146 @@ fn strict_fit_checks_scaled_rich_defaults_in_each_widget() {
         ))
     ));
 }
+
+#[test]
+fn localized_list_counters_keep_xhtml_keywords_and_plain_markers() {
+    use krilla::form::rich_text::{ListMarker::*, ListStyle, RichTextList, RichTextListItem};
+    let cases = [
+        (Cambodian, "cambodian", 12, "១២"),
+        (Urdu, "urdu", 12, "۱۲"),
+        (LowerAlpha, "lower-alpha", 27, "aa"),
+        (UpperAlpha, "upper-alpha", 27, "AA"),
+        (Hangul, "hangul", 15, "가가"),
+        (HangulConsonant, "hangul-consonant", 14, "ㅎ"),
+        (Hiragana, "hiragana", 49, "ああ"),
+        (HiraganaIroha, "hiragana-iroha", 47, "す"),
+        (Katakana, "katakana", 48, "ン"),
+        (KatakanaIroha, "katakana-iroha", 48, "イイ"),
+        (Hebrew, "hebrew", 15, "טו"),
+        (Hebrew, "hebrew", 1016, "א׳טז"),
+        (Hebrew, "hebrew", 10999, "י׳תתקצט"),
+        (Hebrew, "hebrew", 11000, "11000"),
+        (JapaneseFormal, "japanese-formal", -1010, "マイナス壱阡壱拾"),
+        (JapaneseInformal, "japanese-informal", 1010, "千十"),
+        (JapaneseInformal, "japanese-informal", 0, "〇"),
+        (
+            SimplifiedChineseFormal,
+            "simp-chinese-formal",
+            2036,
+            "贰仟零叁拾陆",
+        ),
+        (
+            SimplifiedChineseInformal,
+            "simp-chinese-informal",
+            -12,
+            "负十二",
+        ),
+        (
+            SimplifiedChineseInformal,
+            "simp-chinese-informal",
+            1010,
+            "一千零一十",
+        ),
+        (
+            TraditionalChineseFormal,
+            "trad-chinese-formal",
+            2036,
+            "貳仟零參拾陸",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            -1001,
+            "負一千零一",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            10000,
+            "一〇〇〇〇",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            -10000,
+            "-10000",
+        ),
+    ];
+    let mut value = RichText::new();
+    for (marker, _, start, expected) in cases {
+        value
+            .push_rich_list(
+                RichTextList::new(ListStyle::Ordered)
+                    .with_marker(marker)
+                    .with_start(start)
+                    .with_item(RichTextListItem::plain("x")),
+            )
+            .unwrap();
+        assert_eq!(
+            value.plain_text().lines().next_back().unwrap(),
+            format!("{expected}. x"),
+            "{marker:?}"
+        );
+    }
+    let plain: String = value
+        .plain_text()
+        .encode_utf16()
+        .map(|u| format!("{u:04X}"))
+        .collect();
+    let style =
+        TextFieldStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), FontSize::Auto).unwrap();
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_text_style(&style)
+        .with_rich_value(Some(value));
+    let bytes = finish(version(PdfVersion::Pdf20), field, false).unwrap();
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(pdf.contains(&format!("/V <FEFF{plain}>")));
+    for (_, keyword, start, _) in cases {
+        assert!(pdf.contains(&format!(
+            r#"<ol start="{start}" style="list-style-type:{keyword};"><li>x</li></ol>"#
+        )));
+    }
+}
+
+#[test]
+fn compound_cjk_labels_use_the_drawing_fallback() {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+    let child = RichTextList::new(ListStyle::Ordered)
+        .with_marker(ListMarker::Katakana)
+        .with_item(RichTextListItem::plain("child"));
+    let mut value = RichText::new();
+    value
+        .push_rich_list(
+            RichTextList::new(ListStyle::Ordered)
+                .with_compound(true)
+                .with_marker(ListMarker::JapaneseInformal)
+                .with_start(10)
+                .with_item(RichTextListItem::plain("parent").with_child(child)),
+        )
+        .unwrap();
+    assert_eq!(value.plain_text(), "十. parent\n  十.ア. child");
+    let mut doc = Document::new_with(version(PdfVersion::Pdf20));
+    doc.set_form_fallback_fonts(vec![Font::new(crate::NOTO_SANS_CJK.clone(), 0).unwrap()]);
+    let style = TextFieldStyle::new(
+        Font::new(NOTO_SANS.clone(), 0).unwrap(),
+        FontSize::Fixed(10.),
+    )
+    .unwrap();
+    let mut field = FormField::text("steps".into())
+        .with_text_style(&style)
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let mut page = doc.start_page();
+    let widget = field.new_widget_styled(wh_to_rect(180., 90.));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    doc.set_field_tree(FieldTree {
+        fields: vec![field.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    assert!(data.contains("NotoSansCJK"));
+    assert!(data.contains("list-style-type:japanese-informal;xfa-list-item-tags:compound;"));
+    assert!(data.contains("list-style-type:katakana;"));
+}
