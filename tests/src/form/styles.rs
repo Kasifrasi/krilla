@@ -297,13 +297,50 @@ fn choice_styles_preserve_selected_exports() {
 }
 
 #[test]
+fn choice_custom_reset_is_independent_of_current_selection() {
+    for (indexed, current, reset) in [(true, "CAD", "USD"), (false, "USD", "CAD")] {
+        let mut doc = Document::new_with(settings_1());
+        let mut page = doc.start_page();
+        let mut tree = FieldTree::new();
+        let mut combo = FormField::combobox("currency".into())
+            .with_edit(true)
+            .with_sorted(true)
+            .with_options(vec![
+                ChoiceOption::new("USD".into(), None),
+                ChoiceOption::new("EUR".into(), None),
+            ])
+            .with_text_style(&style(FontSize::Auto))
+            .with_value(Some(0))
+            .with_default_value(Some(0))
+            .with_custom_default_value(Some("CAD".into()));
+        if indexed {
+            combo.set_custom_value(Some("CAD".into()));
+            combo.set_default_value(Some(0));
+        }
+        let widget = combo.new_widget_styled(Rect::from_xywh(10., 10., 140., 26.).unwrap());
+        page.add_widget_annotation(&mut combo, widget.into());
+        tree.push(combo);
+        page.finish();
+        doc.set_field_tree(tree);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(&format!("/V ({current})")));
+        assert!(text.contains(&format!("/DV ({reset})")));
+        assert!(text.contains("/Opt [(EUR) (USD)]"));
+    }
+}
+
+#[test]
 fn reject_invalid_choice_settings() {
-    for case in ["top", "custom", "commit"] {
+    for case in ["top", "custom", "custom reset", "commit"] {
         let mut doc = Document::new_with(crate::settings_17());
         doc.start_page().finish();
         let mut tree = FieldTree::new();
         match case {
             "top" => tree.push(FormField::listbox("list".into()).with_top_index(2)),
+            "custom reset" => tree.push(
+                FormField::combobox("combo".into()).with_custom_default_value(Some("text".into())),
+            ),
             "custom" => tree
                 .push(FormField::combobox("combo".into()).with_custom_value(Some("text".into()))),
             _ => tree.push(FormField::combobox("combo".into()).with_commit_on_change(true)),

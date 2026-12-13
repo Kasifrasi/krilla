@@ -52,6 +52,19 @@ impl FormField<kind::ComboBox> {
         self.set_custom_value(text);
         self
     }
+
+    /// Replace the reset selection with free text without changing the current
+    /// value. Requires [Self::set_edit]. Pass `None` to clear the reset value.
+    pub fn set_custom_default_value(&mut self, text: Option<String>) {
+        self.kind.default_value = None;
+        self.kind.custom_default_value = text;
+    }
+
+    /// Set free text for reset. See [Self::set_custom_default_value].
+    pub fn with_custom_default_value(mut self, text: Option<String>) -> Self {
+        self.set_custom_default_value(text);
+        self
+    }
 }
 
 fn check_flags(flags: FieldFlags, version: PdfVersion) -> KrillaResult<()> {
@@ -138,7 +151,9 @@ impl AcroForm {
                     Node::Leaf(FieldKind::ComboBox(field)) => {
                         let combo = &mut field.kind;
                         check_flags(field.flags, version)?;
-                        if combo.custom_value.is_some() && !field.flags.contains(FieldFlags::EDIT) {
+                        if (combo.custom_value.is_some() || combo.custom_default_value.is_some())
+                            && !field.flags.contains(FieldFlags::EDIT)
+                        {
                             return Err(InvalidChoice(format!(
                                 "{:?} requires an editable combo box for custom text",
                                 field.name

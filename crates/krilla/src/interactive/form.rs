@@ -1175,6 +1175,7 @@ impl FormField<kind::ComboBox> {
     /// of the combobox field.
     /// The default affects reset. The current selection determines the initial display.
     pub fn set_default_value(&mut self, value: Option<usize>) {
+        self.kind.custom_default_value = None;
         self.kind.default_value = value;
     }
 
@@ -1600,6 +1601,7 @@ pub mod kind {
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
         pub(super) custom_value: Option<String>,
+        pub(super) custom_default_value: Option<String>,
         pub(super) variable_text: VariableText,
         pub(super) value: Option<usize>,
         pub(super) default_value: Option<usize>,
@@ -1645,7 +1647,11 @@ pub mod kind {
                 .or_else(|| self.value.map(|i| self.get_option_value(i)));
             field.choice_value(value);
 
-            let default_value = self.default_value.map(|i| self.get_option_value(i));
+            let default_value = self
+                .custom_default_value
+                .as_deref()
+                .map(TextStr)
+                .or_else(|| self.default_value.map(|i| self.get_option_value(i)));
             field.choice_default_value(default_value);
 
             let mut options = field.choice_options();
