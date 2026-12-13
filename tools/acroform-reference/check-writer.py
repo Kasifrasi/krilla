@@ -113,31 +113,38 @@ def read_map():
     return keys, tests, ids
 
 
-def check_requirements(ids):
-    rows = (HERE / "requirements.tsv").read_text(encoding="utf-8").splitlines()
+def check_edition(ids, version, path, digest):
+    rows = (HERE / path).read_text(encoding="utf-8").splitlines()
+    legacy = version == "1.7"
+    columns = "pdf17 pdf20" if legacy else "clause page"
     require(rows[0].split("\t") ==
-            "pdf17 pdf20 locator status writer requirement assessment".split(),
-            "unexpected requirements.tsv header")
+            (columns + " locator status writer requirement assessment").split(),
+            f"unexpected {path} header")
     counts = Counter()
-    seen, tables, crosswalk = set(), set(), set()
+    seen, tables, clauses, inventory = set(), set(), set(), []
     for number, line in enumerate(rows[1:], 2):
         fields = line.split("\t")
-        require(len(fields) == 7 and all(f.strip() for f in fields), f"invalid requirement {number}")
-        old, new, locator, state, links, _, _ = fields
-        address = (old if old != "-" else "2.0 " + new, locator)
+        require(len(fields) == 7 and all(f.strip() for f in fields), f"{path} row {number}")
+        clause, target, locator, state, links, _, _ = fields
+        address = (clause, locator)
         require(address not in seen, f"duplicate requirement {address}")
         seen.add(address)
-        require(old != "-" or new != "-", f"no edition for {address}")
-        for clause in (old, new):
-            require(clause == "-" or re.fullmatch(r"12\.7(?:\.\d+)+(?: T\d+)?", clause),
-                    f"invalid clause {clause} at {address}")
-        if old != "-" and locator.startswith("T"):
+        clauses.add(clause)
+        inventory.append(" ".join(fields[:3]))
+        require(re.fullmatch(r"12\.7(?:\.\d+)+", clause), f"invalid clause {clause}")
+        if legacy:
+            require(re.fullmatch(r"12\.7(?:\.\d+)+(?: T\d+)?", target),
+                    f"invalid cross-reference {target}")
+        else:
+            require(target.isdecimal() and 528 <= int(target) <= 567,
+                    f"invalid EC3 page at {address}")
+        if locator.startswith("T"):
+            require(re.match(r"T\d{3}\.", locator), f"invalid table at {address}")
             table = int(locator[1:4])
             tables.add(table)
-            if table not in {223, 224, 225}:
+            if legacy and table not in {223, 224, 225}:
                 expected = table + (6 if table <= 222 else 3)
-                require(new.endswith(f" T{expected}"), f"check table pairing at {address}")
-                crosswalk.add(expected)
+                require(target.endswith(f" T{expected}"), f"check table pairing at {address}")
         require(state in {"yes", "partial", "reader", "omit", "gap", "check"},
                 f"invalid status at {address}")
         counts[state] += 1
@@ -147,14 +154,27 @@ def check_requirements(ids):
         if state in {"yes", "partial"}:
             require(any(ids[r][0] in {"yes", "partial"} and "-" not in ids[r][1:]
                         for r in rules), f"no implementation and test at {address}")
-    require(tables == set(range(218, 252)), "check PDF 1.7 tables 218 to 251")
-    require(crosswalk == set(range(224, 255)), "check PDF 2.0 tables 224 to 254")
-    # Keep a deleted row visible even if other rows still reference the same table.
-    inventory = "\n".join(sorted(f"{key} {loc}" for key, loc in seen))
-    digest = hashlib.sha256(inventory.encode()).hexdigest()
-    require(digest == "09b4c4ae1f88821fc146b945a117b4e345f65a4349d89eb1ac0a7100bdc93add",
-            f"review changed clause/locator inventory: {digest}")
-    print(f"{len(seen)} annotated provisions {dict(counts)}")
+        elif state == "gap":
+            require(any(ids[r][0] == "gap" for r in rules),
+                    f"no explicit writer gap at {address}")
+    expected_tables = range(218, 252) if legacy else range(224, 255)
+    require(tables == set(expected_tables), f"check PDF {version} tables")
+    # Guard against a missing condition even when its table still has other rows.
+    actual = hashlib.sha256("\n".join(sorted(inventory)).encode()).hexdigest()
+    require(actual == digest, f"review changed PDF {version} locator inventory: {actual}")
+    print(f"PDF {version}: {len(clauses)} subclauses, {len(tables)} tables, "
+          f"{len(seen)} provisions {dict(counts)}")
+    return clauses
+
+
+def check_requirements(ids):
+    check_edition(ids, "1.7", "requirements.tsv",
+                  "e4f0e7150443a6177449d6507e45000c63ecc69aa8a197f7ce5f6c4f38975016")
+    clauses = check_edition(ids, "2.0", "requirements-2.0.tsv",
+                            "f4bc052281a2f2978d6b2b3ae3d5c4f3b4b47369c10ffaabab29e4b6af74ed1e")
+    for line in (HERE / "requirements.tsv").read_text(encoding="utf-8").splitlines()[1:]:
+        target = line.split("\t")[1].split()[0]
+        require(target in clauses, f"unknown PDF 2.0 reference {target}")
 
 
 def main():

@@ -109,6 +109,35 @@ and CHF. Poppler rendered both placements with the expected label in both
 files. For consumers relying on these accessors, set the two values on the
 leaf. Keep inheritance opt-in and avoid copying values to every child.
 
+## PDF 2.0 acceptance items
+
+The [EC3 index](requirements-2.0.tsv) compares PDF 2.0 with the same
+Rust revision as the manual review. Preserve the existing PDF 1.7
+behavior when considering a version-specific correction.
+
+1. **SG25, 12.7.5.5, p. 544.** Create one unsigned signature field and
+   attach one widget on each of two pages. For each of `MergeSingle` and
+   `Separate`, finalization succeeded and the field had two children,
+   each pointing back to that field. PDF 2.0 limits a signature field to
+   one annotation. Validate after collecting placements. Check zero and
+   one placement, reject two, and retain multiple widgets on other field
+   types. A visual copy of a signature is not another signature widget.
+2. **TX30, Table 228, p. 533.** All three rich fields in the synthetic
+   PDF 2.0 sample had a prefixed producer identifier in RV. The optional
+   [XFA 3.3 API version](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1223)
+   uses dot-separated numbers. Omit the attribute for PDF 2.0 or encode
+   a numeric identifier. PDF 1.7 Table 224 has a different rule. The
+   XFA namespace question below is specific to the older table.
+3. **AC19, Table 239 and 7.11.5.** The escaping helper accepts an
+   unterminated bracket in an HTTP host. Its current checks do not replace
+   structural URL validation. No request was sent.
+
+Other questions for human review are NoToggleToOff without widgets,
+the correspondence between V and AS for individually indexed checkbox
+placements, and the algorithm-name cross-reference from Table 238 to
+Table 260. The latter lists signature subfilters, not an unambiguous
+mapping to policy digest names. These are separate from TR21 and TX21.
+
 ## Manual review findings
 
 The following observations refer to `96cc140` compared with `b9351b2`.

@@ -18,7 +18,10 @@ display and export strings if your application permits it.
 The [PDF 2.0 corrections to Table 234](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html)
 require /I to distinguish different names sharing an export value and give
 /V priority over conflicting indices. This correction alone does not settle
-the interpretation of /V. Prefer unique export values. Omit a redundant
+the interpretation of /V. In ISO 32000-2:2020 with EC3, 12.7.5.4
+identifies the second element as the label without explicitly requiring
+that label as the stored value. The export choice is unchanged.
+Prefer unique export values. Omit a redundant
 index for an unambiguous single selection.
 
 The following results repeated with 1.4, 1.7 and 2.0 headers. Each control

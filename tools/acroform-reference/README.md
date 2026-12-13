@@ -4,44 +4,50 @@ See the [ECMAScript checks](ECMASCRIPT.md) for mixed calculations, numeric helpe
 
 ## Reading the annotated requirements
 
-Start with [requirements.tsv](requirements.tsv) for the specification view,
-then join its comma-separated writer IDs to [writer.tsv](writer.tsv) for
-PDF objects, Rust declarations and test functions. Each row describes a
-single rule or closely related conditions in our own words. For example,
-follow `12.7.4.4`, `T231.I` to TX25 and inspect `ChoiceOption::ambiguous`
-alongside the linked selection tests. [REVIEW.md](REVIEW.md) records issues
-outside the key inventory, including limits on what a passing test proves.
+Choose the edition before reviewing an individual rule.
 
-- The baseline is [PDF 1.7 §12.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=438).
-  The index includes all leaf subclauses and tables 218 to 251. Each
-  locator refers to that edition unless `pdf17` is a dash. A T prefix
-  identifies a table and the following suffix identifies a key, flag
-  or condition. Prose labels are local review handles. FDF and XFA are
-  explicit exclusions except for shared PDF features such as icon fit.
-- The second column is a navigation aid for [PDF 2.0](https://pdfa.org/resource/iso-32000-2/).
-  Corresponding tables 224 to 254 were cross-referenced using the
-  [Arlington table index](https://github.com/pdf-association/arlington-pdf-model/blob/cdc485e4238c55bbd6204f6fda31997245d54b71/Arlington-vs-ISO32K-Tables.xlsx).
-  It does not assert identical wording. Rows with a dash in `pdf17`
-  separately track [corrections and version-specific provisions](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html#127-forms).
-  An independent reading of the full 2020 text remains outstanding.
-  The older rich text tables have no one-to-one PDF 2.0 table match.
+- [PDF 1.7](requirements.tsv) follows [ISO 32000-1:2008 §12.7](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=438).
+  Its second column points to the corresponding PDF 2.0 topic. It is not
+  a claim of equivalent wording. The baseline includes tables 218 to 251.
+- [PDF 2.0](requirements-2.0.tsv) independently follows
+  [ISO 32000-2:2020 §12.7 with Errata Collection 3](https://pdfa.org/resource/iso-32000-2/).
+  The page is the printed number at the start of the subclause or table,
+  or a more specific page for selected entries. The index includes tables
+  224 to 254. Check the [corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html#127-forms)
+  as well as the text. In the annotated edition some corrections are
+  insertions and strikeouts. For Table 238 see also issue 410.
+- Both maps group closely related conditions. Each includes the 29 leaf
+  subclauses of its own edition. Reader-only work, standalone FDF, static
+  forms and deprecated XFA form packets are explicit scope decisions.
+  The shared icon fit dictionary remains in scope. PDF 2.0 routes rich
+  text through 12.7.4.3, Table 228 and [XFA 3.3 chapter 27](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1187).
+  The XFA rows sample the referenced vocabulary relevant to the writer,
+  not a separate audit of XFA or of every referenced standard.
+
+Join the comma-separated IDs in either map to [writer.tsv](writer.tsv).
+Follow `T231.I` under PDF 1.7 or `T234.I` under PDF 2.0 to TX25 and
+`ChoiceOption::ambiguous`. Inspect the assertions of the linked tests.
+A locator beginning with T identifies a table and key or flag. Other
+labels distinguish prose conditions within a clause. See [REVIEW.md](REVIEW.md)
+for reproducible gaps and issues outside the key inventory.
+
 - `reader` covers behavior after creation by a viewer, server, editor
   or signer. `partial` includes caller obligations and deliberate subsets.
-  `check` flags unresolved review questions. A writer ID can be available
-  while a finer requirement remains partial. Counts describe different
-  units, never a percentage of ISO conformance.
+  `check` flags unresolved questions. A `gap` is tracked under its own
+  writer ID. It may have an implementation entry point and no passing
+  regression. A test of neighboring behavior does not close that gap.
 - Cross-cutting material such as §12.5 widgets, §12.6 events, external
   references and tagging remains indexed by writer ID. This is a review of
-  AcroForm generation, not an inventory of every provision of those chapters.
+  AcroForm generation, not an inventory of those entire chapters.
   The [profile notes](../../crates/krilla/src/configure/) address constrained
   output separately. See [accessibility](ACCESSIBILITY.md) for user checks.
 
-Keep both maps in sync. The checker validates declaration names, unique
-addresses, the table crosswalk, and links to the regression suite. Preserve
-distinct locators for exceptions. Review the clause inventory digest only
-after comparing added and removed provisions. A declaration link is an
-entry point for review. It does not prove that the branch executes for every
-combination of flags or that all assertions cover every linked provision.
+Keep all maps in sync. The checker validates declaration names, unique
+addresses, table inventories, edition cross-references and test links.
+Review the inventory digests only after comparing added and removed
+provisions. The checker does not need a copy of the ISO publication.
+A declaration link is an entry point for review. The counts for two
+editions overlap and must not be added to estimate ISO conformance.
 
 ## Writer scope and evidence
 

@@ -1,7 +1,7 @@
 pdf17	pdf20	locator	status	writer	requirement	assessment
-12.7.1	12.7.2	prose 1	yes	TR01,TR02,TR12	All fields on every page belong to a single document form.	Document::set_field_tree supplies one FieldTree. AcroForm::single_widgets resolves placements across pages.
-12.7.1	12.7.2	prose 1 data	yes	AC20,AC27	Allow transfer of field data for a subset of the form.	Submit actions can select named targets. ImportDataAction refers to a data file whose contents determine imported fields.
-12.7.1	12.7.2	prose 1 execution	reader	AC20,AC27	Exchange the data with the selected source or destination.	Only the instruction is serialized. A viewer processes the data.
+12.7.1	12.7.1	prose 1	yes	TR01,TR02,TR12	All fields on every page belong to a single document form.	Document::set_field_tree supplies one FieldTree. AcroForm::single_widgets resolves placements across pages.
+12.7.1	12.7.1	prose 1 data	yes	AC20,AC27	Allow transfer of field data for a subset of the form.	Submit actions can select named targets. ImportDataAction refers to a data file whose contents determine imported fields.
+12.7.1	12.7.1	prose 1 execution	reader	AC20,AC27	Exchange the data with the selected source or destination.	Only the instruction is serialized. A viewer processes the data.
 12.7.1	12.7.2	prose 2	yes	TR11,TR12,TR13,TR24	Represent fields by dictionaries, distinguishing nested field groups from terminals with widget placements.	Node uses Group and Leaf variants. FieldGroup::serialize_group writes children and FormField::serialize_field writes widget references.
 12.7.1	12.7.2	prose 3 merge	yes	TR12	A sole widget may share its field dictionary.	FormField::resolve_widgets applies WidgetLayout only to a single placement. Indexed button exports keep separate widgets.
 12.7.1	12.7.2	prose 3 appearance	partial	WG23,BT03,BT04	A merged widget drawing must represent its current value.	prepare_widgets draws automatic appearances after value resolution. Manual streams and explicit display overrides rely on the caller for semantic accuracy.
@@ -63,34 +63,34 @@ pdf17	pdf20	locator	status	writer	requirement	assessment
 12.7.3.3	12.7.4.3	prose matrix placement	reader	TX01	Reposition an existing matrix or insert one after DA based on value and alignment.	Viewer layout updates are out of scope.
 12.7.3.3	12.7.4.3	prose resource merge	reader	TR07	Copy needed DR resources without overwriting existing names when updating an appearance.	No editing of existing streams.
 12.7.3.3	12.7.4.3	prose Tx replacement	reader	TX05	Replace the matching Tx marked section or append if absent.	Krilla only supplies the initial section.
-12.7.3.4	12.7.4.4	prose rich grammar	yes	TX17	Produce well-formed XML in the versioned rich text dialect from PDF 1.5.	validate_rich_text restricts input. xml and escape serialize trusted markup around escaped characters.
-12.7.3.4	12.7.4.4	prose inline CSS	yes	TX18	Separate inline CSS declarations on paragraphs and styled spans.	paragraph, font_css and xml build declarations from typed values.
-12.7.3.4	12.7.4.4	prose version extensions	partial	TX29	Account for the extended XFA 2.2 and 2.4 vocabularies in PDF 1.6 and 1.7.	validate_rich_text gates paragraph layout and line breaks. No custom tab stops. Tracking and flat lists are reserved for PDF 2.0 in this API.
-12.7.3.4	12.7.4.4	T223.body	yes	TX17	Use one body root for the rich text document.	xml wraps all fragments including empty input.
-12.7.3.4	12.7.4.4	T223.p	yes	TX17,TX29	Represent paragraphs as styled or plain p elements.	append normalizes hard breaks. xml starts new paragraphs while push_line_break keeps the current one.
-12.7.3.4	12.7.4.4	T223.i	omit	TX18	Allow italic text through i elements.	font_css expresses italic faces using font-style instead.
-12.7.3.4	12.7.4.4	T223.b	omit	TX18	Allow bold text through b elements.	font_css expresses bold faces with numeric font-weight instead.
-12.7.3.4	12.7.4.4	T223.span	yes	TX17,TX18	Apply local formatting through span elements.	xml emits a span around styled text.
-12.7.3.4	12.7.4.4	T224.xmlns	check	TX17	Declare the XHTML and XFA data namespaces on the root.	xml uses XHTML and a trailing slash on the XFA URI as in the example. Table 224 prints the XFA URI without that slash. Distinct XML namespace identifiers warrant review.
-12.7.3.4	12.7.4.4	T224.xfa:contentType	yes	TX17	Declare the rich body as HTML text.	xml fixes the MIME type to text/html.
-12.7.3.4	12.7.4.4	T224.xfa:APIVersion	yes	TX17	Identify the generator by a space-free name, colon and dotted numeric version.	xml combines krilla with the package major, minor and patch values.
-12.7.3.4	12.7.4.4	prose API comparison	reader	TX17	Compare version components numerically with implicit trailing zeroes.	Krilla outputs the package version and never compares input XML.
-12.7.3.4	12.7.4.4	T224.xfa:spec	yes	TX17,TX29	Identify XFA 2.0 for PDF 1.5, 2.2 for 1.6 and 2.4 for 1.7.	xml chooses the declaration from PdfVersion. PDF 2.0 has a separate path for extended spans.
-12.7.3.4	12.7.4.4	T225.text-align	yes	TX18	Offer left, right and center paragraph alignment.	with_paragraph_alignment overrides default_style.
-12.7.3.4	12.7.4.4	T225.vertical-align	yes	TX18	Specify a signed baseline offset in points.	with_baseline_shift checks finiteness. xml writes a pt value.
-12.7.3.4	12.7.4.4	T225.font-size	yes	TX18	Specify point sizes for styled text.	with_font_size validates positive sizes and xml adds the unit.
-12.7.3.4	12.7.4.4	T225.font-style	yes	TX18	Distinguish normal and italic faces.	font_css derives slant from font metadata and variation axes.
-12.7.3.4	12.7.4.4	T225.font-weight	yes	TX18	Use standard hundred weights from 100 to 900, including regular and bold equivalents.	font_css rounds and limits the selected face weight.
-12.7.3.4	12.7.4.4	T225.font-family	yes	TX18	Provide one family or an ordered list and prefer the first covering the text.	push_font_list_span selects the first covering face for the whole span and retains all names. family limits supported names.
-12.7.3.4	12.7.4.4	T225.font	omit	TX18	Allow the combined CSS font declaration.	Krilla emits separate font properties and has no shorthand parser.
-12.7.3.4	12.7.4.4	T225.color	yes	TX18	Specify sRGB using hex or decimal components and draw in a non-ICC space.	xml emits six hex digits. Variable text uses color_space_prefer_device for RGB.
-12.7.3.4	12.7.4.4	T225.text-decoration	yes	TX18	Support underlining and strike-through.	TextDecoration selects one of the two rules per span.
-12.7.3.4	12.7.4.4	T225.font-stretch	yes	TX18	Select one of nine widths from ultra-condensed to ultra-expanded.	font_css maps the nearest face width to a keyword.
-12.7.3.4	12.7.4.4	prose field storage	yes	TX17,TX08	Store field XML in RV and indicate rich text even for streamed values.	set_rich_value sets RICH_TEXT. Text::serialize_field writes RV.
-12.7.3.4	12.7.4.4	prose markup storage	omit	TX17	Use RC for rich markup annotations and DS for free text annotations.	Markup and free text annotations are outside AcroForm widget generation.
-12.7.3.4	12.7.4.4	prose default application	partial	TX18,TX17	Supply DS defaults for unspecified styles and combine them with RV for appearance generation.	default_style emits resolved alignment only. Font, size and color defaults come from the field appearance. No general DS property builder.
-12.7.3.4	12.7.4.4	prose plain fallback	yes	TX07,TX17,TX01	Preserve plain V and editing DA for readers without rich text support.	set_rich_value keeps normalized text. VariableText::serialize preserves effective editing appearance.
-12.7.3.4	12.7.4.4	prose font matching	reader	TX18,TR07	Resolve specified fonts using CSS matching with a preference for DR fonts.	The reader may substitute faces. Krilla uses supplied faces for initial drawing.
+12.7.3.4	12.7.4.3	prose rich grammar	yes	TX17	Produce well-formed XML in the versioned rich text dialect from PDF 1.5.	validate_rich_text restricts input. xml and escape serialize trusted markup around escaped characters.
+12.7.3.4	12.7.4.3	prose inline CSS	yes	TX18	Separate inline CSS declarations on paragraphs and styled spans.	paragraph, font_css and xml build declarations from typed values.
+12.7.3.4	12.7.4.3	prose version extensions	partial	TX29	Account for the extended XFA 2.2 and 2.4 vocabularies in PDF 1.6 and 1.7.	validate_rich_text gates paragraph layout and line breaks. No custom tab stops. Tracking and flat lists are reserved for PDF 2.0 in this API.
+12.7.3.4	12.7.4.3	T223.body	yes	TX17	Use one body root for the rich text document.	xml wraps all fragments including empty input.
+12.7.3.4	12.7.4.3	T223.p	yes	TX17,TX29	Represent paragraphs as styled or plain p elements.	append normalizes hard breaks. xml starts new paragraphs while push_line_break keeps the current one.
+12.7.3.4	12.7.4.3	T223.i	omit	TX18	Allow italic text through i elements.	font_css expresses italic faces using font-style instead.
+12.7.3.4	12.7.4.3	T223.b	omit	TX18	Allow bold text through b elements.	font_css expresses bold faces with numeric font-weight instead.
+12.7.3.4	12.7.4.3	T223.span	yes	TX17,TX18	Apply local formatting through span elements.	xml emits a span around styled text.
+12.7.3.4	12.7.4.3	T224.xmlns	check	TX17	Declare the XHTML and XFA data namespaces on the root.	xml uses XHTML and a trailing slash on the XFA URI as in the example. Table 224 prints the XFA URI without that slash. Distinct XML namespace identifiers warrant review.
+12.7.3.4	12.7.4.3	T224.xfa:contentType	yes	TX17	Declare the rich body as HTML text.	xml fixes the MIME type to text/html.
+12.7.3.4	12.7.4.3	T224.xfa:APIVersion	yes	TX17	Identify the generator by a space-free name, colon and dotted numeric version.	xml combines krilla with the package major, minor and patch values.
+12.7.3.4	12.7.4.3	prose API comparison	reader	TX17	Compare version components numerically with implicit trailing zeroes.	Krilla outputs the package version and never compares input XML.
+12.7.3.4	12.7.4.3	T224.xfa:spec	yes	TX17,TX29	Identify XFA 2.0 for PDF 1.5, 2.2 for 1.6 and 2.4 for 1.7.	xml chooses the declaration from PdfVersion. PDF 2.0 has a separate path for extended spans.
+12.7.3.4	12.7.4.3	T225.text-align	yes	TX18	Offer left, right and center paragraph alignment.	with_paragraph_alignment overrides default_style.
+12.7.3.4	12.7.4.3	T225.vertical-align	yes	TX18	Specify a signed baseline offset in points.	with_baseline_shift checks finiteness. xml writes a pt value.
+12.7.3.4	12.7.4.3	T225.font-size	yes	TX18	Specify point sizes for styled text.	with_font_size validates positive sizes and xml adds the unit.
+12.7.3.4	12.7.4.3	T225.font-style	yes	TX18	Distinguish normal and italic faces.	font_css derives slant from font metadata and variation axes.
+12.7.3.4	12.7.4.3	T225.font-weight	yes	TX18	Use standard hundred weights from 100 to 900, including regular and bold equivalents.	font_css rounds and limits the selected face weight.
+12.7.3.4	12.7.4.3	T225.font-family	yes	TX18	Provide one family or an ordered list and prefer the first covering the text.	push_font_list_span selects the first covering face for the whole span and retains all names. family limits supported names.
+12.7.3.4	12.7.4.3	T225.font	omit	TX18	Allow the combined CSS font declaration.	Krilla emits separate font properties and has no shorthand parser.
+12.7.3.4	12.7.4.3	T225.color	yes	TX18	Specify sRGB using hex or decimal components and draw in a non-ICC space.	xml emits six hex digits. Variable text uses color_space_prefer_device for RGB.
+12.7.3.4	12.7.4.3	T225.text-decoration	yes	TX18	Support underlining and strike-through.	TextDecoration selects one of the two rules per span.
+12.7.3.4	12.7.4.3	T225.font-stretch	yes	TX18	Select one of nine widths from ultra-condensed to ultra-expanded.	font_css maps the nearest face width to a keyword.
+12.7.3.4	12.7.4.3	prose field storage	yes	TX17,TX08	Store field XML in RV and indicate rich text even for streamed values.	set_rich_value sets RICH_TEXT. Text::serialize_field writes RV.
+12.7.3.4	12.7.4.3	prose markup storage	omit	TX17	Use RC for rich markup annotations and DS for free text annotations.	Markup and free text annotations are outside AcroForm widget generation.
+12.7.3.4	12.7.4.3	prose default application	partial	TX18,TX17	Supply DS defaults for unspecified styles and combine them with RV for appearance generation.	default_style emits resolved alignment only. Font, size and color defaults come from the field appearance. No general DS property builder.
+12.7.3.4	12.7.4.3	prose plain fallback	yes	TX07,TX17,TX01	Preserve plain V and editing DA for readers without rich text support.	set_rich_value keeps normalized text. VariableText::serialize preserves effective editing appearance.
+12.7.3.4	12.7.4.3	prose font matching	reader	TX18,TR07	Resolve specified fonts using CSS matching with a preference for DR fonts.	The reader may substitute faces. Krilla uses supplied faces for initial drawing.
 12.7.4.1	12.7.5.1	prose types	yes	TR13,BT01,BT02,BT04,TX22,TX24,SG01	Distinguish buttons, text entry, list and combo choices, and signature fields.	FieldKind provides seven concrete variants. MultiSelect is handled under the specific choice rules. Signature fields are unsigned.
 12.7.4.2.1	12.7.5.2.1	prose 1	yes	BT01,BT02,BT04	Use Btn with flags to distinguish momentary pushbuttons, checkboxes and radio groups.	FormField::push_button, checkbox and radio select the respective initial flags.
 12.7.4.2.1	12.7.5.2.1 T229	T226.NoToggleToOff	yes	BT05	Radio bit 15 requires a selection that cannot be cleared by toggling.	validate_states checks placed buttons. prepare_inherited_states preserves the selection on reset and rejects an explicit Off default.
@@ -281,39 +281,7 @@ pdf17	pdf20	locator	status	writer	requirement	assessment
 12.7.7.3.3	12.7.8.3.3 T252	T249.TRef,Fields,Rename	omit	AD04	Identify each template and control value replacement and renaming.	Instantiation is outside PDF authoring.
 12.7.7.3.3	12.7.8.3.3 T253	T250.Name,F	omit	AD04	Locate a named page within the applicable file.	No named page references in separate data files.
 12.7.7.3.4	12.7.8.3.4 T254	T251.Page	omit	AD04	Bind an exchanged annotation to a page number.	PDF widgets are linked by page references.
-12.7.8	-	resource	omit	TR10	Encode a whole XDP resource or a packet sequence.	Native AcroForm omits XFA entirely. Rich text markup alone is independent.
-12.7.8	-	packets	omit	TR10	Associate packet names and streams, including outer boundaries, template, data and configuration.	No XDP packet generation.
-12.7.8	-	synchronization	omit	TR10	Keep PDF objects and values consistent with XFA fields using the XFA naming model.	No hybrid representation to synchronize.
-12.7.8	-	events	omit	TR10	Avoid duplicate annotation action entries when XFA owns those events.	No XFA events are produced.
--	12.7.1	scope	check	TR01,AD05	Distinguish interactive output from static forms.	Only selected PDF 2.0 provisions have been compared. Review the complete edition before declaring clause coverage.
--	12.7.2	interactive	check	TR02,WG23	Review the general PDF 2.0 rules for interactive forms alongside the field and appearance requirements.	The PDF 1.7 trace is the baseline. An independent comparison of this entire subclause is pending.
--	12.7.3	T224.DA	yes	TR08	Treat the document appearance as optional binary content.	AcroForm::serialize passes a byte string when configured.
--	12.7.4.1	T226.T	yes	TR15,TR16	The corrected partial name entry is optional.	The writer always supplies local names as a stricter convention.
--	12.7.4.1	T226.AA	yes	TR21,TR23,TR26	Use field and widget event semantics on a merged object.	Group defaults resolve per terminal event. Raw group and signature actions remain excluded.
--	12.7.4.2	names	yes	TR15	Derive qualified names through parent segments separated by periods.	validate_names also rejects ambiguity before serialization.
--	12.7.4.3	T228.DA	yes	TX01,TX03,TX04,TR07	Ensure an effective byte string with a resource-backed font and size, including automatic size zero.	VariableAppearance uses font and color operators with no text matrix.
--	12.7.4.3	appearance replacement	reader	TX05	Position the text and merge missing resources when refreshing an existing drawing.	An editor owns replacement. Krilla can mark the replaceable section at creation.
--	12.7.4.4	rich text	partial	TX17,TX18,TX29	Review the richer markup vocabulary independently of the older three style tables.	The PDF 2.0 path supports tracking and flat lists. Nested lists and custom tab stops are excluded.
--	12.7.5.2.2	push	yes	BT01	Identify a pushbutton as a button with its subtype flag.	The writer retains the PDF 1.7 choice of no stored value.
--	12.7.5.2.4	radio	yes	BT04,BT05,BT06	Keep radio selections and widget appearance states consistent and use Off for an off drawing.	The writer resolves states for placed widgets. See the separate zero-widget question.
--	12.7.5.2.4	radio conflicts	reader	BT04	Prefer the appearance state for display in a conflicting file.	No repair of existing PDFs.
--	12.7.5.3	value	yes	TX07,TX08	Encode a non-null text value as text or a supported stream.	Prepared chooses the representation before field serialization.
--	12.7.5.3	T232.MaxLen	yes	TX14,TX15	Permit nonnegative text limits including zero.	validate_limits distinguishes a general limit from comb cell count.
--	12.7.5.4	T234.I	yes	TX24,TX25	Disambiguate different labels with identical export values using ascending selection indices, including for single selection.	ChoiceOption::ambiguous triggers an index array. Multiple values retain indices.
--	12.7.5.4	conflicting I	reader	TX21,TX25	Resolve disagreement in favor of the stored value.	Reading existing inconsistent data is outside generation.
--	12.7.5.5	T236.P	yes	SG09	Declare document access permissions on a field lock.	set_lock_permissions encodes the level. Enforcement and later signing updates are excluded.
--	12.7.5.5	T236.Fields	yes	SG08	Supply qualified names for include or exclude filters.	SignatureLockFieldFilter distinguishes both cases from All.
--	12.7.5.5	T237.DigestMethod	yes	SG14	Encode digest preferences as names and respect version limits.	The signer determines whether the signature mechanism permits a choice.
--	12.7.5.5	T237.V	yes	SG12	State the minimum seed parsing capability.	with_parser_version supplies the version independently of the required flag.
--	12.7.5.5	T237.AddRevInfo	yes	SG13,SG18	Represent revocation preferences separately from encoding and deprecation decisions.	with_revocation_info and with_encodings are writer controls. The signer obtains evidence.
--	12.7.5.5	T237.LockDocument,AppearanceFilter	yes	SG19	Describe the document locking preference and named appearance filter.	These are unsigned seed preferences only.
--	12.7.5.5	T238.KeyUsage	yes	SG20	Represent certificate key uses in their prescribed order.	with_key_usage checks the pattern. No certificate discovery.
--	12.7.5.5	T238.SignaturePolicyOID,SignaturePolicyCommitmentType	yes	SG24	Bind commitment types to a policy identifier.	with_signature_policy supplies a policy and ASCII identifiers.
--	12.7.5.5	T238.SignaturePolicyHashAlgorithm,SignaturePolicyHashValue	partial	SG24	Pair a policy digest with an algorithm identifier.	The writer checks representation and pairing. It cannot confirm algorithm spelling, digest accuracy or signer compatibility.
--	12.7.6.2	T239.Flags,CharSet	yes	AC20,AC26	Write optional flags and character set on the action itself.	SubmissionCharset is gated on PDF 2.0. No inheritance.
--	12.7.6.3	T241.Flags	yes	AC16	Place reset flags on the reset action.	The filter directly selects include or exclude.
--	12.7.6.3	T242.1	reader	AC16	Apply the inclusion or exclusion policy to descendants too.	Consumers execute the encoded instruction.
--	12.7.8.1	media	omit	AD04	Account for the revised FDF media type and legacy alias.	Only PDF submission instructions are supported.
--	12.7.8.3.1	T247.EncryptionRevision	omit	AD04	Record the encryption revision of encrypted embedded FDF data.	No encrypted FDF writer.
--	12.7.8.3.4	T254.Page	omit	AD04	Include a page number with exchanged annotations.	No FDF annotation writer.
--	12.7.9	PrintField	omit	AD05	Represent non-interactive forms with page content and structural attributes.	The native AcroForm writer creates interactive fields. PrintField authoring is separate.
+12.7.8	12.7.3	resource	omit	TR10	Encode a whole XDP resource or a packet sequence.	Native AcroForm omits XFA entirely. Rich text markup alone is independent.
+12.7.8	12.7.3	packets	omit	TR10	Associate packet names and streams, including outer boundaries, template, data and configuration.	No XDP packet generation.
+12.7.8	12.7.3	synchronization	omit	TR10	Keep PDF objects and values consistent with XFA fields using the XFA naming model.	No hybrid representation to synchronize.
+12.7.8	12.7.3	events	omit	TR10	Avoid duplicate annotation action entries when XFA owns those events.	No XFA events are produced.
