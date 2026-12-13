@@ -164,6 +164,8 @@ pub enum ValidationError {
     ContainsDocumentJavaScript,
     /// A link annotation runs JavaScript, directly or through `/Next`.
     ContainsLinkJavaScript(Option<Location>),
+    /// The catalog declares required reader capabilities.
+    ContainsDocumentRequirements,
     /// The catalog includes additional actions triggered by closing, saving or printing.
     ContainsDocumentActions,
     /// A page includes open or close actions. The page index is zero-based.
@@ -625,6 +627,8 @@ impl Archival {
             (_, ValidationError::WidgetOutsideForm(_) | ValidationError::InvalidFormTag(_)) => {
                 false
             }
+            // ISO 19005-2/3 §6.11 and ISO 19005-4 §6.12.
+            (_, ValidationError::ContainsDocumentRequirements) => true,
             // ISO 19005-4 §6.6.3 excludes page and catalog event keys even
             // though it permits some field and widget triggers.
             (
@@ -1355,6 +1359,7 @@ impl Accessibility {
                 | ValidationError::ContainsLinkJavaScript(_)
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::ContainsDocumentActions
+                | ValidationError::ContainsDocumentRequirements
                 | ValidationError::ContainsPageActions(_)
                 | ValidationError::MissingDocumentDate
                 | ValidationError::MissingXmpPropertyDescription { .. }

@@ -27,6 +27,10 @@ pub enum KrillaError {
     ScriptTooLong(usize),
     /// Invalid widget presentation settings or field association.
     InvalidWidget(&'static str),
+    /// The selected PDF version cannot declare this reader capability.
+    UnsupportedRequirement(crate::DocumentRequirement),
+    /// An import-data action has an unusable FDF file specification.
+    InvalidImportData(&'static str),
     /// A choice field or radio group has an invalid selection, default or flag.
     InvalidChoice(String),
     /// A field or group has an empty, dotted or duplicate partial name.
@@ -37,6 +41,8 @@ pub enum KrillaError {
     InvalidFieldDefaults(String),
     /// A typed JavaScript helper received an invalid argument.
     InvalidScriptArgument(&'static str),
+    /// A submit-form URL or option is invalid for this document.
+    InvalidSubmitForm(&'static str),
     /// A form action refers to an unknown field or group.
     UnknownActionField(String),
     /// The calculation order is invalid or incomplete.
@@ -105,6 +111,16 @@ impl Display for KrillaError {
             }
             KrillaError::InvalidScriptArgument(reason) => {
                 write!(f, "invalid script argument: {reason}")
+            }
+            KrillaError::InvalidSubmitForm(reason) => {
+                write!(f, "invalid submit-form action: {reason}")
+            }
+            KrillaError::UnsupportedRequirement(requirement) => write!(
+                f,
+                "document requirement {requirement:?} is unavailable in this PDF version"
+            ),
+            KrillaError::InvalidImportData(reason) => {
+                write!(f, "invalid import-data action: {reason}")
             }
             KrillaError::InvalidWidget(reason) => write!(f, "invalid widget: {reason}"),
             KrillaError::InvalidChoice(reason) => {

@@ -1,5 +1,7 @@
 use super::*;
-use krilla::action::Action;
+use krilla::action::{
+    Action, FdfAnnotations, FdfForm, FdfOptions, SubmissionCharset, SubmissionOptions,
+};
 use krilla::annotation::{LinkAnnotation, Target};
 use krilla::error::{KrillaError, KrillaResult};
 use krilla::form::WidgetLayout;
@@ -110,19 +112,99 @@ fn rejects_link_action_target_without_a_field_tree() {
 #[test]
 fn submit_flags_distinguish_the_wire_formats() {
     // ISO 32000-1, Table 237. In particular GET also requires ExportFormat.
+    let fields = SubmissionOptions {
+        include_empty: true,
+        canonical_dates: true,
+        charset: None,
+    };
     for (format, flags) in [
         (SubmissionFormat::UrlEncoded(HttpMethod::Post), 4),
         (SubmissionFormat::UrlEncoded(HttpMethod::Get), 12),
         (SubmissionFormat::Xfdf, 32),
         (SubmissionFormat::Pdf, 256),
+        (
+            SubmissionFormat::UrlEncodedWith {
+                method: HttpMethod::Get,
+                submit_coordinates: true,
+                options: fields,
+            },
+            12 + 16 + 2 + 512,
+        ),
+        (SubmissionFormat::XfdfWith(fields), 32 + 2 + 512),
+        (
+            SubmissionFormat::FdfWith(FdfOptions {
+                annotations: FdfAnnotations::CurrentUser,
+                include_append_saves: true,
+                form: FdfForm::Embed,
+                ..Default::default()
+            }),
+            64 + 128 + 1024 + 8192,
+        ),
+        (
+            SubmissionFormat::FdfWith(FdfOptions {
+                annotations: FdfAnnotations::All,
+                form: FdfForm::Reference,
+                ..Default::default()
+            }),
+            128,
+        ),
     ] {
-        let action =
-            SubmitFormAction::new("https://example.invalid/a%20b".into()).with_format(format);
+        let action = SubmitFormAction::new("https://example.invalid/a%20b/ä c?q=1&x=%2F".into())
+            .with_format(format);
         let pdf = example(WidgetLayout::Separate, action.into()).unwrap();
         let data = String::from_utf8_lossy(&pdf);
         let submit = data.split_once("/S /SubmitForm").unwrap().1;
         let submit = submit.split_once("endobj").unwrap().0;
-        assert!(submit.contains("/F (https://example.invalid/a%20b)"));
+        assert!(submit.contains("/F (https://example.invalid/a%20b/%C3%A4%20c?q=1&x=%2F)"));
         assert!(submit.contains(&format!("/Flags {flags}\n")), "{format:?}");
     }
+}
+
+#[test]
+fn submit_urls_and_options_are_checked_at_export() {
+    let export = |settings, action: SubmitFormAction| {
+        let mut doc = Document::new_with(settings);
+        doc.start_page().add_annotation(
+            LinkAnnotation::new(wh_to_rect(10.0, 10.0), Target::Action(action.into())).into(),
+        );
+        doc.finish()
+    };
+    for url in [
+        "",
+        "relative",
+        "https:///empty",
+        "https://example.invalid/%0g",
+        "mailto:a\nb",
+    ] {
+        let action = SubmitFormAction::new(url.into());
+        assert!(matches!(
+            export(crate::settings_1(), action),
+            Err(KrillaError::InvalidSubmitForm(_))
+        ));
+    }
+    let action = SubmitFormAction::new("https://example.invalid".into());
+    let embedded = action
+        .clone()
+        .with_format(SubmissionFormat::FdfWith(FdfOptions {
+            form: FdfForm::Embed,
+            ..Default::default()
+        }));
+    assert!(matches!(
+        export(crate::settings_17(), embedded),
+        Err(KrillaError::InvalidSubmitForm(_))
+    ));
+    let encoded = action.with_format(SubmissionFormat::UrlEncodedWith {
+        method: HttpMethod::Post,
+        submit_coordinates: false,
+        options: SubmissionOptions {
+            charset: Some(SubmissionCharset::Utf8),
+            ..Default::default()
+        },
+    });
+    assert!(matches!(
+        export(crate::settings_1(), encoded.clone()),
+        Err(KrillaError::InvalidSubmitForm(_))
+    ));
+    let pdf = export(crate::settings_30(), encoded).unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("/CharSet (utf-8)"));
 }

@@ -151,8 +151,10 @@ fn lifecycle_streams() {
 
 #[test]
 fn archival_diagnostics() {
+    use krilla::{action::ImportDataAction, page::PageEvent, DocumentRequirement};
     use Archival::*;
     for profile in [A1_B, A2_B, A3_B, A4, A4E, A4F] {
+        let declare = profile != A1_B;
         let build = || {
             let mut doc = Document::new_with(SerializeSettings {
                 configuration: ConfigurationBuilder::new()
@@ -165,19 +167,132 @@ fn archival_diagnostics() {
             doc.set_event_action(BeforeClose, js("/* bye */"));
             doc.start_page().finish();
             doc.start_page().set_close_action(js("/* leave */"));
-            doc.start_page().set_open_action(js("/* enter */"));
+            doc.start_page().set_event_action(
+                PageEvent::Open,
+                Some(ImportDataAction::new("values.fdf").unwrap().into()),
+            );
+            doc.set_requirement(DocumentRequirement::EnableJavaScripts, declare);
             doc
         };
         let errors = validation_errors(build().finish());
-        assert_eq!(errors.len(), 3);
+        assert_eq!(errors.len(), 4 + usize::from(declare));
+        assert_eq!(
+            errors.contains(&ValidationError::ContainsDocumentRequirements),
+            declare
+        );
+        assert!(errors.contains(&ValidationError::ContainsMutatingAction(None)));
         assert!(errors.contains(&ValidationError::ContainsPageActions(1)));
         assert!(errors.contains(&ValidationError::ContainsPageActions(2)));
         assert!(errors.contains(&ValidationError::ContainsDocumentActions));
         let (pdf, report) = build().finish_relaxed().unwrap();
-        assert_eq!(report.len(), 3);
+        assert_eq!(report.len(), errors.len());
         assert!(report.iter().all(|(_, v)| v.archival() == Some(profile)));
         let text = String::from_utf8_lossy(&pdf);
         assert!(!text.contains("pdfaid:part"));
         assert_eq!(text.matches("/AA ").count(), 3);
+    }
+}
+
+#[test]
+fn page_actions_can_import_fdf_and_chain_a_reset() {
+    use krilla::action::{Action, ActionFieldFilter, ImportDataAction, ResetFormAction};
+    use krilla::error::KrillaError;
+    use krilla::page::PageEvent;
+    assert!(ImportDataAction::new("").is_err());
+    assert!(ImportDataAction::new("bad\0name").is_err());
+    let build = |version, path: &str| {
+        let mut doc = Document::new_with(SerializeSettings {
+            configuration: ConfigurationBuilder::new()
+                .with_version(version)
+                .finish()
+                .unwrap(),
+            ..settings_1()
+        });
+        let mut page = doc.start_page();
+        let reset = ResetFormAction::new(ActionFieldFilter::All);
+        page.set_open_action(js("old"));
+        page.set_event_action(
+            PageEvent::Open,
+            Some(Action::from(ImportDataAction::new(path).unwrap()).then(reset)),
+        );
+        page.set_event_action(PageEvent::Close, js("removed").map(Action::from));
+        page.set_close_action(None);
+        page.finish();
+        doc.finish()
+    };
+    for version in [PdfVersion::MIN, PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let pdf = build(version, "forms/test.fdf").unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let page = text
+            .split("endobj")
+            .find(|obj| obj.contains("/Type /Page\n"))
+            .unwrap();
+        assert!(!page.contains("/JavaScript"));
+        assert_eq!(
+            page.matches("/UF (forms/test.fdf)").count(),
+            usize::from(version >= PdfVersion::Pdf17)
+        );
+        let mut rest = page;
+        for key in [
+            "/AA <<",
+            "/O <<",
+            "/S /ImportData",
+            "/F <<",
+            "/F (forms/test.fdf)",
+            "/Next <<",
+            "/S /ResetForm",
+        ] {
+            rest = rest
+                .split_once(key)
+                .unwrap_or_else(|| panic!("missing {key} in {page}"))
+                .1;
+        }
+    }
+    assert!(matches!(
+        build(PdfVersion::MIN, "währung.fdf"),
+        Err(KrillaError::InvalidImportData(_))
+    ));
+    assert!(build(PdfVersion::Pdf17, "währung.fdf").is_ok());
+}
+
+#[test]
+fn reader_requirements_are_explicit_and_versioned() {
+    use krilla::{error::KrillaError, DocumentRequirement::*};
+    let build = |version| {
+        let mut doc = Document::new_with(SerializeSettings {
+            configuration: ConfigurationBuilder::new()
+                .with_version(version)
+                .finish()
+                .unwrap(),
+            ..settings_1()
+        });
+        doc.start_page().finish();
+        doc.set_requirement(EnableJavaScripts, true);
+        doc.set_requirement(AcroFormInteract, true);
+        doc.set_requirement(EnableJavaScripts, true);
+        doc
+    };
+    assert!(matches!(
+        build(PdfVersion::MIN).finish(),
+        Err(KrillaError::UnsupportedRequirement(EnableJavaScripts))
+    ));
+    assert!(matches!(
+        build(PdfVersion::Pdf17).finish(),
+        Err(KrillaError::UnsupportedRequirement(AcroFormInteract))
+    ));
+    for version in [PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let mut doc = build(version);
+        if version == PdfVersion::Pdf17 {
+            doc.set_requirement(AcroFormInteract, false);
+        }
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Requirements "));
+        assert_eq!(text.matches("/S /EnableJavaScripts").count(), 1);
+        assert_eq!(
+            text.matches("/S /AcroFormInteract").count(),
+            usize::from(version == PdfVersion::Pdf20)
+        );
+        assert!(!text.contains("/JS "));
     }
 }

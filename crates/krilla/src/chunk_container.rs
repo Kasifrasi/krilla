@@ -1,11 +1,11 @@
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, Settings, XmpWriter};
 
 use crate::action::JavaScriptAction;
 use crate::configure::{PdfVersion, ValidationError};
-use crate::document::DocumentEvent;
+use crate::document::{DocumentEvent, DocumentRequirement};
 use crate::error::{KrillaError, KrillaResult};
 use crate::interchange::metadata::Metadata;
 use crate::metadata::PageLayout;
@@ -19,6 +19,7 @@ type DChunk = Deferred<Chunk>;
 pub(crate) struct ChunkContainer {
     pub(crate) document_scripts: BTreeMap<Vec<u8>, JavaScriptAction>,
     pub(crate) open_action: Option<JavaScriptAction>,
+    pub(crate) requirements: BTreeSet<DocumentRequirement>,
     pub(crate) document_actions: BTreeMap<DocumentEvent, JavaScriptAction>,
     pub(crate) streams: StreamChunks,
     pub(crate) mixed: MixedChunks,
@@ -72,6 +73,7 @@ impl ChunkContainer {
         Self {
             document_scripts: BTreeMap::new(),
             open_action: None,
+            requirements: BTreeSet::new(),
             document_actions: BTreeMap::new(),
             streams: StreamChunks {
                 scripts: sc.new_chunk(),
@@ -238,6 +240,33 @@ impl ChunkContainer {
             Some(id)
         };
 
+        let requirements = if self.requirements.is_empty() {
+            None
+        } else {
+            sc.register_validation_error(ValidationError::ContainsDocumentRequirements);
+            let id = remapped_ref.bump();
+            let mut array = pdf.indirect(id).array();
+            for requirement in self.requirements {
+                let (version, name) = match requirement {
+                    DocumentRequirement::EnableJavaScripts => {
+                        (PdfVersion::Pdf17, Name(b"EnableJavaScripts"))
+                    }
+                    DocumentRequirement::AcroFormInteract => {
+                        (PdfVersion::Pdf20, Name(b"AcroFormInteract"))
+                    }
+                };
+                if sc.serialize_settings().pdf_version() < version {
+                    return Err(KrillaError::UnsupportedRequirement(requirement));
+                }
+                array
+                    .push()
+                    .dict()
+                    .pair(Name(b"Type"), Name(b"Requirement"))
+                    .pair(Name(b"S"), name);
+            }
+            Some(id)
+        };
+
         let instance_id = stable_hash_base64(pdf.as_bytes());
 
         let document_id = if let Some(metadata) = &self.metadata {
@@ -286,6 +315,9 @@ impl ChunkContainer {
             .as_ref()
             .expect("page tree should exist");
         catalog.pages(remapper[&page_tree.0]);
+        if let Some(id) = requirements {
+            catalog.pair(Name(b"Requirements"), id);
+        }
         if let Some(action) = open_action {
             catalog.pair(Name(b"OpenAction"), action);
         }

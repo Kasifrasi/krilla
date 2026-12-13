@@ -146,7 +146,9 @@ pub enum Action {
     ResetForm(ResetFormAction),
     /// A submit form action.
     SubmitForm(SubmitFormAction),
-    /// Change the visibility of named fields' widgets.
+    /// Ask the reader to import field values from an FDF file.
+    ImportData(ImportDataAction),
+    /// Change the visibility of whole fields or individual widgets.
     Hide(HideAction),
     /// JavaScript supplied by the caller.
     Script(JavaScriptAction),
@@ -233,13 +235,27 @@ impl Action {
                 reset.serialize(action);
                 sc.register_validation_error(ValidationError::ContainsMutatingAction(location));
             }
+            Self::ImportData(import) => {
+                let unicode =
+                    sc.serialize_settings().pdf_version() >= crate::configure::PdfVersion::Pdf17;
+                if !unicode && !import.path.is_ascii() {
+                    return Err(KrillaError::InvalidImportData(
+                        "Unicode paths require PDF 1.7",
+                    ));
+                }
+                let mut file = action.action_type(ActionType::ImportData).file_spec();
+                file.path(Str(import.path.as_bytes()));
+                if unicode {
+                    file.unic_file(TextStr(&import.path));
+                }
+                sc.register_validation_error(ValidationError::ContainsMutatingAction(location));
+            }
             Self::SubmitForm(submit) => {
                 submit.fields.validate(sc)?;
-                submit.serialize(action);
+                submit.serialize(action, sc.serialize_settings().pdf_version())?;
             }
             Self::Hide(hide) => {
-                sc.validate_action_fields(&hide.fields)?;
-                hide.serialize(action);
+                hide.serialize(sc, action)?;
                 sc.register_validation_error(ValidationError::ContainsMutatingAction(location));
             }
             Self::Script(script) => {
@@ -256,49 +272,122 @@ impl Action {
     }
 }
 
-/// A native hide or show action affecting every widget of each named field.
-/// The field names must be fully qualified and are checked at document export.
+/// A native hide or show action targeting whole fields or individual widgets.
+/// Targets are resolved at document export, so forward references are allowed.
 /// The action changes the Hidden flag, leaving other visibility flags intact.
 /// PDF/A prohibits both hiding and showing fields with this action.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct HideAction {
-    fields: Vec<String>,
+    targets: Vec<HideTarget>,
     hide: bool,
 }
 
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+enum HideTarget {
+    Field(String),
+    Widget { page_index: usize, name: String },
+}
+
+impl HideTarget {
+    fn write(&self, sc: &SerializeContext, obj: pdf_writer::Obj<'_>) -> KrillaResult<()> {
+        match self {
+            Self::Field(name) => {
+                sc.validate_action_fields(std::slice::from_ref(name))?;
+                obj.primitive(TextStr(name));
+            }
+            Self::Widget { page_index, name } => {
+                obj.primitive(sc.named_widget_ref(*page_index, name)?);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl HideAction {
-    /// Hide a field if `hide` is true, or show it otherwise.
+    /// Hide all widgets of the fully qualified field if `hide` is true, or show them otherwise.
     pub fn new(field: String, hide: bool) -> Self {
         Self {
-            fields: vec![field],
+            targets: vec![HideTarget::Field(field)],
             hide,
         }
     }
 
-    /// Target another field with the same action.
+    /// Hide or show one widget on a zero-based page. Supply its
+    /// [annotation name](crate::annotation::WidgetAnnotation::with_annotation_name),
+    /// even if the widget shares a field with other placements.
+    pub fn widget(page_index: usize, name: String, hide: bool) -> Self {
+        Self {
+            targets: vec![HideTarget::Widget { page_index, name }],
+            hide,
+        }
+    }
+
+    /// Also target all widgets of a fully qualified field.
     pub fn with_field(mut self, field: String) -> Self {
-        self.fields.push(field);
+        self.targets.push(HideTarget::Field(field));
         self
     }
 
-    fn serialize(&self, action: &mut pdf_writer::writers::Action<'_>) {
-        // ISO 32000-1, Table 210. pdf-writer has no Hide action type.
+    /// Also target one placement, identified as in [Self::widget].
+    pub fn with_widget(mut self, page_index: usize, name: String) -> Self {
+        self.targets.push(HideTarget::Widget { page_index, name });
+        self
+    }
+
+    fn serialize(
+        &self,
+        sc: &SerializeContext,
+        action: &mut pdf_writer::writers::Action<'_>,
+    ) -> KrillaResult<()> {
+        // ISO 32000-1, Table 210. Only field names are text strings.
+        // Individual placements use indirect references, including in arrays.
         action.pair(Name(b"S"), Name(b"Hide"));
-        if let [only] = self.fields.as_slice() {
-            action.pair(Name(b"T"), TextStr(only));
+        let target = action.insert(Name(b"T"));
+        if let [only] = self.targets.as_slice() {
+            only.write(sc, target)?;
         } else {
-            action
-                .insert(Name(b"T"))
-                .array()
-                .items(self.fields.iter().map(|name| TextStr(name)));
+            let mut array = target.array();
+            for entry in &self.targets {
+                entry.write(sc, array.push())?;
+            }
         }
         action.pair(Name(b"H"), self.hide);
+        Ok(())
     }
 }
 
 impl From<HideAction> for Action {
     fn from(value: HideAction) -> Self {
         Self::Hide(value)
+    }
+}
+
+/// A native import-data instruction (ISO 32000-1, Table 240).
+///
+/// Krilla only records the file specification. It never opens the file.
+/// A reader may decline the import. PDF/A prohibits this action.
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+pub struct ImportDataAction {
+    path: String,
+}
+
+impl ImportDataAction {
+    /// Specify the FDF path in PDF notation, using `/` as the directory separator.
+    /// Non-ASCII paths require PDF 1.7 or later for the Unicode file name.
+    pub fn new(path: impl Into<String>) -> KrillaResult<Self> {
+        let path = path.into();
+        if path.is_empty() || path.contains(char::is_control) {
+            return Err(KrillaError::InvalidImportData(
+                "expected a nonempty file path without control characters",
+            ));
+        }
+        Ok(Self { path })
+    }
+}
+
+impl From<ImportDataAction> for Action {
+    fn from(value: ImportDataAction) -> Self {
+        Self::ImportData(value)
     }
 }
 
@@ -362,7 +451,9 @@ impl From<ResetFormAction> for Action {
 /// A submit form action. Will submit the given form fields when triggered.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct SubmitFormAction {
-    /// The URL to submit the form to.
+    /// Absolute URL for the reader. Supply an ASCII host and escape reserved
+    /// delimiters within data. Export preserves existing percent escapes and
+    /// encodes spaces and non-ASCII path and query text as UTF-8 bytes.
     pub url: String,
     /// Which fields to submit.
     pub fields: ActionFieldFilter,
@@ -394,22 +485,87 @@ impl SubmitFormAction {
 }
 
 impl SubmitFormAction {
-    fn serialize(&self, action: &mut pdf_writer::writers::Action) {
+    fn serialize(
+        &self,
+        action: &mut pdf_writer::writers::Action,
+        version: crate::configure::PdfVersion,
+    ) -> KrillaResult<()> {
+        use crate::configure::PdfVersion;
+        use KrillaError::InvalidSubmitForm;
+
+        let url = encode_url(&self.url).map_err(InvalidSubmitForm)?;
+        let (mut flags, options) = self.format.flags();
+        if flags.contains(FormActionFlags::EMBED_FORM) && version < PdfVersion::Pdf15 {
+            return Err(InvalidSubmitForm("EmbedForm requires PDF 1.5"));
+        }
         action.action_type(ActionType::SubmitForm);
         action
             .file_spec()
             .file_system("URL".to_pdf_name())
-            .path(Str(self.url.as_bytes()))
+            .path(Str(url.as_bytes()))
             .finish();
-        let mut flags = self.fields.serialize(action);
-        flags |= self.format.serialize();
-        if self.format == SubmissionFormat::Fdf {
-            flags |= FormActionFlags::EXCLUDE_F_KEY;
+        flags |= self.fields.serialize(action);
+        flags.set(
+            FormActionFlags::INCLUDE_NO_VALUE_FIELDS,
+            options.include_empty,
+        );
+        flags.set(FormActionFlags::CANONICAL_FORMAT, options.canonical_dates);
+        if let Some(charset) = options.charset {
+            // ISO 32000-2, Table 239 as corrected.
+            if version < PdfVersion::Pdf20 {
+                return Err(InvalidSubmitForm("CharSet requires PDF 2.0"));
+            }
+            action.pair(Name(b"CharSet"), Str(charset.name()));
         }
         if !flags.is_empty() {
             action.form_flags(flags);
         }
+        Ok(())
     }
+}
+
+// ISO 32000-1 §7.11.5 requires an ASCII URL. Preserve URI separators
+// and existing escapes so that e.g. %2F does not turn into a path separator.
+pub(crate) fn encode_url(url: &str) -> Result<String, &'static str> {
+    let (scheme, rest) = url.split_once(':').ok_or("expected an absolute URL")?;
+    if rest.is_empty()
+        || !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        || !scheme
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c))
+        || url.chars().any(char::is_control)
+    {
+        return Err("invalid URL scheme, body or control character");
+    }
+    let http = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
+    if let Some(authority) = rest.strip_prefix("//") {
+        let authority = authority.split(['/', '?', '#']).next().unwrap();
+        if (http && authority.is_empty()) || !authority.is_ascii() || authority.contains(' ') {
+            return Err("expected an ASCII URL authority");
+        }
+    } else if http {
+        return Err("missing HTTP authority");
+    }
+    let mut encoded = String::with_capacity(url.len());
+    for (i, c) in url.bytes().enumerate() {
+        if c == b'%'
+            && !url
+                .as_bytes()
+                .get(i + 1..i + 3)
+                .is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
+        {
+            return Err("invalid percent escape");
+        }
+        if c.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&c) {
+            encoded.push(c as char);
+        } else {
+            const HEX: &[u8] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(HEX[(c >> 4) as usize] as char);
+            encoded.push(HEX[(c & 15) as usize] as char);
+        }
+    }
+    Ok(encoded)
 }
 
 impl From<SubmitFormAction> for Action {
@@ -473,6 +629,15 @@ pub enum SubmissionFormat {
     /// Compatibility: Of the tested PDF Readers, only Adobe Acrobat and Foxit Reader support this
     /// format. No readers properly support the GET HTTP method.
     UrlEncoded(HttpMethod),
+    /// URL-encoded fields with optional mouse coordinates.
+    UrlEncodedWith {
+        /// HTTP method.
+        method: HttpMethod,
+        /// Request the click position relative to the widget.
+        submit_coordinates: bool,
+        /// Options for the submitted fields.
+        options: SubmissionOptions,
+    },
     /// application/fdf
     ///
     /// Compatibility: All readers that support submission can submit in this format. Only Acrobat
@@ -480,11 +645,15 @@ pub enum SubmissionFormat {
     /// Foxit Reader incorrectly sets a `Content-Type: application/x-www-form-urlencoded` header.
     #[default]
     Fdf,
+    /// FDF with explicit choices for annotations, revisions and the original form.
+    FdfWith(FdfOptions),
     /// application/xfdf
     ///
     /// Compatibility: Of the tested PDF Readers, only Adobe Acrobat and Foxit Reader support this
     /// format.
     Xfdf,
+    /// XFDF with field options.
+    XfdfWith(SubmissionOptions),
     /// application/pdf
     ///
     /// Compatibility: Of the tested PDF Readers, only Adobe Acrobat and Foxit Reader support this
@@ -493,17 +662,128 @@ pub enum SubmissionFormat {
     Pdf,
 }
 
-impl SubmissionFormat {
-    fn serialize(self) -> FormActionFlags {
+/// Instructions for readers submitting field values. Krilla never sends data.
+#[derive(Debug, Copy, Clone, Default, Hash, Eq, PartialEq)]
+pub struct SubmissionOptions {
+    /// Include fields without values.
+    pub include_empty: bool,
+    /// Request standard PDF date strings for date fields.
+    pub canonical_dates: bool,
+    /// Character set for the submitted data (PDF 2.0).
+    pub charset: Option<SubmissionCharset>,
+}
+
+/// Character sets for a submit-form action, ISO 32000-2 Table 239.
+#[derive(Debug, Copy, Clone, Hash, Eq, PartialEq)]
+pub enum SubmissionCharset {
+    /// Unicode UTF-8.
+    Utf8,
+    /// Unicode UTF-16.
+    Utf16,
+    /// Japanese Shift-JIS.
+    ShiftJis,
+    /// Traditional Chinese Big Five.
+    BigFive,
+    /// Simplified Chinese GBK.
+    Gbk,
+    /// Korean Unified Hangul Code.
+    Uhc,
+}
+
+impl SubmissionCharset {
+    fn name(self) -> &'static [u8] {
         match self {
-            Self::UrlEncoded(http_method) => match http_method {
-                HttpMethod::Get => FormActionFlags::EXPORT_FORMAT | FormActionFlags::GET_METHOD,
-                HttpMethod::Post => FormActionFlags::EXPORT_FORMAT,
-            },
-            Self::Fdf => FormActionFlags::empty(),
-            Self::Xfdf => FormActionFlags::XFDF,
-            Self::Pdf => FormActionFlags::SUBMIT_PDF,
+            Self::Utf8 => b"utf-8",
+            Self::Utf16 => b"utf-16",
+            Self::ShiftJis => b"Shift-JIS",
+            Self::BigFive => b"BigFive",
+            Self::Gbk => b"GBK",
+            Self::Uhc => b"UHC",
         }
+    }
+}
+
+/// Instructions for the reader creating an FDF submission. By default it
+/// omits the original file reference, annotations and revision history.
+#[derive(Debug, Copy, Clone, Default, Hash, Eq, PartialEq)]
+pub struct FdfOptions {
+    /// Options for the submitted fields.
+    pub fields: SubmissionOptions,
+    /// Include incremental updates to the PDF.
+    pub include_append_saves: bool,
+    /// Which markup annotations to include.
+    pub annotations: FdfAnnotations,
+    /// Whether to identify or embed the original form.
+    pub form: FdfForm,
+}
+
+/// Markup annotations to include in FDF data.
+#[derive(Debug, Copy, Clone, Default, Hash, Eq, PartialEq)]
+pub enum FdfAnnotations {
+    /// Omit annotations.
+    #[default]
+    None,
+    /// Include all markup annotations.
+    All,
+    /// Include only the current user's markup annotations.
+    CurrentUser,
+}
+
+/// Representation of the original form in the FDF file's `/F` entry.
+#[derive(Debug, Copy, Clone, Default, Hash, Eq, PartialEq)]
+pub enum FdfForm {
+    /// Omit the file reference.
+    #[default]
+    Omit,
+    /// Retain the file reference.
+    Reference,
+    /// Embed the original PDF (PDF 1.5+).
+    Embed,
+}
+
+impl SubmissionFormat {
+    // ISO 32000-1 Table 237. Keep format-specific flags on their own variants.
+    fn flags(self) -> (FormActionFlags, SubmissionOptions) {
+        use FormActionFlags as Flags;
+        let mut flags = Flags::empty();
+        let mut options = SubmissionOptions::default();
+        match self {
+            Self::UrlEncoded(method) | Self::UrlEncodedWith { method, .. } => {
+                flags |= Flags::EXPORT_FORMAT;
+                flags.set(Flags::GET_METHOD, method == HttpMethod::Get);
+                if let Self::UrlEncodedWith {
+                    submit_coordinates,
+                    options: fields,
+                    ..
+                } = self
+                {
+                    flags.set(Flags::SUBMIT_COORDINATES, submit_coordinates);
+                    options = fields;
+                }
+            }
+            Self::Fdf => flags |= Flags::EXCLUDE_F_KEY,
+            Self::FdfWith(fdf) => {
+                options = fdf.fields;
+                flags.set(Flags::INCLUDE_APPEND_SAVES, fdf.include_append_saves);
+                flags.set(
+                    Flags::INCLUDE_ANNOTATIONS,
+                    fdf.annotations != FdfAnnotations::None,
+                );
+                flags.set(
+                    Flags::EXCLUDE_NON_USER_ANNOTS,
+                    fdf.annotations == FdfAnnotations::CurrentUser,
+                );
+                flags.set(Flags::EXCLUDE_F_KEY, fdf.form == FdfForm::Omit);
+                flags.set(Flags::EMBED_FORM, fdf.form == FdfForm::Embed);
+            }
+            Self::Xfdf => flags |= Flags::XFDF,
+            Self::XfdfWith(fields) => {
+                options = fields;
+                flags |= Flags::XFDF;
+            }
+            Self::Pdf => flags |= Flags::SUBMIT_PDF,
+        }
+        (flags, options)
     }
 }
 
