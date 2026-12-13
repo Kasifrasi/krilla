@@ -417,6 +417,76 @@ fn signature_policy_is_independent_of_certificate_policies() {
 }
 
 #[test]
+fn signature_policy_hash_is_binary_and_bound_to_its_policy() {
+    let encode = |settings, seed| {
+        example(
+            settings,
+            WidgetLayout::Separate,
+            signature().without_lock().with_seed(Some(seed)),
+        )
+    };
+    // The policy digest is independent of the digest used to sign the PDF.
+    let policy = |algorithm: &str, digest| {
+        SignatureSeed::new()
+            .with_digests(vec![Digest::Sha384], true)
+            .with_hashed_signature_policy(
+                "1.2.3".into(),
+                vec!["1.2.3.4".into()],
+                algorithm.into(),
+                digest,
+            )
+    };
+    let seed = policy("Example#1", vec![0, 0x28, 0xff, 0x29, 0x80]);
+    assert!(matches!(
+        encode(crate::settings_1(), seed.clone()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = encode(crate::settings_25(), seed.clone()).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/DigestMethod [/SHA384]"));
+    let cert = data
+        .split_once("/Type /SVCert")
+        .unwrap()
+        .1
+        .split_once(">>")
+        .unwrap()
+        .0;
+    assert_eq!(cert.matches("/SignaturePolicyHashAlgorithm ").count(), 1);
+    for entry in [
+        "/Ff 0\n",
+        "/SignaturePolicyOID (1.2.3)",
+        "/SignaturePolicyHashAlgorithm /Example#231\n",
+        "/SignaturePolicyHashValue <0028FF2980>",
+        "/SignaturePolicyCommitmentType [(1.2.3.4)]",
+    ] {
+        assert!(cert.contains(entry), "{entry} missing in {cert}");
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("signature_policy", &pdf);
+    }
+
+    let replaced = seed.with_signature_policy("1.2.4".into(), vec![]);
+    let pdf = encode(crate::settings_25(), replaced).unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/SignaturePolicyOID (1.2.4)"));
+    assert!(
+        !data.contains("/SignaturePolicyHash") && !data.contains("/SignaturePolicyCommitmentType")
+    );
+    for seed in [
+        policy("", vec![1]),
+        policy(" ", vec![1]),
+        policy("/Example", vec![1]),
+        policy("x\0y", vec![1]),
+        policy("Example", vec![]),
+    ] {
+        assert!(matches!(
+            encode(crate::settings_25(), seed),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
+}
+
+#[test]
 fn invalid_and_unavailable_seed_constraints_are_rejected() {
     let bad = |settings, seed| {
         let field = signature().with_seed(Some(seed));

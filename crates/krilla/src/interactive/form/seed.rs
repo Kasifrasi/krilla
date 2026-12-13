@@ -185,8 +185,36 @@ impl SignatureSeed {
     /// This is independent of the issuer's certificate policies. Pass an
     /// empty list to omit the commitment types, a single empty string to
     /// allow all types defined by the policy, or a list of ASCII identifiers.
+    /// Replaces the entire policy, clearing any previous policy hash.
     pub fn with_signature_policy(mut self, oid: String, commitment_types: Vec<String>) -> Self {
-        self.cert.signature_policy = Some((oid, commitment_types));
+        self.cert.signature_policy = Some(SignaturePolicy {
+            oid,
+            commitment_types,
+            hash: None,
+        });
+        self
+    }
+
+    /// Replace the [signature policy](Self::with_signature_policy) and include
+    /// its precomputed digest (PDF 2.0, ISO 32000-2 Table 238).
+    ///
+    /// Supply the algorithm's PDF name without a leading slash as agreed with
+    /// the signing application, and the raw digest bytes. The table refers to
+    /// signature subfilters for the spelling of algorithm names. Krilla writes
+    /// the supplied name without inferring one from the signing preferences.
+    /// It neither computes nor verifies the digest.
+    pub fn with_hashed_signature_policy(
+        mut self,
+        oid: String,
+        commitment_types: Vec<String>,
+        algorithm: String,
+        digest: Vec<u8>,
+    ) -> Self {
+        self.cert.signature_policy = Some(SignaturePolicy {
+            oid,
+            commitment_types,
+            hash: Some((algorithm, digest)),
+        });
         self
     }
 
@@ -433,13 +461,20 @@ fn valid_oid(oid: &str) -> bool {
         })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignaturePolicy {
+    oid: String,
+    commitment_types: Vec<String>,
+    hash: Option<(String, Vec<u8>)>,
+}
+
 // ISO 32000-1 Table 235. The nested certificate dictionary has its own Ff.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CertificateSeed {
     subject: Option<(Vec<Vec<u8>>, bool)>,
     issuer: Option<(Vec<Vec<u8>>, bool)>,
     policies: Option<(Vec<String>, bool)>,
-    signature_policy: Option<(String, Vec<String>)>,
+    signature_policy: Option<SignaturePolicy>,
     names: Option<(Vec<BTreeMap<String, String>>, bool)>,
     key_usage: Option<(Vec<String>, bool)>,
     url: Option<((String, Option<String>), bool)>,
@@ -467,13 +502,22 @@ impl CertificateSeed {
                 ));
             }
         }
-        if let Some((oid, commitments)) = &self.signature_policy {
+        if let Some(policy) = &self.signature_policy {
             if version < PdfVersion::Pdf20 {
                 return Err(InvalidWidget("signature policy requires PDF 2.0"));
             }
-            if !valid_oid(oid) {
+            if !valid_oid(&policy.oid) {
                 return Err(InvalidWidget("invalid signature policy OID"));
             }
+            if let Some((algorithm, digest)) = &policy.hash {
+                if !valid_name(algorithm) || algorithm.trim().is_empty() {
+                    return Err(InvalidWidget("invalid signature policy hash algorithm"));
+                }
+                if digest.is_empty() {
+                    return Err(InvalidWidget("empty signature policy hash"));
+                }
+            }
+            let commitments = &policy.commitment_types;
             if commitments.iter().any(|id| {
                 (id.is_empty() && commitments.len() > 1)
                     || !id.is_ascii()
@@ -545,12 +589,21 @@ impl CertificateSeed {
                 .items(oids.iter().map(|oid| Str(oid.as_bytes())));
         }
         // ISO 32000-2 Table 238 assigns no Ff bits to signature policy entries.
-        if let Some((oid, commitments)) = &self.signature_policy {
-            cert.pair(Name(b"SignaturePolicyOID"), Str(oid.as_bytes()));
-            if !commitments.is_empty() {
+        if let Some(policy) = &self.signature_policy {
+            cert.pair(Name(b"SignaturePolicyOID"), Str(policy.oid.as_bytes()));
+            if let Some((algorithm, digest)) = &policy.hash {
+                cert.pair(
+                    Name(b"SignaturePolicyHashAlgorithm"),
+                    Name(algorithm.as_bytes()),
+                );
+                cert.pair(Name(b"SignaturePolicyHashValue"), Str(digest));
+            }
+            if !policy.commitment_types.is_empty() {
+                // pdf-writer 1aa52ae's commitment helper reuses the hash
+                // algorithm key. Keep the two entries distinct.
                 cert.insert(Name(b"SignaturePolicyCommitmentType"))
                     .array()
-                    .items(commitments.iter().map(|id| Str(id.as_bytes())));
+                    .items(policy.commitment_types.iter().map(|id| Str(id.as_bytes())));
             }
         }
         if let Some((names, _)) = &self.names {
