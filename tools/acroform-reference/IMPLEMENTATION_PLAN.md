@@ -42,6 +42,33 @@ For PDF/UA-1 provide /TU or a description in /Alt on the direct structure
 element of every visible widget. Test hidden and cropped widgets independently.
 The veraPDF suite includes missing descriptions as a negative control.
 
+### Optional appearance checks
+
+Call `doc.set_strict_form_appearances(true)` before finishing the document.
+The preflight checks embedded editing font mappings for current and default
+values, free combo entries and visible option labels. Opaque export codes
+with separate labels need no glyphs. Automatic drawing checks the shaped
+glyphs independently, including a formatted display override.
+
+For a text, list or combo field, mark the replaceable text in its manual
+normal appearance with `start_variable_text` and `end_variable_text`.
+A graphics-only background needs no marker. An empty section can reserve a
+place for a value alongside static text. The check tracks direct text drawing
+and a completed section, without parsing nested artwork or deciding which
+of several runs should be replaceable. These checks are off by default.
+They cannot predict viewer font fallback, future input or script results.
+
+### Next verification
+
+1. Compare paired choice options and a free initial combo value in Reader.
+   Exercise focus, print, edit, save and reopen with scripting disabled.
+2. Check ResetForm with repeated radio values, with and without a default.
+3. Reproduce the rejected numeric input in other readers before changing
+   action generation. Firefox 153 reopened the input as empty with stale
+   calculated results. Keep the failing `--check-rejection` assertion.
+4. Test assisted navigation and labels with a screen reader. A positive
+   structural validation does not establish the quality of the descriptions.
+
 ### Comb and password widgets
 
 See [the independent rendering check](README.md#comb-and-password-widgets).

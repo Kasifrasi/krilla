@@ -5,6 +5,7 @@ mod embedded_font;
 mod fields;
 mod helpers;
 mod lifecycle;
+mod preflight;
 mod radio_states;
 mod styles;
 mod targets;

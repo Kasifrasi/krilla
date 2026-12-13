@@ -287,6 +287,13 @@ impl TextWidgetStyle {
                 continue;
             }
             let glyphs = naive_shape(line, font.clone(), TextDirection::Auto);
+            if sc.global_objects.forms.strict_appearances
+                && glyphs.iter().any(|g| g.glyph_id().to_u32() == 0)
+            {
+                return Err(InvalidTextAppearance(
+                    "drawing font produced a missing glyph",
+                ));
+            }
             let width: f32 = glyphs.iter().map(|g| g.x_advance(font_size)).sum();
             let (x, y) = if let Some(cells) = &cells {
                 let cell = cells[i];
