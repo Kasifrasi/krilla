@@ -60,6 +60,86 @@ fn autosize_for_editing_and_drawing() {
     }
 }
 
+// Inspect the actual drawing operators separately from the reader's /DA.
+fn auto_text_size(
+    mut field: FormField<krilla::form::kind::Text>,
+    width: f32,
+    height: f32,
+    visible_runs: usize,
+) -> f32 {
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    field.set_text_style(&style(FontSize::Auto));
+    let widget = field.new_widget_styled(wh_to_rect(width, height));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/DA (/ff0 0 Tf"));
+    let (_, stream) = text.split_once("/Tx BMC").unwrap();
+    let (stream, _) = stream.split_once("endstream").unwrap();
+    assert_eq!(stream.matches(" Tm").count(), visible_runs, "{stream}");
+    let mut sizes = stream
+        .lines()
+        .filter(|line| line.ends_with(" Tf"))
+        .map(|line| {
+            line.split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<f32>()
+                .unwrap()
+        });
+    let size = sizes.next().expect("missing font size in appearance");
+    assert!(size.is_finite() && size > 0.0, "{stream}");
+    assert!(sizes.all(|other| other == size), "{stream}");
+    size
+}
+
+#[test]
+fn autosize_empty_widget_uses_height_without_placeholder_text() {
+    let empty = || FormField::text("empty".into());
+    // Both widgets have just one point left horizontally after the insets.
+    // An empty value has no advance, so only the available height matters.
+    let short = auto_text_size(empty(), 5., 14., 0);
+    let tall = auto_text_size(empty().with_value(Some(String::new())), 5., 24., 0);
+    assert!((tall - 2. * short).abs() < 0.001);
+}
+
+#[test]
+fn autosize_comb_uses_the_widest_grapheme_and_all_reserved_cells() {
+    let comb = |value: &str, cells| {
+        FormField::text("code".into())
+            .with_comb(true)
+            .with_max_length(Some(cells))
+            .with_value(Some(value.into()))
+    };
+    // Width limits these sizes. Empty cells also reserve space.
+    let wide = auto_text_size(comb("W", 4), 44., 40., 1);
+    let mixed = auto_text_size(comb("iW", 4), 44., 40., 2);
+    let narrow = auto_text_size(comb("iW", 8), 44., 40., 2);
+    assert_eq!(wide, mixed);
+    assert!((wide - 2. * narrow).abs() < 0.001);
+}
+
+#[test]
+fn autosize_multiline_counts_empty_rows_and_normalizes_crlf() {
+    let notes = |value: &str| {
+        FormField::text("notes".into())
+            .with_multiline(true)
+            .with_value(Some(value.into()))
+    };
+    let two = auto_text_size(notes("A\nB"), 100., 40., 2);
+    assert_eq!(auto_text_size(notes("A\r\nB"), 100., 40., 2), two);
+    let three = auto_text_size(notes("A\n\nB"), 100., 40., 2);
+    assert!(three < two);
+    assert_eq!(auto_text_size(notes("A\nB"), 100., 100., 2), 12.);
+    // At the minimum size the widget clips overflow instead of shrinking further.
+    assert_eq!(auto_text_size(notes("A\nB"), 100., 6., 1), 4.);
+}
+
 #[test]
 fn invalid_styled_fields() {
     for size in [0.0, -1., f32::INFINITY, f32::NAN] {
