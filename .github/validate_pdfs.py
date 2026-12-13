@@ -60,6 +60,7 @@ def main(cli):
     files[STORE / "long_scripts_A4.pdf"] = "PDF/A-4"
     files[STORE / "full_drawing_A4.pdf"] = "PDF/A-4"
     files[STORE / "grouped_choices_A4.pdf"] = "PDF/A-4"
+    files[STORE / "input_formats_A4.pdf"] = "PDF/A-4"
     files[STORE / "comb_password_A2b.pdf"] = "PDF/A-2b"
     files[STORE / "comb_password_A4.pdf"] = "PDF/A-4"
     for level in ["1b", "2b", "4"]:

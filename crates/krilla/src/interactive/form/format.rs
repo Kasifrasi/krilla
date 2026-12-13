@@ -27,7 +27,7 @@ impl Separators {
     }
 }
 
-/// Common date patterns for a reader's format event.
+/// Common date patterns for a reader's keystroke and format events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateFormat {
     /// 31.12.2026
@@ -36,6 +36,42 @@ pub enum DateFormat {
     MonthDayYear,
     /// 2026-12-31
     Iso,
+}
+
+impl DateFormat {
+    fn pattern(self) -> &'static str {
+        match self {
+            Self::DayMonthYear => "dd.mm.yyyy",
+            Self::MonthDayYear => "mm/dd/yyyy",
+            Self::Iso => "yyyy-mm-dd",
+        }
+    }
+}
+
+/// Common time patterns for a reader's keystroke and format events.
+/// The reader interprets local clock times without a time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeFormat {
+    /// 23:05
+    Hour24,
+    /// 23:05:07
+    Hour24Seconds,
+    /// 11:05 pm
+    Hour12,
+    /// 11:05:07 pm
+    Hour12Seconds,
+}
+
+impl TimeFormat {
+    fn pattern(self) -> &'static str {
+        // Acrobat's patterns distinguish minutes (MM) from months (mm).
+        match self {
+            Self::Hour24 => "HH:MM",
+            Self::Hour24Seconds => "HH:MM:ss",
+            Self::Hour12 => "h:MM tt",
+            Self::Hour12Seconds => "h:MM:ss tt",
+        }
+    }
 }
 
 impl JavaScriptAction {
@@ -53,14 +89,82 @@ impl JavaScriptAction {
         ))
     }
 
+    /// Build a keystroke action for a percentage entered as a fraction.
+    /// Pair with [Self::format_percent] using the same settings. The reader
+    /// controls which numeric input it accepts and how many digits it allows.
+    pub fn keystroke_percent(decimals: u8, separators: Separators) -> KrillaResult<Self> {
+        Self::new(format!(
+            "AFPercent_Keystroke({decimals}, {});",
+            separators.code()
+        ))
+    }
+
     /// Build a date format action for readers that support AFDate_FormatEx.
     pub fn format_date(format: DateFormat) -> KrillaResult<Self> {
-        let pattern = match format {
-            DateFormat::DayMonthYear => "dd.mm.yyyy",
-            DateFormat::MonthDayYear => "mm/dd/yyyy",
-            DateFormat::Iso => "yyyy-mm-dd",
+        Self::new(format!(r#"AFDate_FormatEx("{}");"#, format.pattern()))
+    }
+
+    /// Ask the reader to check date input. Pair with [Self::format_date].
+    /// Readers may accept alternate spellings or normalize invalid dates.
+    pub fn keystroke_date(format: DateFormat) -> KrillaResult<Self> {
+        Self::new(format!(r#"AFDate_KeystrokeEx("{}");"#, format.pattern()))
+    }
+
+    /// Check a nonempty date on [validation](FormField::set_action_validate).
+    ///
+    /// The script rejects impossible Gregorian dates, including year zero.
+    /// It requires four year digits and two digits each for month and day.
+    /// Empty values remain allowed. The check uses the value supplied by
+    /// the reader, which may have normalized the user's input already.
+    /// Validate stored values separately when importing any form.
+    pub fn validate_date(format: DateFormat) -> KrillaResult<Self> {
+        // Only fixed patterns and capture indices enter the generated source.
+        // Avoid Date.parse, locale-dependent parsing and normalization of
+        // out-of-range dates. Keep all intermediate names local to the action.
+        let (pattern, year, month, day) = match format {
+            DateFormat::Iso => (r"^(\d{4})-(\d{2})-(\d{2})$", 1, 2, 3),
+            DateFormat::MonthDayYear => (r"^(\d{2})\/(\d{2})\/(\d{4})$", 3, 1, 2),
+            DateFormat::DayMonthYear => (r"^(\d{2})\.(\d{2})\.(\d{4})$", 3, 2, 1),
         };
-        Self::new(format!(r#"AFDate_FormatEx("{pattern}");"#))
+        Self::new(format!(
+            r#"if (event.value !== "") event.rc = (function (m) {{
+  if (!m) return false;
+  var y = +m[{year}], month = +m[{month}], d = +m[{day}];
+  var leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  var days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return y > 0 && month >= 1 && month <= 12 && d >= 1 && d <= days[month - 1];
+}})(/{pattern}/.exec(event.value));"#
+        ))
+    }
+
+    /// Check a nonempty clock time on [validation](FormField::set_action_validate).
+    ///
+    /// Require two digits for 24-hour times. Accept one or two hour digits
+    /// followed by minutes, optional seconds according to the chosen pattern,
+    /// and a space plus AM or PM (case insensitive) for 12-hour times.
+    /// Minutes and seconds must have two digits in the range 00 through 59.
+    /// The script accepts an empty value and checks only the reader's input.
+    pub fn validate_time(format: TimeFormat) -> KrillaResult<Self> {
+        let pattern = match format {
+            TimeFormat::Hour24 => r"^([01]\d|2[0-3]):[0-5]\d$",
+            TimeFormat::Hour24Seconds => r"^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$",
+            TimeFormat::Hour12 => r"^(0?[1-9]|1[0-2]):[0-5]\d [ap]m$",
+            TimeFormat::Hour12Seconds => r"^(0?[1-9]|1[0-2]):[0-5]\d:[0-5]\d [ap]m$",
+        };
+        Self::new(format!(
+            r#"if (event.value !== "") event.rc = /{pattern}/i.test(event.value);"#
+        ))
+    }
+
+    /// Build a time format action for [FormField::set_action_format].
+    pub fn format_time(format: TimeFormat) -> KrillaResult<Self> {
+        Self::new(format!(r#"AFTime_FormatEx("{}");"#, format.pattern()))
+    }
+
+    /// Ask the reader to check time input. Pair with [Self::format_time].
+    /// This does not enforce a particular parser or validate the initial value.
+    pub fn keystroke_time(format: TimeFormat) -> KrillaResult<Self> {
+        Self::new(format!(r#"AFTime_KeystrokeEx("{}");"#, format.pattern()))
     }
 }
 
@@ -192,5 +296,61 @@ mod tests {
             r#""A\"B\\C,\u000a\u0000\u2028\u2029\u20ac\ud83d\ude00""#
         );
         assert_eq!(literal("\"); broken(); //"), r#""\"); broken(); //""#);
+    }
+
+    #[test]
+    fn matching_date_and_time_actions() {
+        use JavaScriptAction as Js;
+        for (format, pattern) in [
+            (DateFormat::DayMonthYear, "dd.mm.yyyy"),
+            (DateFormat::MonthDayYear, "mm/dd/yyyy"),
+            (DateFormat::Iso, "yyyy-mm-dd"),
+        ] {
+            assert_eq!(
+                Js::keystroke_date(format),
+                Js::new(format!(r#"AFDate_KeystrokeEx("{pattern}");"#))
+            );
+            assert_eq!(
+                Js::format_date(format),
+                Js::new(format!(r#"AFDate_FormatEx("{pattern}");"#))
+            );
+        }
+        for (format, pattern) in [
+            (TimeFormat::Hour24, "HH:MM"),
+            (TimeFormat::Hour24Seconds, "HH:MM:ss"),
+            (TimeFormat::Hour12, "h:MM tt"),
+            (TimeFormat::Hour12Seconds, "h:MM:ss tt"),
+        ] {
+            assert_eq!(
+                Js::keystroke_time(format),
+                Js::new(format!(r#"AFTime_KeystrokeEx("{pattern}");"#))
+            );
+            assert_eq!(
+                Js::format_time(format),
+                Js::new(format!(r#"AFTime_FormatEx("{pattern}");"#))
+            );
+        }
+    }
+
+    #[test]
+    fn matching_percent_actions() {
+        use JavaScriptAction as Js;
+        for (separators, code) in [
+            (Separators::CommaDot, 0),
+            (Separators::Dot, 1),
+            (Separators::DotComma, 2),
+            (Separators::Comma, 3),
+        ] {
+            for n in [0, 2] {
+                assert_eq!(
+                    Js::keystroke_percent(n, separators),
+                    Js::new(format!("AFPercent_Keystroke({n}, {code});"))
+                );
+                assert_eq!(
+                    Js::format_percent(n, separators),
+                    Js::new(format!("AFPercent_Format({n}, {code});"))
+                );
+            }
+        }
     }
 }
