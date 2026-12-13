@@ -20,6 +20,7 @@ struct Example {
     archival: bool,
     label: bool,
     contents: Option<&'static str>,
+    form_alt: Option<&'static str>,
     widget_event: bool,
     field_event: bool,
     wrong_parent: bool,
@@ -42,7 +43,11 @@ impl Example {
         let parent = if self.wrong_parent {
             Tag::P.into()
         } else {
-            TagKind::from(Tag::Form.with_location(Some(loc(10))))
+            TagKind::from(
+                Tag::Form
+                    .with_location(Some(loc(10)))
+                    .with_alt_text(self.form_alt.map(String::from)),
+            )
         };
         let mut group = TagGroup::new(parent);
         if self.label {
@@ -280,5 +285,61 @@ fn repeated_widgets_have_independent_descriptions() {
     assert_eq!(text.matches("/Subtype /Widget").count(), 2);
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("repeated_UA2", &pdf);
+    }
+}
+
+#[test]
+fn widget_and_form_descriptions_agree() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let mut example = Example {
+            layout,
+            form_alt: Some("Amount"),
+            contents: Some("Amount"),
+            ..Default::default()
+        };
+        example.build().finish().unwrap();
+        example.contents = Some("Order date");
+        assert_eq!(
+            validation_errors(example.build().finish()),
+            vec![ValidationError::InvalidFormTag(Some(loc(10)))]
+        );
+    }
+}
+
+#[test]
+fn artifact_widgets_stay_in_the_form_but_out_of_the_structure_tree() {
+    use krilla::annotation::{Visibility, WidgetStyle};
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        for (size, visibility, toggle, artifact) in [
+            (0., Visibility::Hidden, false, true),
+            (25., Visibility::PrintOnly, false, true),
+            (25., Visibility::PrintOnly, true, false),
+        ] {
+            let mut doc = Document::new_with(settings(false));
+            doc.set_metadata(metadata_2());
+            doc.set_widget_layout(layout);
+            let mut page = doc.start_page();
+            let mut signature = FormField::signature("sign".into());
+            let stream = square_stream(page.surface().stream_builder(), blue_fill(1.));
+            let widget = signature
+                .new_widget(Rect::from_xywh(10., 10., size, size).unwrap(), stream)
+                .with_style(WidgetStyle::new().with_visibility(visibility))
+                .with_toggle_no_view(toggle)
+                .with_contents("Signature".into());
+            let mut group = TagGroup::new(Tag::Form);
+            group.push(page.add_widget_annotation(&mut signature, widget.into()));
+            page.finish();
+            let mut tree = TagTree::new();
+            tree.push(group);
+            doc.set_tag_tree(tree);
+            let mut fields = FieldTree::new();
+            fields.push(signature);
+            doc.set_field_tree(fields);
+            let bytes = doc.finish().unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert!(pdf.contains("/T (sign)") && pdf.contains("/Subtype /Widget"));
+            assert_eq!(pdf.contains("/StructParent "), !artifact);
+            assert_eq!(pdf.contains("/Type /OBJR"), !artifact);
+        }
     }
 }

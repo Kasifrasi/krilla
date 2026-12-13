@@ -12,7 +12,7 @@ use crate::action::{Action, JavaScriptAction};
 use crate::annotation::AnnotationType;
 use crate::chunk_container::ChunkContainer;
 use crate::configure::validate::VersionedFeature;
-use crate::configure::ValidationError;
+use crate::configure::{Accessibility, ValidationError};
 use crate::content::ContentBuilder;
 use crate::error::KrillaResult;
 use crate::form::FormField;
@@ -309,6 +309,10 @@ impl<'a> Page<'a> {
     /// For PDF/UA-1, put the returned identifier in its own [Form](crate::tagging::Tag::Form)
     /// tag group, even when multiple widgets share a field.
     ///
+    /// In PDF/UA-2 a widget with both dimensions zero, or a print-only
+    /// widget without ToggleNoView, is an artifact. Its identifier is
+    /// ignored by the tag tree. Omit the enclosing Form tag in this case.
+    ///
     /// Hidden templates share the document field tree but have no structure
     /// identifiers. Their widgets return a dummy identifier.
     ///
@@ -350,7 +354,13 @@ impl<'a> Page<'a> {
             self.add_annotation(annotation);
             return Identifier::dummy();
         };
-        if self.sc.accessibility().is_some() {
+        if self.sc.accessibility() == Some(Accessibility::UA2) && widget.requires_ua2_artifact() {
+            // Keep the widget in /Annots and the field tree. Artifact
+            // annotations are excluded from the logical structure.
+            self.add_annotation(annotation);
+            return Identifier::dummy();
+        }
+        if let Some(profile) = self.sc.accessibility() {
             // PDF/UA-1 §7.18 exempts hidden widgets and those outside the
             // effective crop box. Print-only widgets are not hidden.
             let media = self.page_settings.media_box();
@@ -367,10 +377,11 @@ impl<'a> Page<'a> {
                     visible,
                     location: annotation.location,
                     has_alt: false,
-                    has_contents: annotation
+                    contents: annotation
                         .alt
                         .as_deref()
-                        .is_some_and(|s| !s.trim().is_empty()),
+                        .filter(|_| profile == Accessibility::UA2)
+                        .map(Box::from),
                     has_additional_actions: widget.has_additional_actions(),
                 },
             );
