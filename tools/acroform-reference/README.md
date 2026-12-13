@@ -224,14 +224,17 @@ styled items, nested lists, hanging indents and compound numbering.
 The fallback and drawing include markers. The structured value uses
 XHTML list elements. These features use the XFA 3.3 rich text grammar
 ([chapter 27](https://pdfa.org/norm-refs/XFA-3_3.pdf#page=1204)).
-Custom tab stops, some localized counters and arbitrary markup are outside
-this API.
+All 34 list-style-type keywords are available, including four aliases.
+Supply drawing fonts that cover the markers. Custom tab stops and arbitrary
+markup are outside this API.
 
 Enable `Document::set_strict_form_text_fit(true)` to reject overflow in
 automatic initial appearances. The check covers each placement, including
-fixed runs, scaled glyph bounds where available, and hidden multiline
-rows. It leaves custom artwork, scrolling beyond the list box viewport and
-subsequent edits to the caller and reader.
+fixed runs, scaled glyphs, decorations and hidden multiline rows. It rejects
+unverifiable glyph bounds and intersecting ink boxes on different lines.
+This conservative check can reject shapes that do not actually intersect.
+Joining glyphs and combining marks may overlap within a line. Scrolling
+past the list box viewport and later edits remain reader operations.
 
 For choice fields, `with_sorted(true)` keeps Unicode code point order.
 Use `with_sort_by` with a locale-aware comparator to sort by display label.
@@ -422,7 +425,17 @@ tree.push(field);
 
 Auto retains zero in /DA and calculates a positive drawing size for each
 widget. Multiline fitting tries whole sizes from 12 down to 4 points and
-clips overflow. Explicit appearance streams remain the caller's artwork.
+clips overflow by default. To check a custom normal appearance, enable
+`Document::set_strict_form_values(true)` before constructing it. Draw any
+background first on `surface_with_bbox`. Finish with one `start_variable_text`
+and `end_variable_text` pair containing one opaque solid `draw_text` call
+or no text for an empty value. Krilla compares the recorded source against
+the final field text or visible combo label, including custom input.
+It rejects stale or unverifiable artwork, overpainting, and display
+overrides that differ from the stored value. For rich text, combs, list
+boxes and toggles, use automatic appearances in this mode. This cannot
+interpret graphics or certify contrast. Both strict checks are opt-in.
+
 For optional Acrobat number, percentage and date format events, supply
 an initial display string too. Viewers may disable JavaScript.
 
@@ -454,3 +467,18 @@ This checks short text labels in unrotated normal appearances, with PDFBox
 form repair disabled. It cannot verify clipping, print output or glyph shapes.
 Also render the saved copy with a second engine and inspect the first and last
 widgets. See the [reader checks](IMPLEMENTATION_PLAN.md#reader-checklist).
+
+### Computing signature policy digests
+
+Enable Krilla's optional `signature-policy` feature and pass the exact policy
+hash input to `SignatureSeed::with_signature_policy_bytes`. Choose
+`PolicyHash::Sha256`, `Sha384` or `Sha512` independently of the signer's
+document digest. Select the PDF name convention with the signer.
+`PolicyHashName::SubFilter(SignatureEncoding::Cades)` follows the Arlington
+interpretation of Table 238. The signer needs separate knowledge of the
+policy hash function in that case. `PolicyHashName::Digest` writes the
+function name directly. The method hashes the supplied bytes with RustCrypto and
+stores only the digest alongside the algorithm name, policy identifier and
+commitment types. The caller handles any canonicalization specified by
+the policy. For external digests or different algorithm names, the existing
+`with_hashed_signature_policy` API remains available. Neither API signs a PDF.

@@ -437,6 +437,11 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn checked_text(&self) -> Option<&str> {
+        self.appearance.normal.checked_text()
+    }
+
     pub(crate) fn text_without_variable_section(&self) -> bool {
         self.appearance.normal.text_without_variable_section
     }

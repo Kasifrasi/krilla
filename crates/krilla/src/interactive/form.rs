@@ -66,6 +66,8 @@ pub(crate) struct AcroForm {
     pub(crate) strict_appearances: bool,
     #[cfg(feature = "simple-text")]
     pub(crate) strict_text_fit: bool,
+    #[cfg(feature = "simple-text")]
+    pub(crate) strict_values: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
     pub(crate) widget_layout: WidgetLayout,
@@ -330,6 +332,8 @@ impl Default for AcroForm {
             strict_appearances: false,
             #[cfg(feature = "simple-text")]
             strict_text_fit: false,
+            #[cfg(feature = "simple-text")]
+            strict_values: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
             field_tree: Default::default(),

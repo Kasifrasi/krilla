@@ -13,7 +13,7 @@ pub(super) struct Run<'a> {
     pub offset: usize,
     pub style: RichTextStyle,
     // Preserve tracking across a face, script or paint change within a line.
-    track_next: bool,
+    pub(super) track_next: bool,
 }
 
 impl Run<'_> {
