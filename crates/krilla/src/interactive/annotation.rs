@@ -6,7 +6,9 @@
 //! that are supported are "link annotations", which allow you associate a certain region of
 //! the page with a link, and "widget annotations", which are part of interactive forms.
 
+mod events;
 mod style;
+pub use events::{WidgetAction, WidgetActions};
 pub use style::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
 
 use pdf_writer::types::{AnnotationFlags, HighlightEffect};
@@ -336,13 +338,22 @@ pub struct WidgetAnnotation<T> {
     pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
     rect: Rect,
     appearance: T,
-    action: Option<Action>,
-    focus: Option<JavaScriptAction>,
+    actions: Option<Box<WidgetActions>>,
     pub(crate) parent: Option<Ref>,
 }
 
 /// Applies to all widget annotations regardless of appearance.
 impl<T> WidgetAnnotation<T> {
+    /// Replace all event handlers for this widget.
+    pub fn set_actions(&mut self, actions: WidgetActions) {
+        self.actions = (actions != WidgetActions::default()).then(|| Box::new(actions));
+    }
+    /// Replace all event handlers for this widget.
+    pub fn with_actions(mut self, actions: WidgetActions) -> Self {
+        self.set_actions(actions);
+        self
+    }
+
     /// Set presentation properties for this widget only.
     pub fn set_style(&mut self, style: WidgetStyle) {
         self.style = style;
@@ -356,7 +367,7 @@ impl<T> WidgetAnnotation<T> {
 
     /// Set the script triggered when this widget receives focus.
     pub fn set_action_focus(&mut self, action: Option<JavaScriptAction>) {
-        self.focus = action;
+        self.actions.get_or_insert_with(Default::default).focus = action.map(Into::into);
     }
 
     /// Set the script triggered when this widget receives focus.
@@ -368,7 +379,9 @@ impl<T> WidgetAnnotation<T> {
     /// Set the action to trigger when the mouse button is pressed
     /// inside the annotation's area.
     pub fn set_action_mouse_press(&mut self, action: Option<Action>) {
-        self.action = action;
+        self.actions
+            .get_or_insert_with(Default::default)
+            .mouse_press = action.map(Into::into);
     }
 
     /// Set the action to trigger when the mouse button is pressed
@@ -397,8 +410,7 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
-            action: None,
-            focus: None,
+            actions: None,
             parent: None,
         }
     }
@@ -451,8 +463,7 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
-            action: None,
-            focus: None,
+            actions: None,
             parent: None,
         }
     }
@@ -524,8 +535,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
             #[cfg(feature = "simple-text")]
             auto_style: None,
             style: WidgetStyle::default(),
-            action: None,
-            focus: None,
+            actions: None,
             parent: None,
         }
     }
@@ -615,19 +625,13 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             .unwrap();
         annotation.rect(actual_rect.to_pdf_rect());
 
-        if self.action.is_some() || self.focus.is_some() {
-            sc.register_validation_error(ValidationError::ContainsAdditionalActions(location));
-            let mut actions = annotation.additional_actions();
-            if let Some(action) = &self.action {
-                action.serialize(sc, actions.annot_mouse_press(), location)?;
-            }
-            if let Some(focus) = &self.focus {
-                focus.serialize(
-                    sc,
-                    &mut chunk_container.streams.scripts,
-                    actions.widget_focus(),
-                );
-            }
+        if let Some(actions) = self.actions {
+            actions.write(
+                &mut annotation,
+                sc,
+                &mut chunk_container.streams.scripts,
+                location,
+            )?;
         }
 
         self.style.validate(self.rect)?;
