@@ -114,6 +114,13 @@ impl Document {
         self.chunk_container.metadata = Some(metadata);
     }
 
+    /// Choose the default representation of fields with a single widget.
+    /// Defaults to [crate::form::WidgetLayout::MergeSingle]. Individual fields
+    /// can override this with [crate::form::FormField::with_widget_layout].
+    pub fn set_widget_layout(&mut self, layout: crate::form::WidgetLayout) {
+        self.serializer_context.global_objects.forms.widget_layout = layout;
+    }
+
     /// Set the interactive form's field tree of the document.
     pub fn set_field_tree(&mut self, root: FieldTree) {
         self.serializer_context.set_field_tree(root);

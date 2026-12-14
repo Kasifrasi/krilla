@@ -5,48 +5,18 @@
 <<
   /Type /Pages
   /Count 1
-  /Kids [15 0 R]
+  /Kids [13 0 R]
 >>
 endobj
 
 2 0 obj
 <<
-  /Fields [5 0 R 6 0 R]
-  /DR 10 0 R
+  /Fields [3 0 R 4 0 R]
+  /DR 8 0 R
 >>
 endobj
 
 3 0 obj
-<<
-  /Type /Annot
-  /Subtype /Widget
-  /Rect [10 82 170 106]
-  /F 4
-  /AP <<
-    /N 20 0 R
-  >>
-  /Parent 5 0 R
-  /P 15 0 R
-  /StructParent 0
->>
-endobj
-
-4 0 obj
-<<
-  /Type /Annot
-  /Subtype /Widget
-  /Rect [10 11 170 71]
-  /F 4
-  /AP <<
-    /N 21 0 R
-  >>
-  /Parent 6 0 R
-  /P 15 0 R
-  /StructParent 1
->>
-endobj
-
-5 0 obj
 <<
   /T (country)
   /Ff 131072
@@ -55,11 +25,19 @@ endobj
   /DV null
   /Opt [[(de) (Germany)] [(us) (United States)] (Canada)]
   /DA (/ff0 0 Tf)
-  /Kids [3 0 R]
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 82 170 106]
+  /P 13 0 R
+  /F 4
+  /AP <<
+    /N 18 0 R
+  >>
+  /StructParent 0
 >>
 endobj
 
-6 0 obj
+4 0 obj
 <<
   /T (countries)
   /Ff 2097152
@@ -69,16 +47,39 @@ endobj
   /DV null
   /Opt [[(de) (Germany)] [(us) (United States)] (Canada)]
   /DA (/ff0 0 Tf)
-  /Kids [4 0 R]
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 11 170 71]
+  /P 13 0 R
+  /F 4
+  /AP <<
+    /N 19 0 R
+  >>
+  /StructParent 1
+>>
+endobj
+
+5 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+  /Font <<
+    /f0 9 0 R
+  >>
+>>
+endobj
+
+6 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+  /Font <<
+    /f0 9 0 R
+  >>
 >>
 endobj
 
 7 0 obj
 <<
   /ProcSet [/PDF /Text /ImageC /ImageB]
-  /Font <<
-    /f0 11 0 R
-  >>
 >>
 endobj
 
@@ -86,38 +87,23 @@ endobj
 <<
   /ProcSet [/PDF /Text /ImageC /ImageB]
   /Font <<
-    /f0 11 0 R
+    /ff0 12 0 R
   >>
 >>
 endobj
 
 9 0 obj
 <<
-  /ProcSet [/PDF /Text /ImageC /ImageB]
->>
-endobj
-
-10 0 obj
-<<
-  /ProcSet [/PDF /Text /ImageC /ImageB]
-  /Font <<
-    /ff0 14 0 R
-  >>
->>
-endobj
-
-11 0 obj
-<<
   /Type /Font
   /Subtype /Type0
   /BaseFont /OAPTBH+LibertinusSerif-Regular-Identity-H
   /Encoding /Identity-H
-  /DescendantFonts [12 0 R]
-  /ToUnicode 17 0 R
+  /DescendantFonts [10 0 R]
+  /ToUnicode 15 0 R
 >>
 endobj
 
-12 0 obj
+10 0 obj
 <<
   /Type /Font
   /Subtype /CIDFontType0
@@ -127,13 +113,13 @@ endobj
     /Ordering (Identity)
     /Supplement 0
   >>
-  /FontDescriptor 13 0 R
+  /FontDescriptor 11 0 R
   /DW 0
   /W [0 0 500 1 1 661 2 2 542 3 3 271 4 4 316 5 5 447 6 6 505.99997 7 7 250 8 8 485 9 9 457 10 10 390 11 11 685 12 12 372 13 13 790 14 14 515 15 15 646]
 >>
 endobj
 
-13 0 obj
+11 0 obj
 <<
   /Type /FontDescriptor
   /FontName /OAPTBH+LibertinusSerif-Regular
@@ -144,12 +130,12 @@ endobj
   /Descent -246
   /CapHeight 658
   /StemV 95.4
-  /CIDSet 16 0 R
-  /FontFile3 18 0 R
+  /CIDSet 14 0 R
+  /FontFile3 16 0 R
 >>
 endobj
 
-14 0 obj
+12 0 obj
 <<
   /Type /Font
   /Subtype /Type1
@@ -158,19 +144,19 @@ endobj
 >>
 endobj
 
-15 0 obj
+13 0 obj
 <<
   /Type /Page
-  /Resources 9 0 R
+  /Resources 7 0 R
   /MediaBox [0 0 180 116]
   /Tabs /S
   /Parent 1 0 R
-  /Contents 19 0 R
+  /Contents 17 0 R
   /Annots [3 0 R 4 0 R]
 >>
 endobj
 
-16 0 obj
+14 0 obj
 <<
   /Length 20
   /Filter [/ASCIIHexDecode /FlateDecode]
@@ -180,7 +166,7 @@ stream
 endstream
 endobj
 
-17 0 obj
+15 0 obj
 <<
   /Length 816
   /Type /CMap
@@ -235,7 +221,7 @@ end
 endstream
 endobj
 
-18 0 obj
+16 0 obj
 <<
   /Length 4470
   /Filter [/ASCIIHexDecode /FlateDecode]
@@ -308,7 +294,7 @@ C6600BC03C30E76ECB554F2F717EE88C731803F84824DB9D7695556F3351C3CA01F908
 endstream
 endobj
 
-19 0 obj
+17 0 obj
 <<
   /Length 0
 >>
@@ -317,12 +303,12 @@ stream
 endstream
 endobj
 
-20 0 obj
+18 0 obj
 <<
   /Length 230
   /Type /XObject
   /Subtype /Form
-  /Resources 7 0 R
+  /Resources 5 0 R
   /BBox [0 0 160 24]
 >>
 stream
@@ -350,12 +336,12 @@ EMC
 endstream
 endobj
 
-21 0 obj
+19 0 obj
 <<
   /Length 680
   /Type /XObject
   /Subtype /Form
-  /Resources 8 0 R
+  /Resources 6 0 R
   /BBox [0 0 160 60]
 >>
 stream
@@ -423,7 +409,7 @@ EMC
 endstream
 endobj
 
-22 0 obj
+20 0 obj
 <<
   /Type /Catalog
   /Pages 1 0 R
@@ -432,36 +418,34 @@ endobj
 endobj
 
 xref
-0 23
+0 21
 0000000000 65535 f
 0000000016 00000 n
 0000000081 00000 n
-0000000140 00000 n
-0000000301 00000 n
-0000000461 00000 n
-0000000634 00000 n
-0000000832 00000 n
-0000000925 00000 n
-0000001018 00000 n
-0000001080 00000 n
-0000001175 00000 n
-0000001357 00000 n
-0000001739 00000 n
-0000001990 00000 n
-0000002097 00000 n
-0000002249 00000 n
-0000002364 00000 n
-0000003260 00000 n
-0000007853 00000 n
-0000007906 00000 n
-0000008265 00000 n
-0000009074 00000 n
+0000000139 00000 n
+0000000419 00000 n
+0000000723 00000 n
+0000000815 00000 n
+0000000907 00000 n
+0000000969 00000 n
+0000001063 00000 n
+0000001244 00000 n
+0000001626 00000 n
+0000001877 00000 n
+0000001984 00000 n
+0000002136 00000 n
+0000002251 00000 n
+0000003147 00000 n
+0000007740 00000 n
+0000007793 00000 n
+0000008152 00000 n
+0000008961 00000 n
 trailer
 <<
-  /Size 23
-  /Root 22 0 R
-  /ID [(JaGvJ94O+iBO2Vxulk9ywA==) (JaGvJ94O+iBO2Vxulk9ywA==)]
+  /Size 21
+  /Root 20 0 R
+  /ID [(5bFA2v9cq+XeRknqNoQd+w==) (5bFA2v9cq+XeRknqNoQd+w==)]
 >>
 startxref
-9147
+9034
 %%EOF

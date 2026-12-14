@@ -99,7 +99,7 @@ fn pdfbox_reference() {
             crate::write_snapshot_to_store(name, &pdf);
         }
         let text = String::from_utf8_lossy(&pdf);
-        assert_eq!(text.matches("/AA ").count(), 4);
+        assert_eq!(text.matches("/AA ").count(), 3);
         assert_eq!(text.matches("/S /JavaScript").count(), 6);
         for key in ["K", "V", "F", "Fo"] {
             assert_eq!(text.matches(&format!("/{key} <<")).count(), 1);
@@ -368,7 +368,7 @@ fn shared_functions_and_open_action() {
         assert_eq!(text.matches("/OpenAction ").count(), 1);
         assert_eq!(text.matches("/JavaScript <<").count(), 1);
         assert_eq!(text.matches("/S /JavaScript").count(), 9);
-        assert_eq!(text.matches("/AA ").count(), 4);
+        assert_eq!(text.matches("/AA ").count(), 3);
         assert!(text.contains("/V (5)"));
     }
 }
@@ -519,6 +519,7 @@ function allBlank(doc, names) {
 fn isolated_javascript_triggers() {
     for key in ["K", "V", "F", "C", "Fo"] {
         let mut doc = Document::new_with(settings_1());
+        doc.set_widget_layout(krilla::form::WidgetLayout::Separate);
         let mut page = doc.start_page();
         let mut field = FormField::text("value".into()).with_value(Some("5".into()));
         let mut widget = field.new_widget_auto(wh_to_rect(100.0, 24.0), text_style());

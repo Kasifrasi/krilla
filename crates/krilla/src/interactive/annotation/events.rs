@@ -40,18 +40,14 @@ pub struct WidgetActions {
 }
 
 impl WidgetActions {
-    pub(super) fn write(
+    pub(crate) fn write(
         &self,
-        annotation: &mut pdf_writer::writers::Annotation<'_>,
+        actions: &mut pdf_writer::writers::AdditionalActions<'_>,
         sc: &mut SerializeContext,
         scripts: &mut pdf_writer::Chunk,
         location: Option<Location>,
     ) -> KrillaResult<()> {
-        if self == &Self::default() {
-            return Ok(());
-        }
         sc.register_validation_error(ValidationError::ContainsAdditionalActions(location));
-        let mut actions = annotation.additional_actions();
         let mut write =
             |action: &WidgetAction, writer: pdf_writer::writers::Action<'_>| match action {
                 WidgetAction::Action(action) => action.serialize(sc, writer, location),

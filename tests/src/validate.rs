@@ -775,6 +775,8 @@ fn validate_pdf_ua1_empty_form_field_alt_name() {
 
 #[snapshot(document, settings_15)]
 fn validate_pdf_ua1_full_example(document: &mut Document) {
+    // Preserve the separate widget and its independent structure reference.
+    document.set_widget_layout(krilla::form::WidgetLayout::Separate);
     let mut page = document.start_page();
     let mut surface = page.surface();
 
