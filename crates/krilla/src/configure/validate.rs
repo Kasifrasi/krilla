@@ -1276,21 +1276,32 @@ pub enum Accessibility {
     ///
     /// [`TagKind`]: crate::interchange::tagging::TagKind
     UA1,
+    /// PDF/UA-2 (ISO 14289-2:2024, PDF 2.0). Experimental.
+    ///
+    /// Provide a title, a language, a logical reading order and accessible
+    /// alternatives. Selecting this profile enables PDF/UA-2 identification
+    /// in the XMP. These checks cover common accessibility requirements.
+    /// They cannot verify all ISO 32005 containment rules or content semantics.
+    /// Validate the resulting file independently and review it with assistive
+    /// technology before distributing it.
+    UA2,
 }
 
 impl Accessibility {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
+            (_, ValidationError::NoDocumentLanguage) => self == Self::UA2,
+            (_, ValidationError::MissingHeadingTitle | ValidationError::MissingDocumentOutline) => {
+                self == Self::UA1
+            }
             (
-                Self::UA1,
+                Self::UA1 | Self::UA2,
                 ValidationError::ContainsNotDefGlyph(_, _, _)
                 | ValidationError::NoCodepointMapping(_, _, _)
                 | ValidationError::InvalidCodepointMapping(_, _, _, _)
                 | ValidationError::RestrictedLicense(_)
                 | ValidationError::NoDocumentTitle
                 | ValidationError::MissingAltText(_)
-                | ValidationError::MissingHeadingTitle
-                | ValidationError::MissingDocumentOutline
                 | ValidationError::MissingAnnotationAltText(_)
                 | ValidationError::MissingFieldAltName(_)
                 | ValidationError::WidgetOutsideForm(_)
@@ -1306,7 +1317,7 @@ impl Accessibility {
                 ),
             ) => true,
             (
-                Self::UA1,
+                Self::UA1 | Self::UA2,
                 ValidationError::TooLongString
                 | ValidationError::TooLongName
                 | ValidationError::TooLongArray
@@ -1318,7 +1329,6 @@ impl Accessibility {
                 | ValidationError::MissingCMYKProfile
                 | ValidationError::InconsistentSeparationFallback(_)
                 | ValidationError::UnicodePrivateArea(_, _, _, _)
-                | ValidationError::NoDocumentLanguage
                 | ValidationError::Transparency(_)
                 | ValidationError::ImageInterpolation(_)
                 | ValidationError::EmbeddedFile(
@@ -1343,13 +1353,13 @@ impl Accessibility {
 
     fn requires_codepoint_mappings(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
     fn requires_display_doc_title(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
@@ -1359,7 +1369,7 @@ impl Accessibility {
 
     fn requires_xmp_metadata(self) -> bool {
         match self {
-            Self::UA1 => true,
+            Self::UA1 | Self::UA2 => true,
         }
     }
 
@@ -1368,11 +1378,15 @@ impl Accessibility {
             Self::UA1 => {
                 xmp.pdfua_part(1);
             }
+            Self::UA2 => {
+                xmp.pdfua_part(2).pdfua_rev(2024);
+            }
         }
     }
 
     fn extension_schemas(self) -> Vec<Schema> {
-        // Needs to be updated if [`Self::write_xmp`] gains more properties.
+        // Only PDF/A-1 through PDF/A-3 require these extension schemas.
+        // None can be combined with PDF/UA-2, which requires PDF 2.0.
         vec![builtin_schema(XmpNamespace::PdfUAId).property(
             PropertyDescription::new(
                 "part",
@@ -1387,6 +1401,7 @@ impl Accessibility {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::UA1 => "PDF/UA-1",
+            Self::UA2 => "PDF/UA-2",
         }
     }
 
@@ -1395,6 +1410,7 @@ impl Accessibility {
         match self {
             // PDF/UA-1 requires Tagged PDF and XMP `/Metadata` streams, which both require PDF 1.4.
             Self::UA1 => Some(PdfVersion::Pdf14),
+            Self::UA2 => Some(PdfVersion::Pdf20),
         }
     }
 
@@ -1403,6 +1419,7 @@ impl Accessibility {
         match self {
             // PDF/UA-1 is specified against PDF 1.7.
             Self::UA1 => PdfVersion::Pdf17,
+            Self::UA2 => PdfVersion::Pdf20,
         }
     }
 }
