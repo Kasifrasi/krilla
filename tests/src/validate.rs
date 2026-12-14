@@ -1,4 +1,5 @@
 mod forms;
+mod ua2;
 mod ua2_profile;
 
 use krilla::action::{ActionFieldFilter, LinkAction, ResetFormAction};

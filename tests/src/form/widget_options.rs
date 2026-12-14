@@ -24,6 +24,7 @@ fn button(
     doc.set_widget_layout(layout);
     let mut page = doc.start_page();
     let mut field = FormField::push_button("submit".into()).with_alt_name(Some("Send form".into()));
+    assert_eq!(field.alt_name(), Some("Send form"));
     let widget = field.new_widget_auto(wh_to_rect(100., 32.), "Send".into(), text_style());
     page.add_widget_annotation(&mut field, configure(widget).into());
     page.finish();

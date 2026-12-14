@@ -519,11 +519,8 @@ impl SerializeContext {
             .clone()
     }
 
-    pub(crate) fn validates_accessibility(&self) -> bool {
-        self.serialize_settings
-            .validators()
-            .accessibility()
-            .is_some()
+    pub(crate) fn accessibility(&self) -> Option<crate::configure::Accessibility> {
+        self.serialize_settings.validators().accessibility()
     }
 
     pub(crate) fn action_field_targets(&self) -> &HashMap<String, FieldTarget> {
@@ -959,7 +956,9 @@ impl SerializeContext {
         if self.global_objects.forms.field_tree.is_some()
             || !self.global_objects.forms.calculation_order.is_empty()
         {
-            if !self.validation_store.widgets.is_empty() {
+            if self.accessibility() == Some(crate::configure::Accessibility::UA1)
+                && !self.validation_store.widgets.is_empty()
+            {
                 if let Some(tags) = self.global_objects.tag_tree.as_ref() {
                     tags.collect_widget_alts(&mut self.validation_store);
                 }

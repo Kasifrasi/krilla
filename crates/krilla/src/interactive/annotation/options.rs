@@ -126,6 +126,9 @@ impl<T> WidgetAnnotation<T> {
 
     /// Describe this individual annotation (`/Contents`). Set the shared field
     /// tooltip (`/TU`) separately with [FormField::with_alt_name](crate::form::FormField::with_alt_name).
+    /// For PDF/UA-2 this description is required when the widget has no
+    /// label or has additional actions. Merged widgets share their field's
+    /// action dictionary.
     pub fn with_contents(mut self, contents: String) -> Self {
         self.options.contents = Some(contents);
         self

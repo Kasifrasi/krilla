@@ -158,7 +158,8 @@ impl AnnotationType {
     }
 
     fn can_have_alt_text(&self) -> bool {
-        // Widget annotations provide alt text via the TU field or the structure element attribute Alt
+        // Widget descriptions depend on the field and structure tree.
+        // Check /TU or /Alt for UA-1 and /Contents or /Lbl for UA-2 later.
         !matches!(self, AnnotationType::Widget(_))
     }
 }
@@ -851,6 +852,17 @@ pub enum WidgetAnnotationKind {
 }
 
 impl WidgetAnnotationKind {
+    pub(crate) fn has_additional_actions(&self) -> bool {
+        let actions = match self {
+            Self::Simple(w) => &w.actions,
+            Self::Named(w) => &w.actions,
+            Self::DualState(w) => &w.actions,
+        };
+        actions
+            .as_deref()
+            .is_some_and(|a| *a != WidgetActions::default())
+    }
+
     pub(crate) fn style(&self) -> WidgetStyle {
         match self {
             Self::Simple(w) => w.style,

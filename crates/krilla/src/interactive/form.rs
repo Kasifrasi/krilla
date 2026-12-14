@@ -660,6 +660,12 @@ impl<T> FormField<T> {
         Ok(())
     }
 
+    /// The field's alternative name (/TU), if supplied. A producer can reuse
+    /// this text for /Contents when it describes the individual widget.
+    pub fn alt_name(&self) -> Option<&str> {
+        self.alt_name.as_deref()
+    }
+
     /// Set the alternative name of the field.
     /// This is used to refer to this field in the user interface,
     /// as well as for accessibility purposes.
@@ -1615,7 +1621,9 @@ impl<T: SerializableField> FormField<T> {
         }
         // ISO 14289-1 §7.18.1 applies per visible widget. A hidden or
         // cropped sibling cannot make another widget's description optional.
-        if self.alt_name.as_ref().is_none_or(String::is_empty) && sc.validates_accessibility() {
+        if self.alt_name.as_ref().is_none_or(String::is_empty)
+            && sc.accessibility() == Some(crate::configure::Accessibility::UA1)
+        {
             let widgets = &sc.validation_store().widgets;
             if self
                 .annotations
@@ -1633,6 +1641,16 @@ impl<T: SerializableField> FormField<T> {
         let widget = sc.merged_widgets.remove(&root_ref);
         let widget_actions = widget.as_ref().and_then(|w| w.actions.as_deref());
         let field_actions = self.actions.as_ref().filter(|a| !a.is_empty());
+        // In the merged layout even field events are in the annotation's
+        // /AA dictionary. PDF/UA-2 requires /Contents on that widget.
+        if widget.is_some()
+            && field_actions.is_some()
+            && sc.accessibility() == Some(crate::configure::Accessibility::UA2)
+        {
+            if let Some(info) = sc.validation_store().widgets.get_mut(&self.annotations[0]) {
+                info.has_additional_actions = true;
+            }
+        }
         // A merged field and annotation can only have one /AA dictionary.
         if field_actions.is_some() || widget_actions.is_some() {
             let mut aa = field.additional_actions();

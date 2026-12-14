@@ -126,13 +126,16 @@ pub enum ValidationError {
     MissingHeadingTitle,
     /// The document does not contain an outline.
     MissingDocumentOutline,
-    /// An annotation is missing an alt text.
+    /// An annotation lacks a required description. For PDF/UA-2 this also
+    /// covers widgets without a label or with additional actions that need
+    /// a nonempty `/Contents` entry (ISO 14289-2, 8.10.2.3).
     MissingAnnotationAltText(Option<Location>),
     /// A visible widget lacks both a field alternate name and alternate text on its parent.
     MissingFieldAltName(Option<Location>),
-    /// A visible widget is not a direct child of a Form structure element.
+    /// A widget that needs a Form structure element is not its direct child.
     WidgetOutsideForm(Option<Location>),
-    /// A Form structure element does not contain exactly one widget reference.
+    /// A Form structure element contains too many widgets, or in PDF/UA-1
+    /// does not contain exactly one widget and no other children.
     InvalidFormTag(Option<Location>),
     /// The date of the document is missing.
     // We need this because for some standards we need to add the
@@ -618,7 +621,7 @@ pub enum Archival {
 impl Archival {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
-            // ISO 14289-1, 7.18.4 applies only to the accessibility validator.
+            // ISO 14289-1, 7.18.4 and ISO 14289-2, 8.10.1 are accessibility rules.
             (_, ValidationError::WidgetOutsideForm(_) | ValidationError::InvalidFormTag(_)) => {
                 false
             }
@@ -1279,9 +1282,16 @@ pub enum Accessibility {
     /// PDF/UA-2 (ISO 14289-2:2024, PDF 2.0). Experimental.
     ///
     /// Provide a title, a language, a logical reading order and accessible
-    /// alternatives. Selecting this profile enables PDF/UA-2 identification
-    /// in the XMP. These checks cover common accessibility requirements.
-    /// They cannot verify all ISO 32005 containment rules or content semantics.
+    /// alternatives. Place each widget in its own [Form](crate::tagging::Tag::Form)
+    /// structure element. Supply a descriptive
+    /// [contents entry](crate::annotation::WidgetAnnotation::with_contents)
+    /// or a [label](crate::tagging::Tag::Lbl) alongside the widget in that
+    /// element. Additional actions on the widget require contents even with
+    /// a label. A field tooltip alone does not meet these requirements.
+    ///
+    /// Selecting this profile enables PDF/UA-2 identification in the XMP.
+    /// The checks cover native forms and common accessibility requirements,
+    /// not the full ISO 32005 containment rules or the semantics of content.
     /// Validate the resulting file independently and review it with assistive
     /// technology before distributing it.
     UA2,
@@ -1291,9 +1301,12 @@ impl Accessibility {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
             (_, ValidationError::NoDocumentLanguage) => self == Self::UA2,
-            (_, ValidationError::MissingHeadingTitle | ValidationError::MissingDocumentOutline) => {
-                self == Self::UA1
-            }
+            (
+                _,
+                ValidationError::MissingHeadingTitle
+                | ValidationError::MissingDocumentOutline
+                | ValidationError::MissingFieldAltName(_),
+            ) => self == Self::UA1,
             (
                 Self::UA1 | Self::UA2,
                 ValidationError::ContainsNotDefGlyph(_, _, _)
@@ -1303,7 +1316,6 @@ impl Accessibility {
                 | ValidationError::NoDocumentTitle
                 | ValidationError::MissingAltText(_)
                 | ValidationError::MissingAnnotationAltText(_)
-                | ValidationError::MissingFieldAltName(_)
                 | ValidationError::WidgetOutsideForm(_)
                 | ValidationError::InvalidFormTag(_)
                 | ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)
@@ -1434,6 +1446,8 @@ pub(crate) struct WidgetValidation {
     pub(crate) visible: bool,
     pub(crate) location: Option<Location>,
     pub(crate) has_alt: bool,
+    pub(crate) has_contents: bool,
+    pub(crate) has_additional_actions: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
