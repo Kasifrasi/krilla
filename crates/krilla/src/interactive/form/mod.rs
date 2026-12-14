@@ -5,6 +5,9 @@
 //! multiple fields. These fields are organized in a tree structure.
 //! Each field can be displayed on the page via one or more annotations.
 
+#[cfg(feature = "simple-text")]
+pub mod appearance;
+
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 
 use crate::{
@@ -625,15 +628,17 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Clears any display override. Custom streams must be updated by the caller.
     pub fn set_value(&mut self, value: Option<String>) {
+        #[cfg(feature = "simple-text")]
+        {
+            self.kind.display_value = None;
+        }
         self.kind.value = value;
     }
 
     /// Set the value of the text field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Clears any display override. Custom streams must be updated by the caller.
     pub fn with_value(mut self, value: Option<String>) -> Self {
         self.set_value(value);
         self
@@ -663,27 +668,25 @@ impl FormField<kind::Text> {
         self
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance shared by this field's widgets.
+    /// Use an embedded editing font when targeting PDF 2.0.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance shared by this field's widgets.
+    /// Use an embedded editing font when targeting PDF 2.0.
     pub fn with_appearance(mut self, appearance: VariableAppearance) -> Self {
         self.set_appearance(appearance);
         self
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the alignment for automatic appearances and subsequent edits.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
         self.kind.variable_text.text_alignment = alignment;
     }
 
-    /// Set the text alignment of the value of the field.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the alignment for automatic appearances and subsequent edits.
     pub fn with_text_alignment(mut self, alignment: TextAlignment) -> Self {
         self.set_text_alignment(alignment);
         self
@@ -1141,6 +1144,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::text`](super::FormField::text).
     #[derive(Debug, Clone, Default)]
     pub struct Text {
+        #[cfg(feature = "simple-text")]
+        pub(super) display_value: Option<String>,
+        #[cfg(feature = "simple-text")]
+        pub(super) owner: std::sync::OnceLock<std::sync::Arc<()>>,
         pub(super) variable_text: VariableText,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
@@ -1385,7 +1392,7 @@ pub mod variable_text {
         paint::{InnerPaint, Paint},
         resource::ResourceDictionaryBuilder,
         serialize::SerializeContext,
-        text::StandardFont,
+        text::{Font, StandardFont},
         util::NameExt,
     };
 
@@ -1452,15 +1459,7 @@ pub mod variable_text {
             chunk_container: &mut ChunkContainer,
             rd_builder: &mut ResourceDictionaryBuilder,
         ) -> Buf {
-            let identifier = match &self.font {
-                // TODO support fully embedding type 0 fonts
-                // FormFont::Embedded(font) => todo!(),
-                FormFont::Standard(standard_font) => {
-                    crate::text::FontIdentifier::Standard(*standard_font)
-                }
-            };
-            let font_name = sc.register_font_identifier(identifier);
-            let font_name = rd_builder.register_resource(font_name);
+            let font_name = rd_builder.register_resource(self.font.register(sc));
 
             let mut content = sc.new_content();
             content.set_font(font_name.to_pdf_name(), self.font_size);
@@ -1512,15 +1511,32 @@ pub mod variable_text {
     /// A font family used to fill out a form field.
     #[derive(Debug, Clone)]
     pub enum FormFont {
-        /* TODO
-        /// An embedded OpenType font, without subsetting.
+        /// A fully embedded, standalone, static TrueType font for editing.
+        ///
+        /// The font must have a Unicode character map and permit editable embedding.
+        /// The complete font is shared across fields, independently of any subsets
+        /// used for page content or a widget's initial appearance. This increases
+        /// file size but lets readers use characters absent from the initial value.
+        /// Collections, variable fonts and CFF outlines are unsupported.
+        /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
+        /// when finishing the document.
         Embedded(Font),
-        */
         /// One of the 14 standard type 1 PDF fonts.
         ///
         /// krilla doesn't support them in PDF 2.0 yet; see
         /// [`KrillaError::StandardFont`](crate::error::KrillaError::StandardFont).
         Standard(StandardFont),
+    }
+
+    impl FormFont {
+        pub(crate) fn register(&self, sc: &mut SerializeContext) -> crate::resource::Font {
+            match self {
+                Self::Embedded(font) => sc.register_form_font(font),
+                Self::Standard(font) => {
+                    sc.register_font_identifier(crate::text::FontIdentifier::Standard(*font))
+                }
+            }
+        }
     }
 
     /// The horizontal alignment of text.

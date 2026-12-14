@@ -17,7 +17,7 @@ use crate::geom::{Quadrilateral, Rect};
 use crate::interactive::action::Action;
 use crate::interactive::destination::Destination;
 use crate::page::page_root_transform;
-use crate::serialize::SerializeContext;
+use crate::serialize::{Cacheable, SerializeContext};
 use crate::stream::Stream;
 use crate::surface::Location;
 use crate::xobject::XObject;
@@ -320,6 +320,8 @@ impl LinkAnnotation {
 /// A widget annotation.
 /// It can be created via a [form field][crate::form::FormField].
 pub struct WidgetAnnotation<T> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) auto_style: Option<Box<crate::form::appearance::AutomaticText>>,
     rect: Rect,
     appearance: T,
     action: Option<Action>,
@@ -344,14 +346,33 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn is_prepared(&self) -> bool {
+        self.appearance.automatic_page.is_some()
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn bounds(&self) -> Rect {
+        self.rect
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, page: Ref, stream: Stream) {
+        self.appearance.normal = stream;
+        self.appearance.automatic_page = Some(page);
+    }
+
     pub(crate) fn simple(rect: Rect, appearance: Stream) -> Self {
         Self {
             rect,
             appearance: SimpleAppearanceStream {
+                automatic_page: None,
                 normal: appearance,
                 rollover: None,
                 down: None,
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
@@ -392,11 +413,14 @@ impl WidgetAnnotation<NamedAppearanceStream> {
             appearance: NamedAppearanceStream {
                 name,
                 appearance: SimpleAppearanceStream {
+                    automatic_page: None,
                     normal: appearance,
                     rollover: None,
                     down: None,
                 },
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
@@ -446,6 +470,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
                 off: NamedAppearanceStream {
                     name: off_state,
                     appearance: SimpleAppearanceStream {
+                        automatic_page: None,
                         normal: off_appearance,
                         rollover: None,
                         down: None,
@@ -454,12 +479,15 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
                 on: NamedAppearanceStream {
                     name: on_state,
                     appearance: SimpleAppearanceStream {
+                        automatic_page: None,
                         normal: on_appearance,
                         rollover: None,
                         down: None,
                     },
                 },
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
@@ -536,6 +564,13 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         page_height: f32,
         location: Option<Location>,
     ) -> KrillaResult<pdf_writer::writers::Annotation<'a>> {
+        // Unclaimed automatic widgets have no field to supply their final value.
+        #[cfg(feature = "simple-text")]
+        if self.auto_style.is_some() {
+            return Err(crate::error::KrillaError::InvalidTextAppearance(
+                "missing text field in field tree",
+            ));
+        }
         let appearance_refs = self.appearance.register_refs(sc, chunk_container, location);
 
         let chunk = &mut chunk_container.non_stream.annotations;
@@ -640,6 +675,8 @@ fn register_appearance_entry(
 
 /// The appearance of an annotation that has a single state.
 pub struct SimpleAppearance<T> {
+    // Set during final layout only for automatically drawn widgets.
+    automatic_page: Option<Ref>,
     normal: T,
     rollover: Option<T>,
     down: Option<T>,
@@ -710,7 +747,15 @@ impl SerializableAppearance for SimpleAppearanceStream {
             ));
         }
 
-        let normal_ref = register_appearance_entry(sc, chunk_container, self.normal);
+        let normal_ref = if self.automatic_page.is_some() {
+            // Editors can rewrite /AP/N in place. Two widgets with the same initial
+            // text must be editable independently, even if both start empty.
+            let id = sc.new_ref();
+            XObject::new(self.normal, false, None, None).serialize(sc, chunk_container, id);
+            id
+        } else {
+            register_appearance_entry(sc, chunk_container, self.normal)
+        };
         let rollover_ref = self
             .rollover
             .map(|stream| register_appearance_entry(sc, chunk_container, stream));
@@ -719,6 +764,7 @@ impl SerializableAppearance for SimpleAppearanceStream {
             .map(|stream| register_appearance_entry(sc, chunk_container, stream));
 
         Self::RefsHolder {
+            automatic_page: self.automatic_page,
             normal: normal_ref,
             rollover: rollover_ref,
             down: down_ref,
@@ -729,6 +775,9 @@ impl SerializableAppearance for SimpleAppearanceStream {
         annotation: &mut pdf_writer::writers::Annotation<'_>,
         refs: Self::RefsHolder,
     ) {
+        if let Some(page) = refs.automatic_page {
+            annotation.page(page);
+        }
         if refs.down.is_some() {
             annotation.highlight(HighlightEffect::Push);
         }

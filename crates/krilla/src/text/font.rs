@@ -377,7 +377,7 @@ impl Deref for YokeData {
 
 /// `FontInfo` holds basic information about the font which is necessary
 /// to distinguish a `Font` object from others. The `Hash` implementation
-/// of the `Font` struct solely depends on its `FontInfo` object. The reason
+/// of the `Font` struct uses its `FontInfo` and embedding permissions. The reason
 /// we do this is to avoid hashing the whole font, which can be dozens of megabytes.
 /// Instead, we parse the most basic information as well as additional distinguishing
 /// information, such as the font name and the checksum, and has this instead.
@@ -426,6 +426,15 @@ impl Hash for Repr {
         // However, the odds of the checksum AND all font metrics (including font name) being the same
         // with the font being different is diminishingly low.
         self.font_info.hash(state);
+        // Keep permissions in the resource cache key even when the font's
+        // checksum is stale. They do not affect the glyph subset tag.
+        self.font_ref_yoke
+            .get()
+            .font_ref
+            .os2()
+            .ok()
+            .map(|table| (table.version(), table.fs_type()))
+            .hash(state);
     }
 }
 

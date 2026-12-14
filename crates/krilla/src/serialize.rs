@@ -38,7 +38,7 @@ use crate::surface::{Location, Surface};
 use crate::text::{Font, FontContainer, FontIdentifier, GlyphId, StandardFont};
 use crate::util::{NameExt, SipHashable};
 
-const STR_LEN: usize = 32767;
+pub(crate) const STR_LEN: usize = 32767;
 const NAME_LEN: usize = 127;
 
 // These only apply to PDF 1.4 and PDF/A-1.
@@ -726,6 +726,16 @@ impl SerializeContext {
         ref_
     }
 
+    // Editing uses original glyph IDs, whereas page content uses remapped subsets.
+    pub(crate) fn register_form_font(&mut self, font: &Font) -> resource::Font {
+        if let Some(&id) = self.global_objects.form_fonts.get(font) {
+            return resource::Font::new(id);
+        }
+        let id = self.new_ref();
+        self.global_objects.form_fonts.insert(font.clone(), id);
+        resource::Font::new(id)
+    }
+
     pub(crate) fn register_font_identifier(&mut self, f: FontIdentifier) -> resource::Font {
         let hash = f.sip_hash();
         if let Some(_ref) = self.cached_mappings.get(&hash) {
@@ -864,6 +874,10 @@ impl SerializeContext {
             }
         }
 
+        for (font, id) in self.global_objects.form_fonts.take() {
+            crate::text::cid::serialize_form_font(&font, self, chunk_container, id)?;
+        }
+
         for font in StandardFont::ALL {
             let identifier = FontIdentifier::Standard(font);
             if let Some(&ref_) = self.cached_mappings.get(&identifier.sip_hash()) {
@@ -884,6 +898,20 @@ impl SerializeContext {
 
     fn serialize_pages(&mut self, chunk_container: &mut ChunkContainer) -> KrillaResult<()> {
         let pages = self.global_objects.pages.take();
+        #[cfg(feature = "simple-text")]
+        let pages = {
+            let mut pages = pages;
+            if let Some(mut tree) = self.global_objects.forms.field_tree.take() {
+                crate::form::appearance::prepare_fields(
+                    &mut tree.fields,
+                    &mut pages,
+                    self,
+                    chunk_container,
+                )?;
+                self.global_objects.forms.field_tree = Some(tree);
+            }
+            pages
+        };
         for (ref_, page) in pages {
             page.serialize(self, chunk_container, ref_)?;
         }
@@ -1215,6 +1243,8 @@ pub(crate) struct GlobalObjects {
     /// the destination itself.
     // Needs to be pub(crate) because writing of named destinations happens in `ChunkContainer`.
     pub(crate) named_destinations: MaybeTaken<HashMap<Arc<String>, (Ref, XyzDestination)>>,
+    /// Complete fonts referenced by the AcroForm default resources.
+    form_fonts: MaybeTaken<IndexMap<Font, Ref>>,
     /// A map from fonts to font container.
     font_map: MaybeTaken<IndexMap<Font, Rc<RefCell<FontContainer>>>>,
     /// All XYZ destinations used in the document. The reason we need to store them
@@ -1248,6 +1278,7 @@ impl GlobalObjects {
     pub(crate) fn assert_all_taken(&self) {
         assert!(self.named_destinations.is_taken());
         assert!(self.font_map.is_taken());
+        assert!(self.form_fonts.is_taken());
         assert!(self.xyz_destinations.is_taken());
         assert!(self.pages.is_taken());
         assert!(self.struct_parents.is_taken());

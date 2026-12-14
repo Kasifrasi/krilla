@@ -25,6 +25,9 @@ use crate::text::Font;
 use crate::text::GlyphId;
 use crate::util::{stable_hash128, SliceExt};
 
+mod full;
+pub(crate) use full::serialize_form_font;
+
 const SUBSET_TAG_LEN: usize = 6;
 pub(crate) const IDENTITY_H: &str = "Identity-H";
 pub(crate) const CMAP_NAME: Name = Name(b"Custom");
@@ -102,6 +105,10 @@ pub(crate) fn write_cmap_entry<G>(
 pub(crate) struct CIDFont {
     /// The _actual_ underlying OTF font of the CID-keyed font.
     font: Font,
+    /// A full font retains its original GIDs. Keep tracking usage through
+    /// the remapper so drawing and editing can have distinct Unicode maps.
+    full: bool,
+    invalid_glyph: bool,
     /// A mapper that maps GIDs from the original font to CIDs, i.e. the corresponding GID in the font
     /// subset. The subsetter will ensure that for CID-keyed CFF fonts, the CID-to-GID mapping
     /// will be the identity mapping, regardless of what the mapping was in the original font. This
@@ -124,6 +131,11 @@ impl CIDFont {
         let widths = vec![font.advance_width(GlyphId::new(0)).unwrap_or(0.0)];
 
         Self {
+            invalid_glyph: false,
+            full: font
+                .font_ref()
+                .os2()
+                .is_ok_and(|os2| Embedding::new(os2.version(), os2.fs_type()).no_subsetting()),
             glyph_remapper: GlyphRemapper::new(),
             cmap_entries: FxHashMap::default(),
             widths,
@@ -148,7 +160,14 @@ impl CIDFont {
 
     #[inline]
     pub(crate) fn get_cid(&self, glyph_id: GlyphId) -> Option<u16> {
-        self.glyph_remapper.get(glyph_id.to_u32() as u16)
+        // Keep the temporary .notdef assigned by add_glyph available to
+        // the content writer until serialization reports the invalid ID.
+        if self.invalid_glyph && glyph_id.to_u32() >= self.font.num_glyphs() {
+            return Some(0);
+        }
+        let gid = u16::try_from(glyph_id.to_u32()).ok()?;
+        let remapped = self.glyph_remapper.get(gid)?;
+        Some(if self.full { gid } else { remapped })
     }
 
     /// Add a new glyph (if it has not already been added) and return its CID.
@@ -156,9 +175,18 @@ impl CIDFont {
     pub(crate) fn add_glyph(&mut self, glyph_id: GlyphId) -> Cid {
         self.is_empty = false;
 
-        let new_id = self
-            .glyph_remapper
-            .remap(u16::try_from(glyph_id.to_u32()).unwrap());
+        // The low-level drawing API accepts arbitrary u32 glyph IDs. A full
+        // font bypasses the subsetter, so check the source range ourselves
+        // and defer the error until document export.
+        if glyph_id.to_u32() >= self.font.num_glyphs() {
+            self.invalid_glyph = true;
+            return 0;
+        }
+        let gid = glyph_id.to_u32() as u16;
+        let new_id = self.glyph_remapper.remap(gid);
+        if self.full {
+            return gid;
+        }
 
         // This means that the glyph ID has been newly assigned, and thus we need to add its width.
         if new_id as usize >= self.widths.len() {
@@ -190,17 +218,12 @@ impl CIDFont {
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
     ) -> KrillaResult<()> {
-        let chunk = &mut chunk_container.non_stream.fonts;
-        let mut stream_chunk = sc.new_chunk();
-
-        let cid_ref = sc.new_ref();
-        let descriptor_ref = sc.new_ref();
-        let cmap_ref = sc.new_ref();
-        let cid_set_ref = sc.new_ref();
-        let data_ref = sc.new_ref();
-
-        let glyph_remapper = &self.glyph_remapper;
-
+        if self.invalid_glyph {
+            return Err(KrillaError::Font(
+                self.font.clone(),
+                "glyph ID outside the font's glyph range".into(),
+            ));
+        }
         let is_glyf = self.font.font_ref().glyf().is_ok();
         let is_cff = self.font.font_ref().cff().is_ok();
         let is_cff2 = self.font.font_ref().cff2().is_ok();
@@ -212,48 +235,119 @@ impl CIDFont {
             ));
         }
 
-        // OS/2 fsType has a few bits that describe which kind of license the font has. Of
-        // particular interest is bit 2 "Restricted License embedding", which places restrictions on
-        // font embedding that are incompatible with some PDF standards.
-        //
-        // The OpenType spec intended for the different bits to be mutually exclusive. However, some
-        // fonts have multiple of the bits sets. The OpenType spec was thus adjusted to require
-        // mutual exclusion, allowing applications to assume the least-restrictive specified
-        // variant. Specifically, it also clarifies that "For Restricted License embedding to take
-        // effect, the Embedding permissions sub-field must have the value 2 (that is, only bit 1 is
-        // set)."
-        //
-        // Hence, we are not checking `fsType & 2 != 0` (as would be usual for bit flags),
-        // but rather `fsType & 0xF == 2`.
-        if self
-            .font
-            .font_ref()
-            .os2()
-            .is_ok_and(|os2| os2.fs_type() & 0xF == 2)
-        {
-            sc.register_validation_error(ValidationError::RestrictedLicense(self.font.clone()));
+        if let Ok(os2) = self.font.font_ref().os2() {
+            let rights = Embedding::new(os2.version(), os2.fs_type());
+            if rights.bitmap_only() {
+                return Err(KrillaError::Font(
+                    self.font.clone(),
+                    "font only permits embedding bitmaps, not outlines".into(),
+                ));
+            }
+            // Keep the existing restricted-license diagnostic for page fonts.
+            if rights.usage() == 2 {
+                sc.register_validation_error(ValidationError::RestrictedLicense(self.font.clone()));
+            }
         }
 
-        let (subsetted, global_bbox) = subset_font(self.font.clone(), glyph_remapper)?;
-        let num_glyphs = subsetted.num_glyphs();
-        let subsetted_data = subsetted.font_data().0;
+        if self.full {
+            return full::serialize_full_font(
+                &self.font,
+                Some(self),
+                sc,
+                chunk_container,
+                root_ref,
+            );
+        }
 
-        let font_stream = {
-            let mut data = subsetted_data.as_ref().as_ref();
+        let (program, bbox) = subset_font(self.font.clone(), &self.glyph_remapper)?;
+        let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
+        // .notdef need not be mapped.
+        for g in 1..self.glyph_remapper.num_gids() {
+            write_cmap_entry(&self.font, self.cmap_entries.get(&g), sc, &mut cmap, g);
+        }
+        CidProgram {
+            font: &self.font,
+            program,
+            bbox,
+            base_font: base_font_name(&self.font, &self.glyph_remapper),
+            widths: &self.widths,
+            cmap,
+            is_cff,
+            full: false,
+        }
+        .serialize(sc, chunk_container, root_ref)
+    }
+}
 
-            // If we have a CFF font, only embed the standalone CFF program.
-            let subsetted_ref = skrifa::FontRef::new(data).map_err(|_| {
-                KrillaError::Font(self.font.clone(), "failed to read font subset".to_string())
-            })?;
+// OpenType OS/2 fsType, including the version differences documented at
+// https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype
+struct Embedding {
+    version: u16,
+    flags: u16,
+}
 
-            if let Some(cff) = subsetted_ref.data_for_tag(Cff::TAG) {
-                data = cff.as_bytes();
-            }
+impl Embedding {
+    fn new(version: u16, flags: u16) -> Self {
+        // Versions 0 and 1 assign only the four usage bits.
+        let flags = if version < 2 { flags & 0x000f } else { flags };
+        Self { version, flags }
+    }
 
-            FilterStreamBuilder::new_from_binary_data(data).finish(&sc.serialize_settings())
+    fn usage(&self) -> u16 {
+        self.flags & 0x000f
+    }
+
+    fn no_subsetting(&self) -> bool {
+        self.flags & 0x0100 != 0
+    }
+
+    fn bitmap_only(&self) -> bool {
+        self.flags & 0x0200 != 0
+    }
+
+    fn allows_editing(&self) -> bool {
+        // Through v2 a combination could grant the least restrictive
+        // permission. Later versions require mutually exclusive usage bits.
+        let usage = self.usage();
+        !self.bitmap_only()
+            && (matches!(usage, 0 | 8) || (self.version <= 2 && usage & 8 != 0 && usage & 1 == 0))
+    }
+}
+
+/// Shared Type 0 font writer for subsets and complete TrueType programs.
+struct CidProgram<'a> {
+    font: &'a Font,
+    program: Font,
+    bbox: Rect,
+    base_font: String,
+    widths: &'a [f32],
+    cmap: UnicodeCmap<u16>,
+    is_cff: bool,
+    full: bool,
+}
+
+impl CidProgram<'_> {
+    fn serialize(
+        self,
+        sc: &mut SerializeContext,
+        chunk_container: &mut ChunkContainer,
+        root_ref: Ref,
+    ) -> KrillaResult<()> {
+        let mut stream_chunk = sc.new_chunk();
+
+        let cid_ref = sc.new_ref();
+        let descriptor_ref = sc.new_ref();
+        let cmap_ref = sc.new_ref();
+        let cid_set_ref = sc.new_ref();
+        let data_ref = if self.full {
+            full::register_program(&self.program, sc, chunk_container)?
+        } else {
+            sc.new_ref()
         };
+        let chunk = &mut chunk_container.non_stream.fonts;
 
-        let base_font = base_font_name(&self.font, &self.glyph_remapper);
+        let is_cff = self.is_cff;
+        let base_font = self.base_font;
         let base_font_type0 = if is_cff {
             format!("{base_font}-{IDENTITY_H}")
         } else {
@@ -282,26 +376,35 @@ impl CIDFont {
             cid.cid_to_gid_map_predefined(Name(b"Identity"));
         }
 
-        // IN CID fonts, a upem value of 1000 is assumed for all fonts, so we need to convert.
-        let to_pdf_units = |v: f32| v / self.font.units_per_em() * self.units_per_em();
+        // Widths in a CID font are given in thousandths of a text space unit.
+        let to_pdf_units = |v: f32| v / self.font.units_per_em() * PDF_UNITS_PER_EM;
 
         let mut first = 0;
         let mut width_writer = cid.widths();
-        for (w, group) in self.widths.group_by_key(|&w| w) {
-            let end = first + group.len();
-            if w != 0.0 {
-                let last = end - 1;
-                width_writer.same(first as u16, last as u16, to_pdf_units(w));
+        if self.full {
+            // Keep each width array below the PDF 1.x array limit.
+            for group in self.widths.chunks(4096) {
+                width_writer.consecutive(first as u16, group.iter().copied().map(to_pdf_units));
+                first += group.len();
             }
-            first = end;
+        } else {
+            for (w, group) in self.widths.group_by_key(|&w| w) {
+                let end = first + group.len();
+                if w != 0.0 {
+                    let last = end - 1;
+                    width_writer.same(first as u16, last as u16, to_pdf_units(w));
+                }
+                first = end;
+            }
         }
-
         width_writer.finish();
         cid.finish();
 
-        // The only reason we write this in the first place is that PDF/A-1b requires
-        // a CIDSet.
-        if !sc.serialize_settings().pdf_version().deprecates_cid_set() {
+        // PDF/A-1 requires a CIDSet for subsets. PDF 2.0 deprecates it.
+        let write_cid_set =
+            !self.full && !sc.serialize_settings().pdf_version().deprecates_cid_set();
+        if write_cid_set {
+            let num_glyphs = self.program.num_glyphs();
             let cid_stream_data = {
                 // It's always guaranteed by the subsetter that CIDs start from 0 and are
                 // consecutive, so this encoding is very straight-forward.
@@ -336,10 +439,10 @@ impl CIDFont {
 
         let bbox = {
             Rect::from_ltrb(
-                to_pdf_units(global_bbox.left()),
-                to_pdf_units(global_bbox.top()),
-                to_pdf_units(global_bbox.right()),
-                to_pdf_units(global_bbox.bottom()),
+                to_pdf_units(self.bbox.left()),
+                to_pdf_units(self.bbox.top()),
+                to_pdf_units(self.bbox.right()),
+                to_pdf_units(self.bbox.bottom()),
             )
             .unwrap()
         }
@@ -348,7 +451,12 @@ impl CIDFont {
         let italic_angle = self.font.italic_angle();
         let ascender = to_pdf_units(self.font.ascent());
         let descender = to_pdf_units(self.font.descent());
-        let cap_height = self.font.cap_height().map(to_pdf_units).unwrap_or(ascender);
+        let cap_height = self
+            .font
+            .cap_height()
+            .filter(|height| !self.full || *height > 0.0)
+            .map(to_pdf_units)
+            .unwrap_or(ascender);
         let stem_v = 10.0 + 0.244 * (self.font.weight() - 50.0);
 
         let mut font_descriptor = chunk.font_descriptor(descriptor_ref);
@@ -362,7 +470,7 @@ impl CIDFont {
             .cap_height(cap_height)
             .stem_v(stem_v);
 
-        if !sc.serialize_settings().pdf_version().deprecates_cid_set() {
+        if write_cid_set {
             font_descriptor.cid_set(cid_set_ref);
         }
 
@@ -374,20 +482,7 @@ impl CIDFont {
 
         font_descriptor.finish();
 
-        let cmap = {
-            let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
-
-            // For the .notdef glyph, it's fine if no mapping exists, since it is included
-            // even if it was not referenced in the text.
-            for g in 1..self.glyph_remapper.num_gids() {
-                let entry = self.cmap_entries.get(&g);
-                write_cmap_entry(&self.font, entry, sc, &mut cmap, g);
-            }
-
-            cmap
-        };
-
-        let cmap_stream = cmap.finish();
+        let cmap_stream = self.cmap.finish();
         let cmap_stream =
             FilterStreamBuilder::new_from_content_stream(&cmap_stream, &sc.serialize_settings())
                 .finish(&sc.serialize_settings());
@@ -396,13 +491,22 @@ impl CIDFont {
         cmap.writing_mode(WMode::Horizontal);
         cmap.finish();
 
-        let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
-        font_stream.write_filters(stream.deref_mut());
-        if is_cff {
-            stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
+        if !self.full {
+            let data = self.program.font_data();
+            // A CFF subset stores just its CFF program.
+            let bytes = match self.program.font_ref().data_for_tag(Cff::TAG) {
+                Some(cff) => cff.as_bytes(),
+                None => data.as_ref(),
+            };
+            let font_stream =
+                FilterStreamBuilder::new_from_binary_data(bytes).finish(&sc.serialize_settings());
+            let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
+            font_stream.write_filters(stream.deref_mut());
+            if is_cff {
+                stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
+            }
+            stream.finish();
         }
-
-        stream.finish();
         chunk_container.streams.fonts.push(stream_chunk);
 
         Ok(())
@@ -429,7 +533,7 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
     // the base font name should match it.
     let postscript_name = font.postscript_name().unwrap_or("unknown");
     let max_len = 127 - REST_LEN;
-    let trimmed = &postscript_name[..postscript_name.len().min(max_len)];
+    let trimmed = &postscript_name[..postscript_name.floor_char_boundary(max_len)];
     let subset_tag = subset_tag(&(font.font_info(), data));
 
     format!("{subset_tag}+{trimmed}")
@@ -486,5 +590,36 @@ fn compute_bbox(font: &Font, glyph: skrifa::GlyphId) -> Option<Rect> {
         glyph_builder.finish().map(|p| Rect::from_tsp(p.bounds()))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Embedding;
+
+    #[test]
+    fn editable_embedding_permissions() {
+        for version in 0..=5 {
+            for flags in [0, 0x0008, 0x0100, 0x0108] {
+                assert!(Embedding::new(version, flags).allows_editing());
+            }
+            for flags in [0x0001, 0x0002, 0x0004, 0x0006, 0x0104] {
+                assert!(!Embedding::new(version, flags).allows_editing());
+            }
+            for flags in [0x000a, 0x000c, 0x000e] {
+                assert_eq!(
+                    Embedding::new(version, flags).allows_editing(),
+                    version <= 2
+                );
+            }
+            assert_eq!(
+                Embedding::new(version, 0x0108).no_subsetting(),
+                version >= 2
+            );
+            assert_eq!(
+                Embedding::new(version, 0x0208).allows_editing(),
+                version < 2
+            );
+        }
     }
 }

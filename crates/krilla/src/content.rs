@@ -56,6 +56,8 @@ pub(crate) struct ContentBuilder {
     scratch: Vec<u8>,
     pub(crate) active_marked_content: bool,
     pub(crate) active_variable_text: bool,
+    // Some editors read the editing color only from inside BT ... ET.
+    variable_text_rgb: Option<rgb::Color>,
     pub(crate) xobject_identifier: Option<XObjectTagIdentifier>,
 }
 
@@ -103,6 +105,7 @@ impl ContentBuilder {
             scratch: Vec::new(),
             active_marked_content: false,
             active_variable_text: false,
+            variable_text_rgb: None,
             xobject_identifier: None,
         }
     }
@@ -129,6 +132,35 @@ impl ContentBuilder {
             self.uses_mask,
             self.xobject_identifier.filter(|xi| xi.mcid > 0),
         )
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_widget_text(
+        &mut self,
+        sc: &mut SerializeContext,
+        rgb: Option<rgb::Color>,
+        empty: Option<(&crate::form::variable_text::FormFont, f32)>,
+    ) {
+        debug_assert!(self.active_variable_text);
+        if let Some((font, size)) = empty {
+            // Even an empty widget needs an explicit size for the insertion caret.
+            // Reuse the editing font without showing a placeholder glyph.
+            let name = self.rd_builder.register_resource(font.register(sc));
+            self.content.begin_text().set_font(name.to_pdf_name(), size);
+            if let Some(rgb) = rgb {
+                let [r, g, b] = rgb.to_pdf_color();
+                self.content.set_fill_rgb(r, g, b);
+            }
+            self.content.end_text();
+        } else {
+            self.variable_text_rgb = rgb;
+        }
+    }
+
+    pub(crate) fn end_variable_text(&mut self) {
+        self.end_marked_content();
+        self.active_variable_text = false;
+        self.variable_text_rgb = None;
     }
 
     fn start_marked_content_prelude(&mut self) {
@@ -449,7 +481,9 @@ impl ContentBuilder {
                 Rect::from_xywh(0.0, 0.0, 1.0, 1.0).unwrap()
             };
 
-            sb.content_set_fill_properties(bbox, fill, sc, chunk_container)
+            if sb.variable_text_rgb.is_none() {
+                sb.content_set_fill_properties(bbox, fill, sc, chunk_container)
+            }
         };
 
         let stroke_action = |sb: &mut ContentBuilder,
@@ -579,6 +613,10 @@ impl ContentBuilder {
             .rd_builder
             .register_resource(sc.register_font_identifier(font_identifier));
         self.content.set_font(font_name.to_pdf_name(), size);
+        if let Some(rgb) = self.variable_text_rgb {
+            let [r, g, b] = rgb.to_pdf_color();
+            self.content.set_fill_rgb(r, g, b);
+        }
         self.content.set_text_matrix(
             Transform::from_row(1.0, 0.0, 0.0, -1.0, *cur_x, cur_y).to_pdf_transform(),
         );
