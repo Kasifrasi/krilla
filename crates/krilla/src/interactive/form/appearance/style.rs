@@ -10,7 +10,7 @@ use crate::form::kind::{ComboBox, ListBox, Text};
 use crate::form::variable_text::{
     FormFont, TextAlignment, VariableAppearance, VariableAppearanceData, VariableText,
 };
-use crate::form::{FieldKind, FormField};
+use crate::form::{rich_text, FieldKind, FormField};
 use crate::geom::Rect;
 use crate::stream::Stream;
 use crate::text::Font;
@@ -153,19 +153,27 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             font.bbox_height
         };
     let width = match content {
-        Content::Text(text, true) => {
+        Content::Text(text, true, _) => {
             let text = text.replace("\r\n", "\n").replace('\t', " ");
+            let rich = font.has_rich_metrics();
             let leading = font.bbox_height.max(font.ascent - font.descent) / em;
             for points in (5..=12).rev() {
                 let size = points as f32;
-                let height = leading * size;
+                let height = if rich {
+                    let (top, bottom) = font.extents(size);
+                    (font.bbox_height / em * size).max(top - bottom)
+                } else {
+                    leading * size
+                };
                 if height > clip.height() {
                     continue;
                 }
-                let flow = multiline_layout(&text, font, size, clip, height);
+                let Ok(flow) = multiline_layout(&text, font, size, clip, height) else {
+                    continue;
+                };
                 if flow.height <= clip.height()
-                    && flow.lines.iter().all(|line| {
-                        line.iter().map(|run| run.width(size)).sum::<f32>() <= clip.width()
+                    && flow.lines.iter().zip(&flow.positions).all(|(line, pos)| {
+                        line.iter().map(|run| run.width(size)).sum::<f32>() <= pos.width
                     })
                 {
                     return size;
@@ -173,7 +181,37 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             }
             return 4.0;
         }
-        Content::Text(text, false) | Content::Caption(text) => advance(font, text),
+        Content::Text(text, false, _) if font.has_rich_metrics() => {
+            // Fixed-size spans and baseline shifts are absolute offsets. Measure
+            // once, then solve for the part that still scales with the field.
+            let (mut fixed, mut scalable) = (0., 0.);
+            for run in font.shape(text) {
+                if run.style.size.is_some() {
+                    fixed += run.width(1.);
+                } else if matches!(run.style.spacing, Some(rich_text::Spacing::Em(_))) {
+                    scalable += run.width(1.);
+                } else {
+                    fixed += run.tracking(1.);
+                    scalable += run.advance(1.);
+                }
+            }
+            let mut high = max_height / font.inherited_scale;
+            if scalable > 0. {
+                high = high.min((clip.width() - fixed) / scalable);
+            }
+            let mut low = 0.;
+            for _ in 0..20 {
+                let mid = (low + high) * 0.5;
+                let (top, bottom) = font.extents(mid);
+                if top - bottom <= clip.height() {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            return low.max(0.01);
+        }
+        Content::Text(text, false, _) | Content::Caption(text) => advance(font, text),
         Content::Comb(text, count) => {
             text.graphemes(true)
                 .map(|s| advance(font, s))

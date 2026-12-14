@@ -4,6 +4,7 @@ use super::*;
 use krilla::configure::{ConfigurationBuilder, PdfVersion};
 use krilla::form::appearance::{FontSize, TextFieldStyle};
 use krilla::form::kind::SignaturePermissions;
+use krilla::form::rich_text::{RichText, RichTextStyle};
 use krilla::SerializeSettings;
 
 fn example(version: PdfVersion, section: &str) {
@@ -49,13 +50,18 @@ fn example(version: PdfVersion, section: &str) {
             "/V /Yes"
         }
         "text" => {
+            let value = RichText::new().with_span("Ada", RichTextStyle::default());
             let mut field = FormField::text("note".into())
-                .with_value(Some("Ada".into()))
+                .with_rich_value(Some(value))
                 .with_text_style(&style());
             let widget = field.new_widget_styled(rect);
             page.add_widget_annotation(&mut field, widget.into());
             fields.push(field);
-            "/V (Ada)"
+            if version == PdfVersion::Pdf20 {
+                "xfa:spec=\"3.3\""
+            } else {
+                "xfa:spec=\"2.4\""
+            }
         }
         "choices" => {
             let mut field = FormField::combobox("language".into())

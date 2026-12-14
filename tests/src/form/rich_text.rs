@@ -1,5 +1,5 @@
 use super::*;
-use crate::{metadata_2, settings_1, settings_7, NOTO_SANS};
+use crate::{metadata_2, settings_1, settings_26, settings_7, NOTO_SANS};
 use krilla::configure::{ConfigurationBuilder, PdfVersion};
 use krilla::error::{KrillaError, KrillaResult};
 use krilla::form::appearance::{FontSize, TextFieldStyle};
@@ -34,11 +34,6 @@ fn finish(
     doc.set_metadata(metadata_2());
     let mut page = doc.start_page();
     let mut field = field;
-    if !widget {
-        // PDF 2.0 requires an embedded editing font even without an automatic appearance.
-        let font = Font::new(NOTO_SANS.clone(), 0).unwrap();
-        field.set_text_style(&TextFieldStyle::new(font, FontSize::Auto)?);
-    }
     if widget {
         let font = Font::new(NOTO_SANS.clone(), 0).unwrap();
         let style = TextFieldStyle::new(font, FontSize::Auto)?.with_alignment(TextAlignment::Right);
@@ -61,12 +56,22 @@ fn xhtml_is_versioned_and_escapes_text_only() {
         (PdfVersion::Pdf17, "2.4"),
         (PdfVersion::Pdf20, "3.3"),
     ] {
-        let pdf = finish(version(v), rich("</p><script>&x;]]><a><object>"), false).unwrap();
+        let pdf = finish(
+            version(v),
+            rich("</p><script>&x;]]><a><object>"),
+            v == PdfVersion::Pdf20,
+        )
+        .unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/Ff 33554432"));
         assert!(text.contains("/V (</p><script>&x;]]><a><object>)"));
         assert!(!text.contains("/XFA "));
-        assert!(text.contains("/DS (text-align:left;font-family:"));
+        let alignment = if v == PdfVersion::Pdf20 {
+            "right"
+        } else {
+            "left"
+        };
+        assert!(text.contains(&format!("/DS (text-align:{alignment};font-family:")));
         let xml = text
             .split_once("/RV (")
             .unwrap()
@@ -115,6 +120,114 @@ fn rich_stream_keeps_the_rich_text_flag() {
                 && stream.contains("stream\n")
                 && stream.contains("endstream")
         );
+    }
+}
+
+#[test]
+fn italic_metadata_uses_longhand_css() {
+    use skrifa::{raw::TableProvider, FontRef, Tag};
+    // Simulate the OS/2 italic selection bit without changing the glyph outlines.
+    let source = FontRef::from_index(NOTO_SANS.as_ref(), 0).unwrap();
+    let offset = source
+        .table_directory()
+        .table_records()
+        .iter()
+        .find(|record| record.tag() == Tag::new(b"OS/2"))
+        .unwrap()
+        .offset() as usize;
+    let range = source.os2().unwrap().fs_selection_byte_range();
+    let mut bytes = NOTO_SANS.as_ref().to_vec();
+    bytes[offset + range.start..offset + range.end].copy_from_slice(&1u16.to_be_bytes());
+    let font = Font::new(bytes.into(), 0).unwrap();
+    for v in [PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let value = RichText::new().with_font_span("A", RichTextStyle::default(), font.clone());
+        let field = FormField::text("notes".into()).with_rich_value(Some(value));
+        let bytes = finish(version(v), field, true).unwrap();
+        let pdf = String::from_utf8_lossy(&bytes);
+        let xml = pdf
+            .split_once("/RV (")
+            .unwrap()
+            .1
+            .split_once("</body>")
+            .unwrap()
+            .0;
+        assert!(xml.contains("font-style:italic;"), "{xml}");
+        let style = pdf
+            .split_once("/DS (")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0;
+        for css in [style, xml] {
+            assert!(
+                css.contains("font-family:")
+                    && css.contains("font-weight:")
+                    && !css.contains("font:")
+            );
+        }
+        let ap = pdf
+            .split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .split_once("EMC")
+            .unwrap()
+            .0;
+        assert!(ap.contains(" Tf"));
+    }
+}
+
+#[test]
+fn paragraphs_and_colored_spans_share_the_automatic_layout() {
+    for (settings, name) in [
+        (settings_1(), "rich_text"),
+        (settings_7(), "rich_text_A2b"),
+        (settings_26(), "rich_text_A4"),
+    ] {
+        let value = RichText::new()
+            .with_span("Total: ", RichTextStyle::default())
+            .with_span(
+                "42\r\nNew",
+                RichTextStyle::default()
+                    .with_color(rgb::Color::new(255, 0, 0))
+                    .with_decoration(TextDecoration::Underline),
+            )
+            .with_span(
+                " old",
+                RichTextStyle::default()
+                    .with_color(rgb::Color::new(0, 0, 255))
+                    .with_decoration(TextDecoration::LineThrough),
+            )
+            .with_span(" end", RichTextStyle::default());
+        assert_eq!(value.plain_text(), "Total: 42\nNew old end");
+        let field = FormField::text("notes".into())
+            .with_multiline(true)
+            .with_rich_value(Some(value));
+        let pdf = finish(settings, field, true).unwrap();
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Ff 33558528"));
+        assert!(text.contains("/DS (text-align:right;font-family:"));
+        assert!(text.contains(
+            "42</span></p><p><span style=\"color:#ff0000;text-decoration:underline;\">New"
+        ));
+        assert!(text.contains("color:#0000ff;text-decoration:line-through;"));
+        assert!(text.contains("/Tx BMC"));
+        assert!(text.contains("/DA "));
+        if name == "rich_text" {
+            let ap = text
+                .split_once("/Tx BMC")
+                .unwrap()
+                .1
+                .split_once("EMC")
+                .unwrap()
+                .0;
+            assert!(ap.contains("1 0 0 rg"), "{ap}");
+            assert!(ap.contains("0 0 1 rg"), "{ap}");
+            assert!(ap.contains("0 0 0 rg") || ap.contains("0 g"), "{ap}");
+        }
     }
 }
 
@@ -256,6 +369,120 @@ fn inherited_long_values_are_checked_and_written_once() {
 }
 
 #[test]
+fn rich_faces_sizes_and_baselines_match_the_widget() {
+    use krilla::text::Tag;
+
+    let bold = Font::new_variable(
+        crate::NOTO_SANS_VAR.clone(),
+        0,
+        &[(Tag::new(b"wght"), 700.), (Tag::new(b"wdth"), 75.)],
+    )
+    .unwrap();
+    let normal = RichTextStyle::default();
+    let value = RichText::new()
+        .with_font_span(
+            "A",
+            normal
+                .with_paragraph_alignment(TextAlignment::Left)
+                .with_font_size(15.)
+                .unwrap(),
+            bold,
+        )
+        .with_span(
+            "2",
+            normal
+                .with_font_size(8.)
+                .unwrap()
+                .with_baseline_shift(4.)
+                .unwrap(),
+        )
+        .with_span("\n", normal)
+        .with_span(
+            "B",
+            normal
+                .with_paragraph_alignment(TextAlignment::Center)
+                .with_baseline_shift(-2.5)
+                .unwrap(),
+        );
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let pdf = finish(settings_1(), field, true).unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("rich_faces", &pdf);
+    }
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/DS (text-align:right;font-family:"));
+    assert!(text.contains(r#"<p style="text-align:left"><span style="font-family:'Noto Sans';font-weight:700;font-style:normal;font-stretch:condensed;font-size:15pt;">A</span>"#));
+    assert!(text.contains(r#"<span style="font-size:8pt;vertical-align:4pt;">2</span>"#));
+    assert!(text
+        .contains(r#"<p style="text-align:center"><span style="vertical-align:-2.5pt;">B</span>"#));
+    let ap = text
+        .split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .split_once("EMC")
+        .unwrap()
+        .0;
+    assert!(ap.contains(" 15 Tf") && ap.contains(" 8 Tf"), "{ap}");
+    let origins: Vec<_> = ap
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(" Tm"))
+        .map(|line| {
+            let mut numbers = line
+                .split_whitespace()
+                .rev()
+                .map(|n| n.parse::<f32>().unwrap());
+            let y = numbers.next().unwrap();
+            (numbers.next().unwrap(), y)
+        })
+        .collect();
+    assert_eq!(origins.len(), 3, "{ap}");
+    assert_eq!(origins[0].0, 2.);
+    assert!((60.0..70.0).contains(&origins[2].0), "{ap}");
+    assert!(
+        ((origins[1].1 - origins[0].1).abs() - 4.).abs() < 0.001,
+        "{ap}"
+    );
+}
+
+#[test]
+fn rtl_alignment_uses_the_first_logical_span() {
+    let font = Font::new(crate::NOTO_SANS_ARABIC.clone(), 0).unwrap();
+    let style = TextFieldStyle::new(font, FontSize::Fixed(14.)).unwrap();
+    let normal = RichTextStyle::default();
+    let right = normal.with_paragraph_alignment(TextAlignment::Right);
+    // A paragraph-only difference must not interrupt Arabic joining.
+    // With different colors, the last logical span is painted first.
+    for (last, expected_runs) in [
+        (normal, 1),
+        (normal.with_color(rgb::Color::new(0, 0, 255)), 2),
+    ] {
+        let value = RichText::new().with_span("بب", right).with_span("ب", last);
+        let mut field = FormField::text("rtl".into())
+            .with_text_style(&style)
+            .with_rich_value(Some(value));
+        let mut doc = Document::new_with(settings_1());
+        let mut page = doc.start_page();
+        let widget = field.new_widget_styled(wh_to_rect(200., 30.));
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let origins: Vec<f32> = text
+            .lines()
+            .filter(|line| line.ends_with(" Tm"))
+            .map(|line| line.split_whitespace().nth(4).unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(origins.len(), expected_runs, "{origins:?}");
+        assert!(origins.iter().all(|x| *x > 150.), "{origins:?}");
+    }
+}
+
+#[test]
 fn rich_styles_reject_invalid_geometry_conflicts_and_missing_glyphs() {
     let normal = RichTextStyle::default();
     for size in [0., -1., f32::NAN, f32::INFINITY] {
@@ -277,6 +504,66 @@ fn rich_styles_reject_invalid_geometry_conflicts_and_missing_glyphs() {
 }
 
 #[test]
+fn rich_single_line_reserves_fixed_width_before_autosizing() {
+    // All glyphs have the same advance. Raising the fixed run by twelve
+    // points should cost each of the twelve scalable glyphs one point.
+    let measure = |fixed| {
+        let normal = RichTextStyle::default();
+        let value = RichText::new()
+            .with_span("W", normal.with_font_size(fixed).unwrap())
+            .with_span("WWWWWWWWWWWW", normal);
+        let field = FormField::text("notes".into()).with_rich_value(Some(value));
+        let pdf = finish(settings_1(), field, true).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/DA (/ff0 0 Tf"));
+        let sizes: Vec<f32> = text
+            .split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .split_once("EMC")
+            .unwrap()
+            .0
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" Tf"))
+            .map(|line| line.split_whitespace().last().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0], fixed);
+        sizes[1]
+    };
+    assert!((measure(8.) - measure(20.) - 1.).abs() < 0.001);
+}
+
+#[test]
+fn rich_family_list_selects_the_first_face_covering_the_span() {
+    let mut value = RichText::new();
+    let normal = RichTextStyle::default();
+    let sans = Font::new(NOTO_SANS.clone(), 0).unwrap();
+    let serif = Font::new(crate::LIBERTINUS_SERIF.clone(), 0).unwrap();
+    assert!(value
+        .push_font_list_span("A→", normal, std::slice::from_ref(&sans))
+        .is_err());
+    // Only Noto Sans covers the tone bar. Only Libertinus covers the
+    // arrow and the combining mark, which must stay attached to its base.
+    let mixed = "A\u{02e5}→B\u{05b0}C";
+    value
+        .push_font_list_span(mixed, normal, &[sans, serif])
+        .unwrap();
+    assert_eq!(value.plain_text(), mixed);
+    let field = FormField::text("notes".into()).with_rich_value(Some(value));
+    let pdf = finish(settings_1(), field, true).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    // The arrow forces a UTF-16BE hex string for the rich value.
+    let families: String = "font-family:'Noto Sans','Libertinus Serif'"
+        .encode_utf16()
+        .map(|unit| format!("{unit:04X}"))
+        .collect();
+    assert_eq!(text.matches(&families).count(), 3);
+    assert!(text.contains("LibertinusSerif-Regular"));
+    assert!(text.contains("NotoSans-Regular"));
+}
+
+#[test]
 fn pdf20_preserves_space_runs_in_styled_text() {
     let style = RichTextStyle::default().with_decoration(TextDecoration::Underline);
     let value = RichText::new()
@@ -286,11 +573,72 @@ fn pdf20_preserves_space_runs_in_styled_text() {
     let field = FormField::text("notes".into())
         .with_rich_value(Some(value))
         .with_multiline(true);
-    let pdf = finish(version(PdfVersion::Pdf20), field, false).unwrap();
+    let pdf = finish(version(PdfVersion::Pdf20), field, true).unwrap();
     let data = String::from_utf8_lossy(&pdf);
     assert!(data.contains(r#"<span style="text-decoration:underline;">A</span><span style="text-decoration:underline;xfa-spacerun:yes">&#160;&#160;</span><span style="text-decoration:underline;">B</span><span style="text-decoration:underline;xfa-spacerun:yes">&#160;</span><span style="xfa-spacerun:yes">&#160;</span>C"#));
     let pdf = finish(version(PdfVersion::Pdf17), rich("A  B"), false).unwrap();
     assert!(!String::from_utf8_lossy(&pdf).contains("xfa-spacerun"));
+}
+
+#[test]
+fn rich_paragraph_geometry_and_line_breaks() {
+    let normal = RichTextStyle::default();
+    let first = normal
+        .with_paragraph_alignment(TextAlignment::Left)
+        .with_margins(2., 4., 3., 6.)
+        .unwrap()
+        .with_first_line_indent(10.)
+        .unwrap()
+        .with_line_height(15.)
+        .unwrap();
+    let value = || {
+        let mut v = RichText::new().with_span("First", first);
+        v.push_line_break();
+        v.push_span("Next", normal);
+        v.push_span("\n", normal);
+        v.push_span("Last", normal.with_justification(true));
+        FormField::text("notes".into())
+            .with_multiline(true)
+            .with_rich_value(Some(v))
+    };
+    assert!(finish(version(PdfVersion::Pdf15), value(), false).is_err());
+    for v in [PdfVersion::Pdf16, PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let pdf = finish(version(v), value(), true).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(r#"<p style="text-align:left;margin-top:2pt;margin-right:4pt;margin-bottom:3pt;margin-left:6pt;text-indent:10pt;line-height:15pt">First<br/>Next</p><p style="text-align:justify-all">Last</p>"#));
+        let ap = text
+            .split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .split_once("EMC")
+            .unwrap()
+            .0;
+        let origins: Vec<_> = ap
+            .lines()
+            .filter_map(|line| line.trim().strip_suffix(" Tm"))
+            .map(|line| {
+                let mut n = line
+                    .split_whitespace()
+                    .rev()
+                    .map(|n| n.parse::<f32>().unwrap());
+                let y = n.next().unwrap();
+                (n.next().unwrap(), y)
+            })
+            .collect();
+        assert_eq!(origins.len(), 3, "{ap}");
+        assert_eq!((origins[0].0, origins[1].0, origins[2].0), (18., 8., 2.));
+        assert!(((origins[1].1 - origins[0].1).abs() - 15.).abs() < 0.001);
+    }
+    assert!(normal.with_line_height(0.).is_err());
+    assert!(normal.with_first_line_indent(f32::NAN).is_err());
+    assert!(normal.with_margins(1., -1., 0., 1.).is_err());
+    let conflict = RichText::new()
+        .with_span("abc", normal)
+        .with_span("d", first);
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(conflict));
+    assert!(finish(settings_1(), field, false).is_err());
 }
 
 #[test]
@@ -303,7 +651,7 @@ fn tracking_requires_pdf20() {
             .with_rich_value(Some(v.clone()))
     };
     assert!(finish(version(PdfVersion::Pdf17), field(), false).is_err());
-    let pdf = finish(version(PdfVersion::Pdf20), field(), false).unwrap();
+    let pdf = finish(version(PdfVersion::Pdf20), field(), true).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains(r#"xfa:spec="3.3""#));
     assert!(normal.with_letter_spacing(f32::INFINITY).is_err());
@@ -330,6 +678,165 @@ fn rich_scaling_and_kerning_require_pdf20() {
             Err(KrillaError::InvalidTextAppearance(_))
         ));
     }
+}
+
+fn scaled_widget(value: RichText, multiline: bool) -> String {
+    let field = FormField::text("notes".into())
+        .with_multiline(multiline)
+        .with_rich_value(Some(value));
+    let bytes = finish(version(PdfVersion::Pdf20), field, true).unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn scaled_matrices(pdf: &str, operator: &str) -> Vec<[f32; 6]> {
+    pdf.split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .split_once("EMC")
+        .unwrap()
+        .0
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(operator))
+        .map(|line| {
+            let mut numbers = line.split_whitespace().map(|n| n.parse::<f32>().unwrap());
+            std::array::from_fn(|_| numbers.next().unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn rich_scaling_preserves_baselines_and_absolute_tracking() {
+    let normal = RichTextStyle::default()
+        .with_font_size(10.)
+        .unwrap()
+        .with_letter_spacing(2.)
+        .unwrap();
+    let scaled = normal
+        .with_font_scale(200., 50.)
+        .unwrap()
+        .with_paragraph_alignment(TextAlignment::Left)
+        .with_baseline_shift(3.)
+        .unwrap();
+    let pdf = scaled_widget(
+        RichText::new()
+            .with_span("WW", scaled)
+            .with_span("W", normal),
+        false,
+    );
+    assert!(pdf.contains(
+        "letter-spacing:2pt;xfa-font-horizontal-scale:200%;xfa-font-vertical-scale:50%;"
+    ));
+    let cm = scaled_matrices(&pdf, " cm");
+    let tm = scaled_matrices(&pdf, " Tm");
+    assert_eq!(&cm[0][..5], &[2., 0., 0., -0.5, 2.]);
+    assert_eq!(&tm[0][4..], &[0., 0.]);
+    // The following run retains the normal scale. Both the internal gap
+    // and the gap at the style boundary cost exactly two widget points.
+    assert_eq!(&cm[1][..4], &[1., 0., 0., -1.]);
+    assert!((tm[1][4] - (2. + 2. * (0.93 * 20. + 2.))).abs() < 0.001);
+    assert!((cm[0][5] - (65. - tm[1][5] + 3.)).abs() < 0.001);
+}
+
+#[test]
+fn relative_letter_spacing_follows_automatic_size_and_wraps_at_the_same_width() {
+    let relative = RichTextStyle::default()
+        .with_letter_spacing_em(0.25)
+        .unwrap();
+    let pdf = scaled_widget(RichText::new().with_span("WWWWWWWWWW", relative), false);
+    assert!(pdf.contains("letter-spacing:0.25em;"));
+    let size: f32 = pdf
+        .split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .lines()
+        .find_map(|line| line.trim().strip_suffix(" Tf"))
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((size * (10. * 0.93 + 9. * 0.25) - 136.).abs() < 0.01);
+    let render = |style: RichTextStyle| {
+        scaled_widget(
+            RichText::new().with_span("WWWWWWWWWWWWW", style.with_font_size(10.).unwrap()),
+            true,
+        )
+    };
+    let em = scaled_matrices(&render(relative), " Tm");
+    assert_eq!(em.len(), 2);
+    assert_eq!(
+        em,
+        scaled_matrices(
+            &render(RichTextStyle::default().with_letter_spacing(2.5).unwrap()),
+            " Tm"
+        )
+    );
+}
+
+#[test]
+fn rich_kerning_changes_the_shaped_advance() {
+    use krilla::form::rich_text::KerningMode;
+    let fixed = RichTextStyle::default().with_font_size(10.).unwrap();
+    let style = fixed
+        .with_font_scale(200., 100.)
+        .unwrap()
+        .with_paragraph_alignment(TextAlignment::Left);
+    let measure = |style| {
+        let value = RichText::new().with_span("AV", style).with_span(".", fixed);
+        let pdf = scaled_widget(value, false);
+        (scaled_matrices(&pdf, " Tm")[1][4], pdf)
+    };
+    let (natural, _) = measure(style);
+    let (none, pdf) = measure(style.with_kerning(KerningMode::None));
+    assert!(pdf.contains("kerning-mode:none;"));
+    assert_eq!(natural, none);
+    let (pair, pdf) = measure(style.with_kerning(KerningMode::Pair));
+    assert!(pdf.contains("kerning-mode:pair;"));
+    // Noto Sans adjusts AV by -40 units per thousand.
+    assert!((none - pair - 0.8).abs() < 0.001);
+}
+
+#[test]
+fn rich_fit_and_wrap_measure_scaled_glyphs_and_only_internal_gaps() {
+    let measure = |text, x, y, spacing| {
+        let style = RichTextStyle::default()
+            .with_font_scale(x, y)
+            .unwrap()
+            .with_letter_spacing(spacing)
+            .unwrap();
+        let pdf = scaled_widget(RichText::new().with_span(text, style), false);
+        pdf.split_once("/Tx BMC")
+            .unwrap()
+            .1
+            .lines()
+            .find_map(|line| line.trim().strip_suffix(" Tf"))
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .parse::<f32>()
+            .unwrap()
+    };
+    // A height-limited widget can fit four times the point size at 50%
+    // compared to 200%. For a width limit, only the advances are scaled.
+    assert!((measure("W", 100., 50., 0.) - 4. * measure("W", 100., 200., 0.)).abs() < 0.001);
+    let size = measure("WWWWWWWW", 200., 100., 2.);
+    assert!((size * 8. * 0.93 * 2. + 7. * 2. - 136.).abs() < 0.001);
+
+    let style = RichTextStyle::default()
+        .with_font_size(10.)
+        .unwrap()
+        .with_font_scale(200., 100.)
+        .unwrap()
+        .with_letter_spacing(0.9)
+        .unwrap();
+    let pdf = scaled_widget(RichText::new().with_span("WWWWWWWW", style), true);
+    let cm = scaled_matrices(&pdf, " cm");
+    // Seven glyphs and six gaps fit. Charging a seventh gap would wrap early.
+    assert_eq!(cm.len(), 2);
+    assert!((cm[0][4] - 2.4).abs() < 0.001);
+    assert!((cm[1][4] - 119.4).abs() < 0.001);
 }
 
 #[test]
@@ -367,7 +874,7 @@ fn rich_decoration_keywords_and_version_limits() {
             PdfVersion::Pdf17,
             PdfVersion::Pdf20,
         ] {
-            let result = finish(version(v), field(), false);
+            let result = finish(version(v), field(), v == PdfVersion::Pdf20);
             if v < PdfVersion::Pdf20 && !matches!(css, "line-through" | "underline") {
                 assert!(matches!(result, Err(KrillaError::InvalidTextAppearance(_))));
                 continue;
@@ -378,6 +885,72 @@ fn rich_decoration_keywords_and_version_limits() {
                 r#"<span style="text-decoration:{css};">ab cd</span>"#
             )));
         }
+    }
+}
+
+#[test]
+fn rich_double_word_underline_skips_expanded_spaces_but_strike_is_continuous() {
+    use krilla::form::rich_text::UnderlineStyle;
+    let style = RichTextStyle::default()
+        .with_font_size(10.)
+        .unwrap()
+        .with_baseline_shift(2.)
+        .unwrap()
+        .with_letter_spacing(1.)
+        .unwrap()
+        .with_justification(true)
+        .with_underline(UnderlineStyle::DoubleWord)
+        .with_line_through(true);
+    let value = RichText::new().with_span("A  B", style);
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let pdf = finish(version(PdfVersion::Pdf20), field, true).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/V (A  B)"));
+    let ap = text
+        .split_once("/Tx BMC")
+        .unwrap()
+        .1
+        .split_once("EMC")
+        .unwrap()
+        .0;
+    let baseline: f32 = ap
+        .lines()
+        .find_map(|s| s.trim().strip_suffix(" Tm"))
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // Read each rectangle's top edge, skipping the widget clip.
+    let edges: Vec<_> = ap
+        .lines()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter_map(|pair| {
+            let mut start = pair[0].trim().strip_suffix(" m")?.split_whitespace();
+            let x: f32 = start.next()?.parse().unwrap();
+            let y: f32 = start.next()?.parse().unwrap();
+            let end: f32 = pair[1].split_whitespace().next()?.parse().unwrap();
+            Some((x, end, y))
+        })
+        .skip(1)
+        .collect();
+    let [strike, first, first_lower, last, last_lower] = edges[..] else {
+        panic!("expected a continuous strike and two double underlines: {ap}");
+    };
+    assert_eq!(strike.0, first.0);
+    assert!(
+        (strike.1 - last.1).abs() < 0.001 && last.0 - first.1 > 100.,
+        "{ap}"
+    );
+    assert!((baseline - strike.2 - 3.).abs() < 0.001);
+    for (upper, lower) in [(first, first_lower), (last, last_lower)] {
+        assert_eq!((upper.0, upper.1), (lower.0, lower.1));
+        assert!((upper.2 - baseline).abs() < 0.001);
+        assert!((lower.2 - upper.2 - 1.).abs() < 0.001);
     }
 }
 
@@ -407,14 +980,142 @@ fn rich_defaults_resolve_the_editing_face_before_serialization() {
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains("/DS (text-align:center;font-family:'Noto Sans';font-weight:400;font-style:normal;font-stretch:normal;font-size:11pt;color:#004080;)"));
     assert!(text.contains("<p>inherited</p>"));
+    let automatic = scaled_widget(
+        RichText::new().with_span("auto", RichTextStyle::default()),
+        false,
+    );
+    assert!(automatic.contains(" 0 Tf"));
+    assert!(automatic.contains("/DS (text-align:right;font-family:'Noto Sans';font-weight:400;font-style:normal;font-stretch:normal;color:#000000;)"));
 }
 
 #[test]
-fn rich_widgets_require_manual_artwork() {
+fn rich_defaults_apply_to_the_widget_but_leave_local_overrides_in_xhtml() {
+    use krilla::form::rich_text::KerningMode;
+    let normal = RichTextStyle::default();
+    let defaults = normal
+        .with_color(rgb::Color::new(255, 0, 0))
+        .with_font_size(10.)
+        .unwrap()
+        .with_font_scale(150., 100.)
+        .unwrap()
+        .with_kerning(KerningMode::Pair)
+        .with_paragraph_alignment(TextAlignment::Left)
+        .with_first_line_indent(4.)
+        .unwrap();
+    let value = RichText::new()
+        .with_default_style(defaults)
+        .with_span("AV\n", normal)
+        .with_span(
+            "local",
+            normal
+                .with_color(rgb::Color::new(0, 0, 255))
+                .with_font_scale(100., 100.)
+                .unwrap()
+                .with_first_line_indent(0.)
+                .unwrap(),
+        );
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(value.clone()));
     assert!(matches!(
-        finish(settings_1(), rich("styled"), true),
+        finish(version(PdfVersion::Pdf17), field, true),
+        Err(KrillaError::InvalidTextAppearance(_))
+    ));
+    let pdf = scaled_widget(value, true);
+    assert!(pdf.contains("/DS (text-align:left;text-indent:4pt;font-family:'Noto Sans';"));
+    assert!(pdf.contains("xfa-font-horizontal-scale:150%;xfa-font-vertical-scale:100%;kerning-mode:pair;font-size:10pt;color:#ff0000;)"));
+    assert!(pdf.contains(r#"<p>AV</p><p style="text-indent:0pt"><span style="xfa-font-horizontal-scale:100%;xfa-font-vertical-scale:100%;color:#0000ff;">local</span></p>"#));
+    assert_eq!(
+        &scaled_matrices(&pdf, " cm")[0][..5],
+        &[1.5, 0., 0., -1., 6.]
+    );
+    assert_eq!(scaled_matrices(&pdf, " Tm")[1][4], 2.);
+    let ap = pdf.split_once("/Tx BMC").unwrap().1;
+    assert!(ap.contains("1 0 0 rg") && ap.contains("0 0 1 rg"));
+}
+
+#[test]
+fn strict_fit_checks_scaled_rich_defaults_in_each_widget() {
+    let check = |strict, horizontal, vertical| {
+        let defaults = RichTextStyle::default()
+            .with_font_size(12.)
+            .unwrap()
+            .with_font_scale(horizontal, vertical)
+            .unwrap();
+        let value = RichText::new()
+            .with_default_style(defaults)
+            .with_span("WW", RichTextStyle::default());
+        let style =
+            TextFieldStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), FontSize::Auto).unwrap();
+        let mut field = FormField::text("notes".into())
+            .with_text_style(&style)
+            .with_rich_value(Some(value));
+        let mut doc = Document::new_with(version(PdfVersion::Pdf20));
+        doc.set_strict_form_text_fit(strict);
+        let mut page = doc.start_page();
+        for (x, w, h) in [(0., 110., 72.), (125., 36., 25.)] {
+            let widget = field.new_widget_styled(Rect::from_xywh(x, 10., w, h).unwrap());
+            page.add_widget_annotation(&mut field, widget.into());
+        }
+        page.finish();
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        doc.finish()
+    };
+    check(true, 100., 100.).unwrap();
+    check(false, 200., 300.).unwrap();
+    assert!(matches!(
+        check(true, 200., 100.),
         Err(KrillaError::InvalidTextAppearance(
-            "rich text requires manual artwork"
+            "text exceeds available width"
         ))
     ));
+    assert!(matches!(
+        check(true, 100., 300.),
+        Err(KrillaError::InvalidTextAppearance(
+            "glyph exceeds widget bounds"
+        ))
+    ));
+}
+
+// Keep the document builder shared between the object and renderer tests.
+#[snapshot(document)]
+fn forms_rich_format(doc: &mut Document) {
+    draw_rich_format(doc);
+}
+
+#[cfg(feature = "visreg")]
+#[krilla_macros::visreg(document, pdfium, mupdf)]
+fn forms_rich_format(doc: &mut Document) {
+    draw_rich_format(doc);
+}
+
+fn draw_rich_format(doc: &mut Document) {
+    let plain = RichTextStyle::default();
+    let accent = plain
+        .with_color(rgb::Color::new(0, 64, 160))
+        .with_decoration(TextDecoration::Underline);
+    let previous = plain.with_line_through(true);
+    let value = RichText::new()
+        .with_span("Total: ", plain)
+        .with_span("12 EUR", accent)
+        .with_span("\n", plain)
+        .with_span("Previous", previous)
+        .with_span(" 15", plain.with_baseline_shift(3.).unwrap());
+    draw_rich_widget(doc, value);
+}
+
+fn draw_rich_widget(doc: &mut Document, value: RichText) {
+    let mut field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let mut page = doc.start_page_with(PageSettings::from_wh(224., 120.).unwrap());
+    let rect = Rect::from_xywh(12., 12., 200., 96.).unwrap();
+    let widget = field.new_widget_auto(rect, text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
 }

@@ -1,7 +1,7 @@
 //! Safe, structured rich text for PDF 1.5 and later.
 //!
-//! The same spans supply the XHTML value (`/RV`) and its plain fallback (`/V`).
-//! Widgets require manual artwork. The default style (`/DS`) starts with the
+//! The same spans supply the XHTML value (`/RV`), its plain fallback (`/V`)
+//! and automatic widget artwork. The default style (`/DS`) starts with the
 //! resolved editing appearance and alignment. [RichText::with_default_style]
 //! can override them for rich text. Custom artwork remains the caller's responsibility.
 //!
@@ -114,7 +114,8 @@ pub struct RichTextStyle {
 }
 
 impl RichTextStyle {
-    /// Use a fixed, positive size in points.
+    /// Use a fixed, positive size in points. Auto-fitting only scales text
+    /// without an explicit size. Oversized fixed runs are clipped to the widget.
     pub fn with_font_size(mut self, points: f32) -> KrillaResult<Self> {
         self.size = Some(
             FiniteF32::new(points)
@@ -257,6 +258,25 @@ impl RichTextStyle {
     pub fn with_line_through(mut self, enabled: bool) -> Self {
         self.line_through = enabled;
         self
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(super) fn spacing(&self, size: f32) -> f32 {
+        match self.spacing {
+            Some(Spacing::Points(n)) => n.get(),
+            Some(Spacing::Em(n)) => n.get() * size,
+            None => 0.,
+        }
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(super) fn scale_x(&self) -> f32 {
+        self.scale.map_or(1., |s| s[0].get() / 100.)
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(super) fn scale_y(&self) -> f32 {
+        self.scale.map_or(1., |s| s[1].get() / 100.)
     }
 
     pub(super) fn needs_xfa_33(&self) -> bool {

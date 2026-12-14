@@ -1,6 +1,6 @@
 //! Optional fit checks for the final shaped artwork in widget coordinates.
 
-use super::{Glyph, InvalidTextAppearance, KrillaResult, Rect, Run};
+use super::{Glyph, InvalidTextAppearance, KrillaResult, Point, Rect, Run};
 use crate::form::variable_text::needs_glyph;
 use crate::text::glyph::should_outline;
 
@@ -81,7 +81,19 @@ pub(super) fn check_line(
             || (!partial && exceeds(b.bottom(), bounds.bottom()))
     };
     for run in line {
-        let mut y = baseline;
+        let font_size = run.size(size);
+        let mut y = baseline - run.style.shift.map_or(0., |v| v.get());
+        let sx = font_size * run.scale_x();
+        let sy = font_size * run.scale_y();
+        let mut clipped = false;
+        super::decoration_rects(run, Point::from_xy(x, y), font_size, run.width(size), |b| {
+            clipped |= record(b);
+        });
+        if clipped {
+            return Err(InvalidTextAppearance(
+                "text decoration exceeds widget bounds",
+            ));
+        }
 
         let em = run.font.units_per_em();
         let metrics = run.font.glyph_metrics();
@@ -106,13 +118,13 @@ pub(super) fn check_line(
                     return Err(InvalidTextAppearance("cannot verify glyph bounds"));
                 }
                 if let Some(b) = b.filter(|b| b.x_max > b.x_min && b.y_max > b.y_min) {
-                    let ox = left + glyph.x_offset(size);
-                    let oy = y - glyph.y_offset(size);
+                    let ox = left + glyph.x_offset(sx);
+                    let oy = y - glyph.y_offset(sy);
                     let rect = Rect::from_ltrb(
-                        ox + b.x_min * size / em,
-                        oy - b.y_max * size / em,
-                        ox + b.x_max * size / em,
-                        oy - b.y_min * size / em,
+                        ox + b.x_min * sx / em,
+                        oy - b.y_max * sy / em,
+                        ox + b.x_max * sx / em,
+                        oy - b.y_min * sy / em,
                     )
                     .filter(|r| r.width() > 0. && r.height() > 0.)
                     .ok_or(InvalidTextAppearance("cannot verify glyph bounds"))?;
@@ -121,8 +133,8 @@ pub(super) fn check_line(
                     }
                     ink = true;
                 }
-                left += glyph.x_advance(size);
-                y -= glyph.y_advance(size);
+                left += glyph.x_advance(sx);
+                y -= glyph.y_advance(sy);
             }
             // A cluster may contain an empty glyph for a joining control
             // or variation selector as well as a visible base glyph.

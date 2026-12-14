@@ -7,6 +7,7 @@ use super::{overflow, Run};
 use crate::annotation::WidgetAnnotationKind;
 use crate::error::{KrillaError::InvalidTextAppearance, KrillaResult};
 use crate::form::kind::ComboBox;
+use crate::form::rich_text::RichTextStyle;
 use crate::form::{FieldKind, HARD_BREAKS};
 use crate::geom::{Point, Rect};
 use crate::text::Font;
@@ -99,6 +100,8 @@ impl ValueTrace {
             text,
             glyphs: glyphs.to_vec(),
             offset: 0,
+            style: RichTextStyle::default(),
+            track_next: false,
         };
         if overflow::check_line(&[run], start.x, start.y, size, self.bounds, false, None).is_err() {
             return false;

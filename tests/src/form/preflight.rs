@@ -359,6 +359,94 @@ fn text_fit_checks_each_placement_after_layout() {
     }
 }
 
+fn rich_fit(
+    value: krilla::form::rich_text::RichText,
+    strict: bool,
+    fallback: Vec<Font>,
+) -> KrillaResult<Vec<u8>> {
+    use krilla::configure::{ConfigurationBuilder, PdfVersion};
+    let mut settings = crate::settings_1();
+    settings.configuration = ConfigurationBuilder::new()
+        .with_version(PdfVersion::Pdf20)
+        .finish()
+        .unwrap();
+    let mut doc = Document::new_with(settings);
+    doc.set_form_fallback_fonts(fallback);
+    doc.set_strict_form_text_fit(strict);
+    let style = TextFieldStyle::new(
+        Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+        FontSize::Fixed(12.),
+    )?;
+    let mut field = FormField::text("notes".into())
+        .with_text_style(&style)
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let mut page = doc.start_page();
+    let widget = field.new_widget_styled(wh_to_rect(180., 96.));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    doc.set_field_tree(FieldTree {
+        fields: vec![field.into()],
+    });
+    doc.finish()
+}
+
+#[test]
+fn text_fit_checks_ink_across_lines_but_keeps_word_underline_gaps() {
+    use krilla::form::rich_text::{RichText, RichTextStyle, UnderlineStyle};
+    let plain = RichTextStyle::default();
+    let tight = plain.with_line_height(4.).unwrap();
+    let pair = |style, next: &str| {
+        let mut rich = RichText::new().with_span("H        H", style);
+        rich.push_line_break();
+        rich.push_span(next, plain);
+        rich
+    };
+    let overlap = InvalidTextAppearance("text overlaps another line");
+    rich_fit(pair(tight, "H"), false, vec![]).unwrap();
+    assert_eq!(
+        rich_fit(pair(tight, "H"), true, vec![]).err(),
+        Some(overlap)
+    );
+    // The second H falls inside the first row's gap. A continuous underline
+    // crosses its stem, whereas the two word-only lines leave the gap clear.
+    for style in [tight, tight.with_underline(UnderlineStyle::DoubleWord)] {
+        rich_fit(pair(style, "      H"), true, vec![]).unwrap();
+    }
+    let continuous = pair(tight.with_underline(UnderlineStyle::Single), "      H");
+    assert_eq!(
+        rich_fit(continuous, true, vec![]).err(),
+        Some(InvalidTextAppearance("text overlaps another line"))
+    );
+    // An intervening empty row must not hide an overlap.
+    let mut skipped = RichText::new().with_span("H", plain.with_line_height(2.).unwrap());
+    skipped.push_line_break();
+    skipped.push_line_break();
+    skipped.push_span("H", plain);
+    assert_eq!(
+        rich_fit(skipped, true, vec![]).err(),
+        Some(InvalidTextAppearance("text overlaps another line"))
+    );
+}
+
+#[test]
+fn text_fit_checks_visible_clusters_and_unsupported_artwork() {
+    use krilla::form::rich_text::{RichText, RichTextStyle};
+    let value = |text| RichText::new().with_span(text, RichTextStyle::default());
+    assert_eq!(
+        rich_fit(value(MISSING), true, vec![]).err(),
+        Some(InvalidTextAppearance(
+            "drawing font produced a missing glyph"
+        ))
+    );
+    let color = Font::new(crate::NOTO_COLOR_EMOJI_COLR.clone(), 0).unwrap();
+    rich_fit(value("🎫"), false, vec![color.clone()]).unwrap();
+    assert_eq!(
+        rich_fit(value("🎫"), true, vec![color]).err(),
+        Some(InvalidTextAppearance("cannot verify glyph bounds"))
+    );
+}
+
 fn value_stream(surface: &mut Surface<'_>, text: &str, kind: &str) -> Stream {
     let font = Font::new(crate::NOTO_SANS.clone(), 0).unwrap();
     let mut builder = surface.stream_builder();
