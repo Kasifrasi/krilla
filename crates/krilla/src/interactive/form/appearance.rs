@@ -158,7 +158,7 @@ impl FormField<ComboBox> {
 }
 
 impl FormField<ListBox> {
-    /// Display options from the first row and highlight the selected indices.
+    /// Display options from the configured top row and highlight the selected indices.
     pub fn new_widget_auto(
         &self,
         rect: Rect,
@@ -172,10 +172,6 @@ fn text_widget(rect: Rect, style: TextWidgetStyle) -> WidgetAnnotation<SimpleApp
     let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
     widget.auto_style = Some(Automatic::Text(Box::new(style)));
     widget
-}
-
-fn label(option: &ChoiceOption) -> &str {
-    option.display_name.as_deref().unwrap_or(&option.value)
 }
 
 enum Content<'a> {
@@ -252,7 +248,12 @@ impl TextWidgetStyle {
                 characters
             }
             Content::List(list) => {
-                for &i in list.value.iter().take_while(|&&i| i < limit) {
+                for i in list
+                    .value
+                    .iter()
+                    .filter_map(|i| i.checked_sub(list.top_index))
+                    .take_while(|&i| i < limit)
+                {
                     let row = Rect::from_xywh(
                         inset,
                         inset + i as f32 * line_height,
@@ -267,7 +268,12 @@ impl TextWidgetStyle {
                             .ok_or(InvalidTextAppearance("empty list row"))?,
                     );
                 }
-                list.options.iter().take(limit).map(label).collect()
+                list.options
+                    .iter()
+                    .skip(list.top_index)
+                    .take(limit)
+                    .map(ChoiceOption::label)
+                    .collect()
             }
             Content::Text(text, true) => {
                 normalized = text.replace("\r\n", "\n").replace('\t', " ");
@@ -502,7 +508,10 @@ pub(crate) fn prepare_widgets(
                     FieldKind::ComboBox(field),
                 ) => {
                     let combo = &field.kind;
-                    let text = combo.value.map_or("", |i| label(&combo.options[i]));
+                    let text = combo
+                        .custom_value
+                        .as_deref()
+                        .unwrap_or_else(|| combo.value.map_or("", |i| combo.options[i].label()));
                     w.set_normal_stream(style.draw(
                         Content::Text(text, false),
                         combo.variable_text.text_alignment,

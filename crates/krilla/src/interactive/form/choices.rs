@@ -1,0 +1,170 @@
+//! Selection and presentation options common to list boxes and combo boxes.
+use super::*;
+
+macro_rules! choice_settings {
+    ($kind:ty) => {
+        impl FormField<$kind> {
+            /// Sort display labels at export in Unicode code point order.
+            /// Selection indices always refer to the original option order.
+            pub fn set_sorted(&mut self, sorted: bool) {
+                self.flags.set(FieldFlags::SORT, sorted);
+            }
+            /// Sort display labels at export. Ties keep their original order.
+            pub fn with_sorted(mut self, sorted: bool) -> Self {
+                self.set_sorted(sorted);
+                self
+            }
+            /// Commit a selection immediately instead of waiting for focus loss (PDF 1.5+).
+            pub fn set_commit_on_change(&mut self, commit: bool) {
+                self.flags.set(FieldFlags::COMMIT_ON_SEL_CHANGE, commit);
+            }
+            /// Commit a selection immediately (PDF 1.5+).
+            pub fn with_commit_on_change(mut self, commit: bool) -> Self {
+                self.set_commit_on_change(commit);
+                self
+            }
+        }
+    };
+}
+choice_settings!(kind::ListBox);
+choice_settings!(kind::ComboBox);
+
+impl FormField<kind::ListBox> {
+    /// Set the zero-based first visible row after sorting.
+    pub fn set_top_index(&mut self, index: usize) {
+        self.kind.top_index = index;
+    }
+    /// Set the zero-based first visible row after sorting.
+    pub fn with_top_index(mut self, index: usize) -> Self {
+        self.set_top_index(index);
+        self
+    }
+}
+
+impl FormField<kind::ComboBox> {
+    /// Replace the selected index with free text. Requires [Self::set_edit].
+    pub fn set_custom_value(&mut self, text: Option<String>) {
+        self.kind.value = None;
+        self.kind.custom_value = text;
+    }
+    /// Replace the selected index with free text. Requires [Self::set_edit].
+    pub fn with_custom_value(mut self, text: Option<String>) -> Self {
+        self.set_custom_value(text);
+        self
+    }
+}
+
+fn check_flags(flags: FieldFlags, version: PdfVersion) -> KrillaResult<()> {
+    if flags.contains(FieldFlags::COMMIT_ON_SEL_CHANGE) && version < PdfVersion::Pdf15 {
+        return Err(KrillaError::InvalidChoice(
+            "immediate selection requires PDF 1.5".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn sort(options: &mut Vec<ChoiceOption>) -> Vec<usize> {
+    let mut indexed: Vec<_> = options.drain(..).enumerate().collect();
+    indexed.sort_by(|(_, a), (_, b)| a.label().cmp(b.label()));
+    let mut remap = vec![0; indexed.len()];
+    for (old, option) in indexed {
+        remap[old] = options.len();
+        options.push(option);
+    }
+    remap
+}
+
+impl AcroForm {
+    // Check final selections once, before drawing any widgets. Fields with
+    // custom artwork or no widgets must obey the same rules.
+    pub(crate) fn prepare_choices(&mut self, version: PdfVersion) -> KrillaResult<()> {
+        use KrillaError::InvalidChoice;
+
+        fn check(
+            name: &str,
+            options: usize,
+            multiple: bool,
+            selected: &[usize],
+        ) -> KrillaResult<()> {
+            if !multiple && selected.len() > 1 {
+                return Err(InvalidChoice(format!(
+                    "{name:?} does not allow multiple selections"
+                )));
+            }
+            let mut seen = HashSet::new();
+            for &index in selected {
+                if index >= options {
+                    return Err(InvalidChoice(format!(
+                        "{name:?} has no option at index {index}"
+                    )));
+                }
+                if selected.len() > 1 && !seen.insert(index) {
+                    return Err(InvalidChoice(format!(
+                        "{name:?} repeats option index {index}"
+                    )));
+                }
+            }
+            Ok(())
+        }
+
+        fn visit(nodes: &mut [Node], version: PdfVersion) -> KrillaResult<()> {
+            for node in nodes {
+                match node {
+                    Node::Group(group) => visit(&mut group.fields, version)?,
+                    Node::Leaf(FieldKind::ListBox(field)) => {
+                        let list = &mut field.kind;
+                        check_flags(field.flags, version)?;
+                        if list.top_index != 0 && list.top_index >= list.options.len() {
+                            return Err(InvalidChoice(format!(
+                                "{:?} has an invalid first visible row",
+                                field.name
+                            )));
+                        }
+                        let multiple = field.flags.contains(FieldFlags::MULTI_SELECT);
+                        for selected in [&list.value, &list.default_value] {
+                            check(&field.name, list.options.len(), multiple, selected)?;
+                        }
+                        if field.flags.contains(FieldFlags::SORT) {
+                            let remap = sort(&mut list.options);
+                            for values in [&mut list.value, &mut list.default_value] {
+                                for i in values.iter_mut() {
+                                    *i = remap[*i];
+                                }
+                                values.sort_unstable();
+                            }
+                        }
+                    }
+                    Node::Leaf(FieldKind::ComboBox(field)) => {
+                        let combo = &mut field.kind;
+                        check_flags(field.flags, version)?;
+                        if combo.custom_value.is_some() && !field.flags.contains(FieldFlags::EDIT) {
+                            return Err(InvalidChoice(format!(
+                                "{:?} requires an editable combo box for custom text",
+                                field.name
+                            )));
+                        }
+                        for selected in [combo.value, combo.default_value] {
+                            check(&field.name, combo.options.len(), false, selected.as_slice())?;
+                        }
+                        if field.flags.contains(FieldFlags::SORT) {
+                            let remap = sort(&mut combo.options);
+                            for index in [&mut combo.value, &mut combo.default_value]
+                                .into_iter()
+                                .flatten()
+                            {
+                                *index = remap[*index];
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        if let Some(tree) = &mut self.field_tree {
+            visit(&mut tree.fields, version)?;
+        }
+        Ok(())
+    }
+}

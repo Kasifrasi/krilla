@@ -211,3 +211,84 @@ fn invalid_frame_dimensions() {
         ));
     }
 }
+
+#[test]
+fn choice_styles_preserve_selected_exports() {
+    let options = vec![
+        ChoiceOption::new("us".into(), Some("United States".into())),
+        ChoiceOption::new("de".into(), Some("Germany".into())),
+        ChoiceOption::new("ca".into(), Some("Canada".into())),
+    ];
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    let mut tree = FieldTree::new();
+    let text_style = style(FontSize::Fixed(12.));
+    let mut list = FormField::listbox("countries".into())
+        .with_sorted(true)
+        .with_top_index(1)
+        .with_multiple_options(true)
+        .with_value(vec![0, 2])
+        .with_default_value(vec![1])
+        .with_options(options.clone())
+        .with_text_style(&text_style);
+    let widget = list
+        .new_widget_styled(Rect::from_xywh(10., 10., 140., 56.).unwrap())
+        .with_style(framed());
+    page.add_widget_annotation(&mut list, widget.into());
+    tree.push(list);
+    for (i, name) in ["selected", "custom"].into_iter().enumerate() {
+        let mut combo = FormField::combobox(name.into())
+            .with_options(options.clone())
+            .with_text_style(&text_style)
+            .with_sorted(true)
+            .with_edit(true)
+            .with_commit_on_change(true)
+            .with_default_value(Some(0))
+            .with_custom_value(Some("Other".into()));
+        if i == 0 {
+            combo.set_value(Some(1));
+        }
+        let widget = combo
+            .new_widget_styled(Rect::from_xywh(10., 80. + i as f32 * 36., 140., 26.).unwrap())
+            .with_style(framed());
+        page.add_widget_annotation(&mut combo, widget.into());
+        tree.push(combo);
+    }
+    page.finish();
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    for marker in [
+        "/TI 1",
+        "/I [0 2]",
+        "/V [(ca) (us)]",
+        "/DV (de)",
+        "/V (de)",
+        "/V (Other)",
+        "/DV (us)",
+    ] {
+        assert!(text.contains(marker), "{marker}");
+    }
+    assert_eq!(text.matches(" Tm").count(), 4);
+    assert_eq!(text.matches("/Ff 68026368").count(), 2);
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("styled_choices", &pdf);
+    }
+}
+
+#[test]
+fn reject_invalid_choice_settings() {
+    for case in ["top", "custom", "commit"] {
+        let mut doc = Document::new_with(crate::settings_17());
+        doc.start_page().finish();
+        let mut tree = FieldTree::new();
+        match case {
+            "top" => tree.push(FormField::listbox("list".into()).with_top_index(2)),
+            "custom" => tree
+                .push(FormField::combobox("combo".into()).with_custom_value(Some("text".into()))),
+            _ => tree.push(FormField::combobox("combo".into()).with_commit_on_change(true)),
+        }
+        doc.set_field_tree(tree);
+        assert!(matches!(doc.finish(), Err(KrillaError::InvalidChoice(_))));
+    }
+}
