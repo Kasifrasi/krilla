@@ -1,0 +1,67 @@
+C001	writer	direct	choice_indices_disambiguate_export_values_and_multiple_selection,@types	Four effective field types and the array exception for multiple selection.
+C002	writer	direct	@roles	The corpus includes checkbox, radio and push buttons distinguished by subtype bits.
+C003	writer	direct	no_toggle_requires_a_current_selection	A selection is required with NoToggleToOff.
+C004	writer	direct	no_toggle_requires_a_current_selection	Reject a required radio selection without widgets even with an explicit name.
+C005	writer	direct	@roles	Radio and Pushbutton bits are mutually exclusive.
+C006	writer	direct	@roles,forms_push_button	Pushbutton uses bit 17.
+C007	writer	direct	unison_is_versioned_and_matches_every_copy	Unison selects every matching placement.
+C008	editorial	na	-	Processor terminology only.
+C009	omission	direct	@BT01	Omit current and default values on momentary buttons in both editions.
+C010	writer	direct	@roles,forms_checkbox	Both subtype bits clear on checkboxes.
+C011	writer	direct	@states	Resolve the Off drawing and the active appearance.
+C012	writer	direct	shared_on_name_appears_in_all_streams_and_values	Custom on names work without requiring Yes.
+C013	writer	direct	shared_on_name_appears_in_all_streams_and_values,@states	Match named current value and appearances for shared checkboxes.
+C014	writer	partial	@indexed,repeated_exports_use_kid_order_for_current_and_reset_values	Indexed copies use a selected index and inactive Off states. Literal equality on every copy remains ambiguous.
+C015	consumer	na	-	Resolving conflicting states on input.
+C016	writer	direct	@indexed,repeated_exports_use_kid_order_for_current_and_reset_values	Preserve duplicate export strings and index the drawings.
+C017	editorial	na	-	Shared placements illustrate existing requirements.
+C018	writer	direct	unison_is_versioned_and_matches_every_copy	Matching names can be selected in unison.
+C019	writer	direct	single_export_still_has_kids,repeated_exports_use_kid_order_for_current_and_reset_values	Preserve widget order even for one export.
+C020	writer	direct	@indexed,repeated_exports_use_kid_order_for_current_and_reset_values	Numeric on names start at zero.
+C021	writer	direct	inherited_button_states	Emit local options on terminal fields with inherited states. Ancestor option arrays are unnecessary for this representation.
+C022	writer	direct	repeated_names_are_exclusive_by_default,unison_is_versioned_and_matches_every_copy	Exercise both exclusive and unison behavior.
+C023	writer	direct	no_toggle_requires_a_current_selection,@roles	Optional NoToggleToOff on radio fields.
+C024	writer	direct	reset_preserves_required_selection_unless_toggling_off_is_reenabled	Off and selected names are explicit on the parent.
+C025	writer	direct	@states,repeated_names_are_exclusive_by_default	Resolve Off artwork for unselected radio widgets.
+C026	writer	direct	repeated_names_are_exclusive_by_default,unison_is_versioned_and_matches_every_copy	Compare active appearances with parent selection.
+C027	consumer	na	-	Repair precedence on conflicting imported data.
+C028	writer	direct	@indexed,repeated_exports_use_kid_order_for_current_and_reset_values	Use UTF-16BE for non-ASCII export text across editions.
+C029	writer	direct	nested_text_and_document_defaults,@types	Resolve inherited Tx.
+C030	writer	direct	text_scrolling_is_independent_of_multiline	Multiline and scrolling have separate bits.
+C031	writer	direct	password_cannot_be_prefilled_or_masked_by_an_override,comb_and_password_appearances	Prevent stored secrets.
+C032	writer	direct	password_cannot_be_prefilled_or_masked_by_an_override	Reject current and default secrets. Input masking belongs to the viewer.
+C033	writer	direct	file_select_is_a_text_flag_incompatible_with_comb_and_rich_text	Check FileSelect bit and combinations.
+C034	writer	direct	variable_field_flags_and_empty_options_in_both_editions	Bit 23 on plain text.
+C035	writer	direct	text_scrolling_is_independent_of_multiline	Check bit 24 independently.
+C036	consumer	na	-	Enforce visible area during interactive entry.
+C037	writer	direct	text_fit_checks_each_placement_after_layout	Opt-in preflight checks every placement. Relaxed output allows clipping.
+C038	writer	direct	invalid_comb_and_password_values,group_limit_applies_before_comb_layout_and_leaf_overrides,file_select_is_a_text_flag_incompatible_with_comb_and_rich_text	Require an effective MaxLen and reject incompatible flags.
+C039	writer	direct	autosize_comb_keeps_outer_cells_inside_the_inset	Exercise comb cell geometry.
+C040	writer	direct	xhtml_is_versioned_and_escapes_text_only	Exercise the supported versioned rich text subset.
+C041	writer	direct	long_values_use_streams_only_above_the_encoded_limit	Distinguish string and stream encodings.
+C042	writer	direct	format_events_preserve_raw_values,default_appearance_has_only_editing_operators	Plain styles and formatted appearances preserve the raw value.
+C043	consumer	na	-	Build multipart HTML submission.
+C044	consumer	na	-	Create file specifications during FDF submission.
+C045	consumer	na	-	Exclude file contents from XML submissions.
+C046	writer	direct	nested_text_and_document_defaults,max_len_applies_to_values_and_defaults_in_graphemes	Nonnegative typed limit with inheritance and value validation.
+C047	writer	direct	variable_field_flags_and_empty_options_in_both_editions,forms_listbox,forms_combobox	Distinguish list boxes and combo boxes.
+C048	writer	direct	variable_field_flags_and_empty_options_in_both_editions	Bit 18 selects combo.
+C049	writer	direct	variable_field_flags_and_empty_options_in_both_editions,choice_custom_reset_is_independent_of_current_selection	Verify editable combo mask and custom values.
+C050	writer	direct	choice_label_order_remaps_indices_and_preserves_ties	Sort by display labels and remap selection.
+C051	writer	direct	choice_label_order_remaps_indices_and_preserves_ties	Check serialized order. Display is viewer behavior.
+C052	writer	direct	choice_indices_disambiguate_export_values_and_multiple_selection,reject_invalid_choice_settings	Multiple selections require MultiSelect.
+C053	writer	direct	disabling_spell_check_requires_final_edit_flag,variable_field_flags_and_empty_options_in_both_editions	Require editable combo for DoNotSpellCheck.
+C054	writer	direct	variable_field_flags_and_empty_options_in_both_editions	Commit bit on both list and combo.
+C055	consumer	na	-	Time the commit event at runtime.
+C056	writer	direct	variable_field_flags_and_empty_options_in_both_editions,choice_styles_preserve_selected_exports	Exercise paired options and selection.
+C057	writer	direct	variable_field_flags_and_empty_options_in_both_editions	First string is the export value.
+C058	writer	direct	variable_field_flags_and_empty_options_in_both_editions	Empty options emitted explicitly with null selection. Missing-key interpretation belongs to the reader.
+C059	writer	direct	variable_field_flags_and_empty_options_in_both_editions,choice_styles_preserve_selected_exports,reject_invalid_choice_settings	Omit zero top index and validate explicit offsets.
+C060	writer	direct	choice_indices_disambiguate_export_values_and_multiple_selection	Check sorted zero-based indices.
+C061	writer	direct	combo_indices_disambiguate_repeated_export_values,choice_indices_disambiguate_export_values_and_multiple_selection	Disambiguate repeated exports for both kinds.
+C062	writer	direct	choice_indices_disambiguate_export_values_and_multiple_selection	Preserve indices on array values across versions.
+C063	writer	direct	variable_field_flags_and_empty_options_in_both_editions,combo_indices_disambiguate_repeated_export_values	Omit unnecessary single indices and retain ambiguous ones.
+C064	consumer	na	-	Prefer value on conflicting input.
+C065	writer	direct	variable_field_flags_and_empty_options_in_both_editions,choice_indices_disambiguate_export_values_and_multiple_selection	Null, scalar and array representations.
+C066	writer	direct	variable_field_flags_and_empty_options_in_both_editions,checked_appearances_use_visible_choice_labels_after_sorting	Use export value in V and display label in artwork. This checks the selected interpretation.
+W001	writer	direct	@WG20	Resolve normal Form XObjects for every widget. Krilla also supplies appearances where optional.

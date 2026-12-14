@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krilla · AcroForm-Testbericht</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#172d40;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1220px;margin:auto;padding:32px 4%}header{color:#476171;font-weight:600;letter-spacing:.1em}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:8px 0}
+a,b,summary{color:#05665e}a{text-underline-offset:3px}
+nav{display:flex;flex-wrap:wrap;gap:8px;position:sticky;top:0;padding:16px 0;background:#f4f6f7;z-index:1}
+input,select,button{padding:10px;border:1px solid #bdc9d0;border-radius:6px;color:inherit;background:white;font:inherit}
+input{flex:1;min-width:170px}button,summary{cursor:pointer}button[aria-pressed=true]{background:#07564e;color:white}
+article{margin:12px 0;background:white;padding:18px;border:1px solid #d6dee1;border-radius:8px;overflow-wrap:anywhere}
+h2{font-size:19px;margin:6px 0}p{margin:8px 0}small{color:#536679}aside{background:#e2eeef;border-radius:7px;padding:12px}
+strong{color:#8f420f}code{white-space:pre-wrap}summary{font-weight:600}
+@media(max-width:720px){nav{position:static}select{max-width:100%}}
+</style>
+<main><header>KRILLA &nbsp; / &nbsp; ACROFORM</header>
+<h1>Formulare im Versionsvergleich</h1>
+<p>Zu jedem Beispiel gehören der Rust-Test, die Objektprüfung mit PDFBox und die Merkmalsprüfung mit veraPDF. PDF/A und PDF/UA wurden nur für die jeweils angegebenen Profile geprüft.</p>
+<aside>Der Adobe-Vergleich erfasst Feldbaum, Feldtyp und Platzierung. Die sechs Paarfälle pro vollständiger Ausgabe haben zusätzliche inhaltliche Prüfungen. Ein gleicher Feldbaum belegt keine identische Darstellung. Adobe-Hinweise betreffen die gespeicherte Referenz.</aside>
+<p><a href="results.tsv">Ergebnistabelle</a> · <a href="rust.log">Rust-Protokoll</a></p>
+<nav id="filters"><select id="topic" aria-label="Abschnitt"><option value="">Alle Abschnitte</option></select>
+<select id="scope" aria-label="Auswahl"><option value="">Alle Beispiele</option><option value="pairs">Nur Paarfälle</option><option value="notes">Adobe-Hinweise</option><option value="profile">Mit Profilprüfung</option><option value="negative">Negativtests</option><option value="diff">Strukturabweichungen</option></select>
+<input type="search" aria-label="Suche" placeholder="Test, Datei oder Normstelle …" id="query"></nav>
+<b id="count" aria-live="polite"></b><div id="results"></div></main>
+<script>
+const rows=/*DATA*/;
+const el=id=>document.getElementById(id);
+const labels={fields:'Feldhierarchie',buttons:'Schaltflächen',text:'Text und Schriften',choices:'Auswahlfelder',signatures:'Signaturen',actions:'Aktionen',templates:'Seitenvorlagen',widgets:'Widgets',accessibility:'Barrierefreiheit'};
+const states={'Baum gleich':'Gleicher Feldbaum','Getrennt / vereint':'Getrennte und zusammengefasste Widgets',Feldbestand:'Feldbestand weicht ab',Vorlage:'Vorlage auf Referenzseite',SKIPPED:'Adobe übersprungen'};
+let ed='';
+for(const choice of [...new Set(rows.map(r=>r.edition)),''].reverse()){
+ const b=document.createElement('button');b.textContent=choice?'PDF '+choice:'Beide Versionen';b.dataset.ed=choice;
+ b.onclick=()=>{ed=choice;show()};el('filters').prepend(b);
+}
+for(const [v,label] of Object.entries(labels))if(rows.some(r=>r.section===v))el('topic').add(new Option(label,v));
+const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function show(){
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ed===ed)));
+ const topic=el('topic').value,q=el('query').value.toLowerCase(),scope=el('scope').value;
+ const found=rows.filter(r=>(!ed||r.edition===ed)&&(!topic||r.section===topic)&&JSON.stringify(r).toLowerCase().includes(q)&&
+ (!scope||({pairs:r.protocol==='paired',notes:r.adobe_notes,profile:r.vera_profile.includes('PASS'),negative:r.vera_profile.includes('EXPECTED'),diff:r.reference&&r.adobe!=='Baum gleich'})[scope]));
+ el('count').textContent=found.length+' Beispiele · '+found.filter(r=>r.vera_profile.includes('PASS')).length+' mit bestandenem Profil · '+found.filter(r=>r.vera_profile.includes('EXPECTED')).length+' erwartete Ablehnungen';
+ el('results').innerHTML=found.map(r=>{
+ const dir=r.edition+'/',ref=r.reference?'<a href="'+dir+'references/'+r.reference+'">Adobe-PDF</a> · ':'';
+ return `<article><small>PDF ${r.edition} · § ${r.clause} · ${labels[r.section]} · ${r.protocol==='paired'?'Paarfall':'Strukturvergleich'}</small>
+ <h2>${r.fixture}</h2><p><a href="${dir+r.section}/${r.fixture}.pdf">Krilla-PDF</a> · ${ref}${states[r.adobe]} · ${r.widgets} Widget(s)</p>
+ <p><b>PDFBox ✓ &nbsp; veraPDF-Merkmale ✓</b> &nbsp; ${r.vera_profile==='N/A'?'Kein Profil beansprucht':escape(r.vera_profile)}</p>
+ ${r.adobe_notes?'<p><strong>Adobe</strong> '+escape(r.adobe_notes)+'</p>':''}
+ <details><summary>Test und Prüfprotokolle</summary>
+ <p><code>${escape(r.rust)}</code></p>
+ <a href="${dir}pdfbox.log">PDFBox</a> · <a href="${dir}features.xml">veraPDF</a> · <a href="${dir}objects.json">Objekte</a>
+ ${r.reference?' · <a href="'+dir+'adobe-features.xml">Adobe-Merkmale</a>':''}
+ ${r.vera_profile.includes('PASS')?' · <a href="'+dir+'profiles.xml">Profile</a>':''}
+ ${r.vera_profile.includes('EXPECTED')?' · <a href="'+dir+'negative.xml">Negativtest</a>':''}
+ <p>SHA-256 · ${r.sha256}</p>
+ ${r.boundaries.length?'<p>Ergänzende Rust-Tests im Abschnitt</p><code>'+escape(r.boundaries.join('\n'))+'</code>':''}</details></article>`
+ }).join('');
+}
+el('filters').oninput=show;show();
+</script></html>

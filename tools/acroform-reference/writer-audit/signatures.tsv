@@ -1,0 +1,111 @@
+S001	writer	direct	signature_field_and_widget_references,signature_hint_depends_on_fields_even_without_widgets	/FT /Sig with common /Ff 0 and /SigFlags 1. No /DA, /Q, /DS or /RV on the field.
+S002	omission	direct	signature_field_and_widget_references	Unsigned fields omit /V and /DV in both layouts and editions. No signature dictionary or byte range.
+S003	external	na	-	Updating /V and /AP after signing belongs to the signer.
+S004	consumer	na	-	Export of /T, /V and /AP is a consumer operation.
+S005	writer	direct	signature_field_and_widget_references	The page references the field itself for MergeSingle and its distinct child for Separate.
+S006	writer	direct	signature_field_and_widget_references	/Rect [0 832 10 842] on the referenced widget converts page coordinates in both layouts.
+S007	writer	direct	hidden_signature_requires_a_zero_sized_rectangle	Hidden rejects either nonzero dimension and emits an empty /Rect with flag 2 in both editions.
+S008	consumer	na	-	Hiding a zero-area annotation regardless of flags requires viewer rendering.
+S009	writer	direct	hidden_signature_requires_a_zero_sized_rectangle	Hidden writes flag 2, PrintOnly writes Print plus NoView (36). Screen and print behavior require a consumer.
+S010	writer	direct	pdf20_limits_each_signature_to_one_widget	Two widgets fail in 2.0 and pass in 1.7. Zero and one succeed in 2.0 under either layout.
+S011	writer	direct	signature_field_and_widget_references,visible_empty_signature_with_seed_and_lock	/AP /N resolves to a Form XObject. The generated unsigned placeholder has a background and a text run.
+S012	external	na	-	The signer controls appearance creation during signing.
+S013	external	na	-	The verifier must disregard claims in appearance content.
+S014	omission	direct	visible_empty_signature_with_seed_and_lock	Only a rectangle fill and one text run paint the generated placeholder. Authors remain responsible for custom captions and streams.
+S015	writer	direct	signature_field_and_widget_references,detects_nested_unsigned_fields_with_and_without_locks	/Lock references the indirect SigFieldLock object and can be omitted independently.
+S016	writer	direct	signature_field_and_widget_references,seed_constraints_do_not_require_a_lock_or_a_signature	/SV references the indirect seed and can exist without /Lock.
+S017	writer	direct	rejects_missing_or_partial_lock_targets,detects_nested_unsigned_fields_with_and_without_locks	Resolve targets against the field tree and reject misspelled or partial names.
+S018	external	na	-	Preventing edits after signing requires an editor and a signed revision.
+S019	writer	direct	signature_field_and_widget_references	The object referenced by /Lock has /Type /SigFieldLock.
+S020	writer	direct	detects_nested_unsigned_fields_with_and_without_locks	All emits /Action /All without /Fields.
+S021	writer	direct	detects_nested_unsigned_fields_with_and_without_locks,automatic_signature_targets_use_the_final_tree,automatic_signature_targets_respect_versions_and_overrides	Include accepts a qualified leaf, all other signature fields or an empty list.
+S022	writer	direct	detects_nested_unsigned_fields_with_and_without_locks,automatic_signature_targets_use_the_final_tree,automatic_signature_targets_respect_versions_and_overrides	Exclude accepts a group, all other signature fields or an empty list.
+S023	writer	direct	detects_nested_unsigned_fields_with_and_without_locks,rejects_missing_or_partial_lock_targets	Include and Exclude use text arrays with validated names. All omits the array.
+S024	writer	direct	document_permissions_are_in_the_indirect_lock_only,locks_are_versioned_and_never_silently_discarded	The 2.0 lock accepts numeric permissions and earlier versions reject explicit unsupported permissions.
+S025	omission	direct	signature_field_and_widget_references	No lock /P is synthesized in either edition when the permission is unset.
+S026	writer	direct	document_permissions_are_in_the_indirect_lock_only	NoChanges emits /P 1 in the lock. Enforcement is external.
+S027	writer	direct	document_permissions_are_in_the_indirect_lock_only	FillAndSign emits /P 2 in the lock. Enforcement is external.
+S028	writer	direct	document_permissions_are_in_the_indirect_lock_only	Annotations emits /P 3 in the lock. Enforcement is external.
+S029	external	na	-	Validating changed revisions requires a signed document and a validator.
+S030	external	na	-	The DSS and document timestamp exception concerns validation of incremental updates.
+S031	external	na	-	Initial permissions without an author signature are computed by the verifier.
+S032	external	na	-	Monotonic permission restrictions require signed revision history.
+S033	external	na	-	Signing software enforces required constraints and interprets preferences.
+S034	omission	direct	signature_field_and_widget_references	Exact handler-only dictionary contains no unrelated optional constraints.
+S035	omission	direct	signature_field_and_widget_references	No private entries in the handler-only seed. Custom handler extensions are outside the typed API.
+S036	consumer	na	-	Choosing relevant entries by handler is consumer behavior.
+S037	writer	direct	signature_field_and_widget_references	The indirect seed declares /Type /SV.
+S038	writer	direct	seed_requirement_bits_are_independent,signature_field_and_widget_references	Bits 1 through 7 are isolated in both versions, and a handler-only advisory seed omits /Ff.
+S039	writer	direct	seed_requirement_bits_are_independent,seed_document_lock_names_and_flags	Required LockDocument emits bit 8 alone and fails before 2.0.
+S040	writer	direct	seed_requirement_bits_are_independent	Required AppearanceFilter emits bit 9 alone and fails in 1.7.
+S041	writer	direct	seed_requirement_bits_are_independent,signature_field_and_widget_references	/Filter is a name and toggles bit 1 only when mandatory.
+S042	external	na	-	Failure on missing mandatory handler requires a signer.
+S043	external	na	-	Handler substitution for an advisory preference depends on signer capabilities.
+S044	writer	direct	subfilters_and_digests_follow_pdf_versions,seed_requirement_bits_are_independent	Ordered SubFilter names survive serialization and bit 2 can stand alone.
+S045	writer	direct	subfilters_and_digests_follow_pdf_versions	Both legacy encoding names are accepted in 1.7 and rejected individually in 2.0 by writer policy.
+S046	writer	direct	subfilters_and_digests_follow_pdf_versions,invalid_and_unavailable_seed_constraints_are_rejected,visible_empty_signature_with_seed_and_lock	ETSI.CAdES.detached and ETSI.RFC3161 are emitted in 2.0 and rejected in 1.7.
+S047	external	na	-	Revocation support in additional subfilters depends on an external encoding specification.
+S048	external	na	-	The first usable subfilter is selected by the signer.
+S049	external	na	-	Handling an unsupported list depends on signer capabilities.
+S050	writer	direct	seed_constraints_do_not_require_a_lock_or_a_signature,seed_requirement_bits_are_independent	The SHA-2 alternatives share a DigestMethod array. Required digest alone sets bit 7. Selection is external.
+S051	writer	direct	subfilters_and_digests_follow_pdf_versions	Writer policy accepts SHA1 in 1.7 and rejects it in a 2.0 list.
+S052	omission	direct	signature_field_and_widget_references	A handler-only seed omits DigestMethod, leaving selection to the signer.
+S053	external	na	-	The signer chooses a digest compatible with its signing algorithm.
+S054	writer	direct	advisory_parser_levels_follow_pdf_versions,seed_requirement_bits_are_independent	/V uses integer syntax and has isolated mandatory bit 3.
+S055	writer	direct	advisory_parser_levels_follow_pdf_versions	Level 1 emits /V 1 from 1.5 onwards and fails in 1.4.
+S056	writer	direct	advisory_parser_levels_follow_pdf_versions	Level 2 emits /V 2 from 1.7 onwards and fails in earlier tested versions.
+S057	writer	direct	advisory_parser_levels_follow_pdf_versions	Level 3 emits /V 3 only for 2.0 among the tested versions.
+S058	writer	direct	seed_constraints_do_not_require_a_lock_or_a_signature,certificate_preferences_are_independent_of_signing_preferences	The seed contains nested /Type /SVCert with flags independent of the outer seed.
+S059	writer	direct	seed_requirement_bits_are_independent,invalid_and_unavailable_seed_constraints_are_rejected	/Reasons contains a text array and isolated bit 4. Empty and invalid suppression values fail.
+S060	consumer	na	-	Replacing the default reason list is signing UI behavior.
+S061	external	na	-	Choosing a listed mandatory reason or refusing to sign requires a signer.
+S062	external	na	-	Acceptance of custom advisory reasons requires a signer.
+S063	writer	direct	seed_constraints_do_not_require_a_lock_or_a_signature,invalid_and_unavailable_seed_constraints_are_rejected	The mandatory period is serialized alone with bit 4. Mixed period lists fail. Suppression of signed Reason is external.
+S064	consumer	na	-	Missing Reasons with bit 4 set is a consumer case. Krilla represents suppression via the explicit period.
+S065	writer	direct	seed_mdp_and_timestamp_preferences	Approval emits /MDP << /P 0 >> in both editions.
+S066	writer	direct	seed_mdp_and_timestamp_preferences	Certification emits /MDP permissions 1, 2 and 3 in both editions.
+S067	omission	direct	signature_field_and_widget_references	A handler-only seed omits MDP completely. The API always supplies P when MDP is set.
+S068	writer	direct	seed_mdp_and_timestamp_preferences,invalid_and_unavailable_seed_constraints_are_rejected	Timestamp URL writes an ASCII string and rejects spaces or non-ASCII input.
+S069	external	na	-	RFC 5816 updates govern an external timestamp protocol.
+S070	writer	direct	seed_mdp_and_timestamp_preferences	Timestamp /Ff 0 and 1 are confined to TimeStamp, independent of seed /Ff.
+S071	external	na	-	Obtaining or requiring a timestamp token belongs to the signer.
+S072	writer	direct	seed_requirement_bits_are_independent,invalid_and_unavailable_seed_constraints_are_rejected	LegalAttestation uses a text array with isolated bit 5. Empty arrays fail.
+S073	writer	direct	signing_preferences_follow_pdf_versions,seed_requirement_bits_are_independent,signature_field_and_widget_references	AddRevInfo emits a boolean with bit 6 when required and is omitted when unset.
+S074	writer	direct	subfilters_and_digests_follow_pdf_versions,invalid_and_unavailable_seed_constraints_are_rejected	adbe.x509.rsa_sha1 is spelled explicitly in 1.7. Revocation requests reject incompatible lists.
+S075	external	na	-	Chain-wide revocation checks require a signer and actual certificates.
+S076	external	na	-	Embedding revocation evidence requires signed contents.
+S077	external	na	-	Failure on unavailable mandatory revocation data belongs to the signer.
+S078	editorial	na	-	Removing a note on trust anchor selection introduces no writer entry.
+S079	writer	direct	seed_document_lock_names_and_flags,signing_preferences_follow_pdf_versions	LockDocument is a 2.0 name independent of the field lock.
+S080	writer	direct	seed_document_lock_names_and_flags	/true is tested with bit 8 clear and set. A signing UI controls overrides.
+S081	writer	direct	seed_document_lock_names_and_flags	/false is tested with bit 8 clear and set. Actual locking is external.
+S082	writer	direct	seed_document_lock_names_and_flags,signature_field_and_widget_references	Explicit /auto is tested in both modes and unset LockDocument is absent.
+S083	writer	direct	seed_requirement_bits_are_independent,invalid_and_unavailable_seed_constraints_are_rejected	AppearanceFilter writes a text string with bit 9 and rejects an empty name.
+S084	external	na	-	Resolving the named appearance and refusing an unavailable one requires a signer.
+S085	writer	direct	certificate_preferences_are_independent_of_signing_preferences	The certificate object declares /Type /SVCert.
+S086	writer	direct	signature_policy_is_independent_of_certificate_policies,certificate_preferences_are_independent_of_signing_preferences,certificate_defaults_and_usage_positions,seed_constraints_do_not_require_a_lock_or_a_signature	The nested mask uses 0, 77, 2 and 32 independently of the outer flags. Reserved bit 5 stays clear.
+S087	writer	direct	certificate_preferences_are_independent_of_signing_preferences,invalid_and_unavailable_seed_constraints_are_rejected	Subject preserves opaque bytes under a mask including bit 1 and rejects empty bytes. DER validity is caller-owned.
+S088	external	na	-	Certificate profile validation against RFC 5280 requires actual credentials.
+S089	writer	direct	signature_policy_is_independent_of_certificate_policies,invalid_and_unavailable_seed_constraints_are_rejected	A 2.0 SignaturePolicyOID string is independent of certificate OID. Invalid OIDs and 1.7 usage fail.
+S090	writer	direct	signature_policy_hash_is_binary_and_bound_to_its_policy,precomputed_policy_digests_are_preserved	Binary policy hashes preserve caller-supplied bytes for three SHA-2 lengths and a CAdES name.
+S091	writer	direct	precomputed_policy_digests_are_preserved,signature_policy_hash_is_binary_and_bound_to_its_policy	Digest names and the CAdES subfilter spelling serialize independently of SubFilter. Signer interpretation remains unverified.
+S092	writer	direct	signature_policy_is_independent_of_certificate_policies,invalid_and_unavailable_seed_constraints_are_rejected	Commitment identifiers serialize as an ASCII string array and non-ASCII entries fail.
+S093	writer	direct	signature_policy_is_independent_of_certificate_policies,invalid_and_unavailable_seed_constraints_are_rejected	A single empty commitment is supported. Mixing it with another identifier fails.
+S094	omission	direct	signature_policy_is_independent_of_certificate_policies	An empty commitment vector omits SignaturePolicyCommitmentType while retaining SignaturePolicyOID.
+S095	omission	direct	certificate_defaults_and_usage_positions,signature_policy_hash_is_binary_and_bound_to_its_policy	Certificate criteria without a signing policy emit no SignaturePolicy keys. Replacing a policy clears stale hash and commitment entries.
+S096	external	na	-	CAdES policy interpretation and PAdES-EPES signing are external.
+S097	writer	direct	certificate_preferences_are_independent_of_signing_preferences,invalid_and_unavailable_seed_constraints_are_rejected	SubjectDN preserves named and dotted keys in dictionaries and rejects malformed attribute names.
+S098	external	na	-	The distinguished name profile belongs to RFC 5280 validation.
+S099	external	na	-	Matching subject attributes against an actual credential requires a signer.
+S100	writer	direct	seed_constraints_do_not_require_a_lock_or_a_signature,certificate_defaults_and_usage_positions,invalid_and_unavailable_seed_constraints_are_rejected	KeyUsage preserves alternative patterns and certificate bit 6. Invalid characters fail.
+S101	external	na	-	Testing the key usage extension of a credential requires RFC 5280 processing.
+S102	writer	direct	certificate_defaults_and_usage_positions	All nine usage positions survive unchanged in 10X010X11. Credential matching is external.
+S103	consumer	na	-	Reader tolerance for short, invalid and extra positions is independent of strict writer input validation.
+S104	writer	direct	certificate_preferences_are_independent_of_signing_preferences,certificate_defaults_and_usage_positions	Issuer preserves opaque certificate bytes and sets bit 2 independently when required. Issuance is unverified.
+S105	external	na	-	Direct and indirect issuance checks require a credential chain.
+S106	writer	direct	certificate_preferences_are_independent_of_signing_preferences,invalid_and_unavailable_seed_constraints_are_rejected	Certificate OID strings occur alongside Issuer with a mask including bit 3. Missing issuer or malformed identifiers fail.
+S107	external	na	-	Validating a certificate policy extension requires actual certificates.
+S108	writer	direct	certificate_preferences_are_independent_of_signing_preferences,certificate_defaults_and_usage_positions	Enrollment URL writes as an ASCII string under a required extension handler with bit 7 or as an advisory default.
+S109	writer	direct	certificate_defaults_and_usage_positions,certificate_preferences_are_independent_of_signing_preferences	The default handler omits URLType and an explicit extension writes a name.
+S110	writer	direct	certificate_defaults_and_usage_positions,invalid_and_unavailable_seed_constraints_are_rejected	Writer rejects required enrollment with implicit or explicit Browser. Ignoring the flag on input is consumer behavior.
+S111	external	na	-	Enrollment after credential lookup is a browser or signer operation.

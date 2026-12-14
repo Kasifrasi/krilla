@@ -1,0 +1,17 @@
+# AcroForm verification
+
+Use synthetic files produced by this repository. Run from the repository root.
+Keep the original and the Acrobat-saved copy separate. The scripts do not need
+a change to Acrobat's security preferences.
+
+| Scope | Command or entry point |
+| --- | --- |
+| Rust capture, PDFBox, veraPDF and writer audit | `python tools/acroform-reference/acrobat/editions/suite.py --without-adobe` |
+| The same checks with live Acrobat references | `python tools/acroform-reference/acrobat/editions/suite.py` |
+
+The [edition runner](editions/README.md) supports filters by version and ISO
+section. Complete captures have a separate [writer report](../writer-audit/README.md).
+Generated reports and PDFs stay
+under `target`. The JavaScript console examples and the Windows automation
+adapters serve different purposes. Only run the documented console examples
+inside Acrobat.

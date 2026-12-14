@@ -1,0 +1,123 @@
+F001	writer	direct	form_roots_and_widget_appearances_are_independent	A red page content stream coexists with distinct live annotations in both editions. Static form conversion is outside this check.
+F002	writer	direct	merge_single_keeps_widgets_on_different_pages_separate	Checks two Annots arrays and two Parent links to the same Fields reference.
+F003	writer	direct	accepts_qualified_fields_and_groups_in_both_layouts	Checks /Fields [(rows)] on a submit exclusion.
+F004	consumer	na	-	The exchange capability still depends on processing the action and its data. Krilla writes instructions and does not transfer field data.
+F005	writer	direct	form_roots_and_widget_appearances_are_independent	The catalog points to a Fields dictionary and AP/N resolves separately to Form XObjects.
+F006	external	na	-	The general clause now describes static form origins and refers to §12.7.9. Its PDF 1.7 label predates this explanation. No conversion or flattening API follows from FieldTree.
+F007	writer	direct	widget_layout_overrides_apply_after_placement_in_nested_fields	Checks two field Parent links to the form root.
+F008	writer	direct	widget_layout_overrides_apply_after_placement_in_nested_fields	Checks equality of field and annotation IDs exactly in merged mode.
+F009	writer	direct	checked_appearances_use_the_final_text_and_reject_unverifiable_drawings,checked_appearances_use_visible_choice_labels_after_sorting	Strict mode checks final text after placement and visible choice labels. Unchecked manual art remains author responsibility.
+F010	consumer	na	-	The note now anticipates dynamic construction more definitely. Both variable text clauses already require it for unknown text. Krilla supplies initial graphics and editing defaults.
+F011	writer	direct	shared_editing_font	Resolves /AcroForm and /DR to inspect /ff0 in both editions.
+F012	writer	direct	form_roots_and_widget_appearances_are_independent	Only outer and go occur in the root Fields array, excluding inner and choice.
+F013	omission	direct	form_roots_and_widget_appearances_are_independent	Neither edition writes NeedAppearances with complete normal appearances.
+F014	writer	direct	form_roots_and_widget_appearances_are_independent	Both visible widgets have normal Form streams. No viewer repair is needed. The incomplete-widget condition does not arise in this writer path.
+F015	writer	direct	signature_hint_depends_on_fields_even_without_widgets	Checks zero occurrences without signatures and one for one or two fields.
+F016	writer	direct	nested_calculations_and_widget_events	Asserts /CO with the second field reference before the first.
+F017	consumer	na	-	Changes still drive recalculation in CO order. Krilla supplies the order but does not execute calculations.
+F018	writer	direct	shared_editing_font	Resolves /ff0 via /DR and checks the full embedded font length.
+F019	writer	direct	nested_text_and_document_defaults	Counts two /DA (/ff0 0 Tf) occurrences including the group copy.
+F020	writer	direct	nested_text_and_document_defaults	Checks /Q 2 alongside section /Q 1 and leaf /Q 0.
+F021	omission	direct	form_roots_and_widget_appearances_are_independent,xhtml_is_versioned_and_escapes_text_only	AcroForm omits XFA in ordinary and XHTML-rich documents in both editions.
+F022	writer	direct	detects_nested_unsigned_fields_with_and_without_locks	Checks the exact /SigFlags 1 line.
+F023	writer	direct	detects_nested_unsigned_fields_with_and_without_locks	Checks /SigFlags 1 and /FT /Sig with no /V.
+F024	omission	direct	detects_nested_unsigned_fields_with_and_without_locks	Asserts /SigFlags 1 and no /ByteRange.
+F025	consumer	na	-	Interactive processor replaces reader terminology for enabling signature UI. Krilla only supplies the presence hint.
+F026	consumer	na	-	The optional full-save warning remains processor behavior. Krilla has no signed-file save dialog.
+F027	writer	direct	styled_calculation_uses_one_reference_and_an_explicit_editing_size	Resolves the sole Fields reference as an object shared by Annots and CO.
+F028	writer	direct	nested_text_and_document_defaults	Checks section /DA (/ff0 11 Tf) and no local DA on first.
+F029	consumer	na	-	Interactive processors now explicitly must not impose an inheritance depth limit. The writer traverses nested groups recursively. This processor rule does not establish unlimited writer stack capacity.
+F030	writer	direct	nested_text_and_document_defaults	Checks /FT /Tx on order and no local FT on first.
+F031	writer	direct	widget_layout_overrides_apply_after_placement_in_nested_fields	Checks each leaf Parent against the Fields root ID.
+F032	writer	direct	form_roots_and_widget_appearances_are_independent	Two successive Kids arrays contain only immediate children with matching Parent backreferences.
+F033	writer	direct	widget_layout_overrides_apply_after_placement_in_nested_fields	Checks Kids iff separate and verifies the annotation reference.
+F034	writer	direct	rejects_invalid_partial_names_at_finish	Rejects empty names on groups and all terminal kinds.
+F035	writer	direct	nested_text_and_document_defaults	Checks /TU (Order details) on the group exactly once.
+F036	writer	direct	nested_text_and_document_defaults	Checks /TM (order_data) on the group exactly once.
+F037	consumer	na	-	A supplied TU still replaces the field name in UI identification. Krilla writes the label and leaves presentation to readers.
+F038	consumer	na	-	A supplied TM still determines the exported name. Krilla does not perform submission.
+F039	writer	direct	nested_text_and_document_defaults	Checks /Ff 3 on section, no Ff on first and /Ff 2 on second.
+F040	writer	direct	nested_text_and_document_defaults	Checks /V (shared), no first V and /V (local) on second.
+F041	writer	direct	nested_text_and_document_defaults	Checks /DV (parent), /DV (child) and /DV () on blank.
+F042	consumer	na	-	Reset still restores the effective DV. Krilla emits defaults and reset instructions.
+F043	writer	direct	styled_widget_events_share_one_action_dictionary_when_merged	Checks one AA with V and Fo dictionaries.
+F044	writer	direct	group_actions_resolve_per_event	Checks no AA on cost or details and one AA on amount.
+F045	omission	direct	form_roots_and_widget_appearances_are_independent	Merged button AA starts with Fo and excludes K, F, V and C field actions.
+F046	writer	direct	inheritance_preserves_type_specific_flags_and_local_appearance	Checks /Ff 393220 on combo and /Ff 0 on list.
+F047	writer	direct	nested_text_and_document_defaults	Checks /Ff 1 on order and /Ff 2 after clearing read-only on second.
+F048	writer	direct	shared_button_and_signature_types	Checks /Ff 2 on signatures and no local Ff on signature.
+F049	writer	direct	inheritance_preserves_type_specific_flags_and_local_appearance	Checks /Ff 4 on x.
+F050	consumer	na	-	The categorical 1.7 description of pointer suppression becomes a recommendation. Blocking user value changes is mandatory. The bit remains identical. Interactivity after export is reader-controlled.
+F051	consumer	na	-	Submission still has to enforce required values and export exclusions. Krilla emits the flags without running submission.
+F052	writer	direct	accepts_qualified_fields_and_groups_in_both_layouts	Checks /Fields [(rows.first) (rows.last.value)] on reset.
+F053	writer	direct	rejects_invalid_partial_names_at_finish	Rejects a.b for every kind with and without a calculation order.
+F054	writer	direct	merge_single_keeps_widgets_on_different_pages_separate	Checks two matching Parent references and two /AS /Yes states.
+F055	writer	direct	rejects_duplicate_field_names	Rejects order.value shared by a checkbox and text field.
+F056	writer	direct	shared_editing_font	Checks two indirect /N references for two appearances.
+F057	consumer	na	-	The duty to generate unknown text dynamically is expressed at rendering time. AP/N remains the destination. Krilla provides initial AP/N and does not render later edits.
+F058	consumer	na	-	The separate p. 435 instruction for a reader to create a missing AP dictionary is absent from §12.7.4.3. This does not relax writer duties. Widget serialization supplies AP proactively.
+F059	writer	direct	nested_text_and_document_defaults	Checks the 11 Tf DA on section and its absence on first.
+F060	writer	direct	nested_text_and_document_defaults	Checks /Q 2, section /Q 1 and second /Q 0.
+F061	writer	direct	rich_defaults_resolve_the_editing_face_before_serialization	Checks centered DS with Noto Sans, 11pt and #004080.
+F062	writer	direct	long_values_use_streams_only_above_the_encoded_limit	Checks indirect RV even when the shorter plain V fits inline.
+F063	omission	direct	form_roots_and_widget_appearances_are_independent	Choice V and Opt preserve plain export and display strings and omit RV and DS.
+F064	consumer	na	-	Changing rich text still requires rebuilding the entire appearance, bypassing plain text replacement. Krilla generates initial rich artwork only.
+F065	consumer	na	-	Plain regenerated appearance resources still originate in DR. Editing fonts and initial drawing resources are registered separately.
+F066	writer	direct	form_roots_and_widget_appearances_are_independent	Normal streams have origin-zero BBoxes of 120 by 24 and 10 by 10 for matching widget sizes. Reader regeneration is separate.
+F067	consumer	na	-	Remaining entries still take Form XObject defaults on initialization. Reader-side stream initialization is outside Krilla output.
+F068	writer	direct	styled_calculation_uses_one_reference_and_an_explicit_editing_size	Checks the Tx text block equals /f0 10 Tf followed by 0 0 0 rg.
+F069	writer	direct	default_appearance_has_only_editing_operators,shared_editing_font	Exact font-only DA plus operator sequences for opacity and absent, gray, RGB and CMYK paint.
+F070	writer	direct	shared_editing_font	Checks exactly two /DA (/ff0 12 Tf) occurrences.
+F071	writer	direct	shared_editing_font	Follows AcroForm and DR to the same /ff0 used twice in DA.
+F072	writer	direct	autosize_for_editing_and_drawing	Counts two /DA (/ff0 0 Tf prefixes and a drawn size within 0.001 of 17.8749.
+F073	consumer	na	-	The 1.7 function of rectangle height gives way to an implementation-dependent sizing function. Reader sizing may differ from Krilla's initial fit within the widget.
+F074	omission	direct	shared_editing_font	Checks two exact /DA (/ff0 12 Tf) strings without Tm.
+F075	consumer	na	-	An existing Tm still gets new translations based on the value and alignment. Krilla does not update existing matrices.
+F076	consumer	na	-	Absent Tm still calls for insertion after DA and before placement and showing operations. Krilla's DA leaves placement to the editing processor.
+F077	consumer	na	-	Updates must still copy needed DR resources before replacing content. Krilla creates new streams without modifying imported Resources.
+F078	consumer	na	-	Existing stream resources still win name collisions with DR. The writer does not merge resources into an existing appearance.
+F079	consumer	na	-	EC3 corrects the example reference to the nearby Tx example. Replacement still runs to the matching EMC. Automatic streams provide the replaceable Tx block.
+F080	consumer	na	-	Without Tx marked content the new section is still appended. Krilla does not patch existing streams.
+F081	writer	direct	xhtml_is_versioned_and_escapes_text_only	Checks escaped script delimiters and absence of a literal script tag.
+F082	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks font-size:8pt;vertical-align:4pt; on one span.
+F083	writer	direct	lists_and_tracking_require_pdf20	Rejects the combined fixture in 1.7 and checks xfa:spec="3.3" in 2.0.
+F084	writer	direct	xhtml_is_versioned_and_escapes_text_only	RV starts with an XHTML body using the XHTML namespace in both editions.
+F085	writer	direct	rich_paragraph_geometry_and_line_breaks	Checks First<br/>Next and a second justify-all paragraph.
+F086	writer	direct	italic_metadata_uses_longhand_css	Synthetic italic OS/2 metadata selects font-style:italic on a span. The widget includes text drawing font selection. Glyph shape is unchanged by the fixture.
+F087	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks font-weight:700 on A.
+F088	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks a separate span around the raised digit 2.
+F089	writer	direct	xhtml_is_versioned_and_escapes_text_only	Both namespace bindings are exact. Krilla follows the trailing slash of the 1.7 example. Table 224 differs and this check does not adjudicate the text.
+F090	writer	direct	xhtml_is_versioned_and_escapes_text_only	The opening body binds xfa and declares xfa:contentType="text/html".
+F091	writer	direct	xhtml_is_versioned_and_escapes_text_only	Checks the krilla prefix before 2.0 and absence in 2.0.
+F092	consumer	na	-	The local numeric component comparison and zero-padding explanation on p. 437 is absent from §12.7.4.3. No inference about external comparison rules follows. Krilla emits metadata without comparing generator versions.
+F093	writer	direct	xhtml_is_versioned_and_escapes_text_only	Checks 2.0, 2.2, 2.4 and 3.3 for successive targets.
+F094	writer	direct	rich_paragraph_geometry_and_line_breaks	Checks text-align:justify-all on Last.
+F095	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks vertical-align:4pt and vertical-align:-2.5pt.
+F096	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks 15pt and 8pt spans and corresponding Tf sizes.
+F097	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks font-style:normal on the condensed face.
+F098	writer	direct	rich_defaults_resolve_the_editing_face_before_serialization	Checks font-weight:400 in DS.
+F099	writer	direct	rich_family_list_selects_the_first_face_covering_the_span	Checks three encoded family lists and both NotoSans-Regular and LibertinusSerif-Regular.
+F100	omission	direct	italic_metadata_uses_longhand_css	DS and RV each carry longhand family and weight declarations and omit the font shorthand.
+F101	writer	direct	paragraphs_and_colored_spans_share_the_automatic_layout	Checks color:#0000ff with line-through.
+F102	writer	direct	paragraphs_and_colored_spans_share_the_automatic_layout	Checks 1 0 0 rg and 0 0 1 rg on the device-color path.
+F103	writer	direct	rich_decoration_keywords_and_version_limits	Checks line-through double word in 2.0 and InvalidTextAppearance before 2.0.
+F104	writer	direct	rich_faces_sizes_and_baselines_match_the_widget	Checks font-stretch:condensed.
+F105	writer	direct	xhtml_is_versioned_and_escapes_text_only	Checks /Ff 33554432 and extracts /RV in all four versions.
+F106	writer	direct	rich_stream_keeps_the_rich_text_flag	Bit 26 remains set and indirect RV resolves to a stream with Length in both editions.
+F107	external	na	-	Markup RC storage is addressed in annotation provisions instead of a shared rich text subclause. AcroForm widgets use RV and do not implement markup RC through this path.
+F108	external	na	-	Free text DS is addressed separately in annotation provisions. Form default styles concern variable text fields.
+F109	writer	direct	rich_defaults_apply_to_the_widget_but_leave_local_overrides_in_xhtml	Checks red and blue AP operators and the local zero indent.
+F110	writer	direct	xhtml_is_versioned_and_escapes_text_only	Checks unescaped plain V alongside escaped RV.
+F111	writer	direct	paragraphs_and_colored_spans_share_the_automatic_layout	Checks /DA alongside styled XML.
+F112	consumer	na	-	The local CSS2 matching instruction no longer appears in §12.7.4.3. XFA is now the formatting reference. Krilla resolves supplied faces when drawing initial appearances.
+F113	consumer	na	-	The explicit preference for DR fonts in rich matching is absent from the new field clause. The DA font rule remains. Editing resources and initial drawing fonts remain separate.
+F114	omission	direct	xhtml_is_versioned_and_escapes_text_only	Literal anchor markup stays escaped inside RV. No link behavior is claimed.
+F115	writer	direct	rich_paragraph_geometry_and_line_breaks	Checks 10pt indentation and 15pt line height.
+F116	external	na	-	The 3.3 dependency inventory includes block alignment and pagination. Earlier external support is unverified. Widget layout uses fixed bounds without pagination controls.
+F117	writer	direct	relative_letter_spacing_follows_automatic_size_and_wraps_at_the_same_width	Checks letter-spacing:0.25em.
+F118	writer	direct	rich_scaling_preserves_baselines_and_absolute_tracking	Checks first matrix scale factors 2 and -0.5.
+F119	writer	direct	rich_kerning_changes_the_shaped_advance	Checks kerning-mode:pair and a 0.8 advance difference within 0.001.
+F120	external	na	-	Tab stops and leaders are in the 3.3 inventory. Their presence in 2.4 is unverified. No rich tab-stop builder is exposed.
+F121	writer	direct	nested_lists_keep_rich_items_and_independent_counters	Checks upper-roman and nested lower-latin lists with item value 26.
+F122	writer	direct	pdf20_preserves_space_runs_in_styled_text_and_lists	Checks two repeated-space fragments and no xfa-spacerun in legacy output.
+F123	omission	direct	xhtml_is_versioned_and_escapes_text_only	Literal object markup stays escaped inside RV. No embedding support is claimed.

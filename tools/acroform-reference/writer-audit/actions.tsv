@@ -1,0 +1,134 @@
+A001	writer	direct	form_action_filters_and_masks_are_local,page_actions_can_import_fdf_and_chain_a_reset	Page actions serialize all three subtypes in both versions.
+A002	consumer	na	-	2.0 assigns transmission of selected names and values to an interactive PDF processor. The processor executes this behavior.
+A003	writer	direct	form_action_filters_and_masks_are_local,submit_flags_distinguish_the_wire_formats	Exact decimal masks for submit formats and reset filters keep reserved bits clear.
+A004	writer	direct	form_action_filters_and_masks_are_local	Submit actions carry /S /SubmitForm in each version.
+A005	writer	direct	submit_flags_distinguish_the_wire_formats	Submit file specification contains /FS /URL and the percent-encoded server /F.
+A006	writer	partial	submit_urls_and_options_are_checked_at_export,submit_flags_distinguish_the_wire_formats	Checks version-dependent fragments, IP literals and tilde escaping, malformed authorities and escapes, UTF-8 bytes and reserved characters. Scheme-specific RFC conformance remains unverified.
+A007	writer	direct	form_action_filters_and_masks_are_local,accepts_qualified_fields_and_groups_in_both_layouts	Submit /Fields accepts qualified text strings for leaves and groups.
+A008	omission	direct	form_action_filters_and_masks_are_local	Serializes text targets only. Optional reference and mixed arrays have no API.
+A009	writer	direct	form_action_filters_and_masks_are_local,keeps_explicit_empty_filters_distinct_from_omission	Submit All omits /Fields, unlike explicit empty arrays. Selection is a processor operation.
+A010	writer	direct	form_action_filters_and_masks_are_local	Zero submit mask omits /Flags. Exclusion writes the local integer 1.
+A011	writer	direct	submit_urls_and_options_are_checked_at_export,form_action_filters_and_masks_are_local	Checks all six local /CharSet strings in 2.0, rejection in 1.7 and omission by default.
+A012	writer	direct	form_action_filters_and_masks_are_local	Same submit group with and without bit 1. Descendant expansion belongs to the processor.
+A013	writer	direct	submit_flags_distinguish_the_wire_formats	Bit 2 contributes 2 to HTML and XFDF masks when empty values are requested.
+A014	writer	direct	submit_flags_distinguish_the_wire_formats	HTML POST uses 4. FDF, PDF and XFDF samples leave ExportFormat clear.
+A015	writer	direct	submit_flags_distinguish_the_wire_formats	HTML GET writes 12, compared with POST at 4.
+A016	writer	direct	submit_flags_distinguish_the_wire_formats	Coordinate submission contributes 16 alongside HTML and GET. Other formats leave it clear.
+A017	consumer	na	-	The widget top left remains the coordinate origin. The processor executes this behavior.
+A018	consumer	na	-	TM still overrides the field name for x and y prefixes. A lone ASCII space suppresses the prefix and dot. The processor executes this behavior.
+A019	writer	direct	submit_flags_distinguish_the_wire_formats	XFDF writes 32 with SubmitPDF clear.
+A020	writer	direct	submit_flags_distinguish_the_wire_formats	Append saves contributes 64 to FDF mask 9408.
+A021	writer	direct	submit_flags_distinguish_the_wire_formats	All markup annotations with an FDF reference yields exactly 128.
+A022	writer	direct	submit_flags_distinguish_the_wire_formats	Whole-document PDF format writes exactly 256.
+A023	editorial	na	-	RFC 8118 replaces RFC 2045 as the citation for the same application/pdf payload. No independent AcroForm output change.
+A024	omission	direct	submit_flags_distinguish_the_wire_formats	PDF output requests only SubmitPDF. The optional GET variant is unavailable.
+A025	writer	direct	submit_flags_distinguish_the_wire_formats	Canonical dates contributes 512 to HTML and XFDF masks.
+A026	writer	direct	submit_flags_distinguish_the_wire_formats	Current-user FDF uses 1024 together with 128. All users omit 1024.
+A027	consumer	na	-	Matching markup T to the server-determined user remains the filter. The processor executes this behavior.
+A028	writer	direct	keeps_explicit_empty_filters_distinct_from_omission	Default FDF sets ExclFKey at 2048, adding 1 for exclusion.
+A029	writer	direct	submit_flags_distinguish_the_wire_formats,submit_urls_and_options_are_checked_at_export	Embedded form contributes 8192 in 1.7 and is rejected for PDF 1.4.
+A030	writer	direct	accepts_qualified_fields_and_groups_in_both_layouts,rejects_unqualified_and_unknown_targets_in_both_layouts,rejects_link_action_target_without_a_field_tree	Both layouts accept resolved qualified names and reject a bad second name. Link submit also rejects a missing field tree.
+A031	consumer	na	-	The processor must suppress explicitly targeted NoExport fields. The writer test for A007 also checks that the target retains /Ff 4.
+A032	writer	direct	submit_flags_distinguish_the_wire_formats	Exact masks distinguish HTML, FDF, XFDF and whole PDF requests. Payload generation is external.
+A033	external	na	-	XFDF now refers to ISO 19444-1 instead of the Adobe XFDF 2.0 technical note. The XFDF payload is separate from the action dictionary.
+A034	consumer	na	-	Ordinary submissions still pair the qualified name with V. The processor executes this behavior.
+A035	consumer	na	-	FDF still takes a pushbutton value from widget AP. The processor executes this behavior.
+A036	consumer	na	-	Absent Fields still suppresses pushbuttons in FDF. The processor executes this behavior.
+A037	consumer	na	-	Both skip absent values by default and send just the name on request. The processor executes this behavior.
+A038	consumer	na	-	2.0 identifies the interactive processor as responsible for copying DV to V. The processor executes this behavior.
+A039	consumer	na	-	Absent DV still requires removal of V. The processor executes this behavior.
+A040	consumer	na	-	Controls incapable of holding a value still ignore reset. The processor executes this behavior.
+A041	writer	direct	form_action_filters_and_masks_are_local	Reset actions carry /S /ResetForm in both versions.
+A042	writer	direct	accepts_qualified_fields_and_groups_in_both_layouts,rejects_unqualified_and_unknown_targets_in_both_layouts	Accepts a qualified group and leaf list and rejects unresolved names in either layout.
+A043	writer	direct	form_action_filters_and_masks_are_local	Reset All omits /Fields. Explicit empty includes and excludes retain [].
+A044	omission	direct	form_action_filters_and_masks_are_local	Reset arrays use text names only. Optional mixed and indirect target lists are unavailable.
+A045	writer	direct	form_action_filters_and_masks_are_local	Zero reset mask omits /Flags. Exclusion sets a local mask.
+A046	writer	direct	form_action_filters_and_masks_are_local	Exact reset mask 1 for exclusion keeps every higher bit clear.
+A047	writer	direct	form_action_filters_and_masks_are_local	Group inclusion writes /Fields [(rows)] without flags. The processor resets descendants.
+A048	writer	direct	form_action_filters_and_masks_are_local	Group exclusion writes /Fields [(rows)] and /Flags 1 in both versions. EC3 descendant behavior is a processor rule.
+A049	writer	direct	page_actions_can_import_fdf_and_chain_a_reset,import_data_records_xfdf_in_pdf20	Checks FDF paths in both versions and XFDF in 2.0. Callers must select suitable data, as Krilla does not inspect the referenced file.
+A050	writer	direct	page_actions_can_import_fdf_and_chain_a_reset	Page open action writes /S /ImportData before the chained reset.
+A051	writer	direct	page_actions_can_import_fdf_and_chain_a_reset,import_data_records_xfdf_in_pdf20	Checks import /F dictionary with path and version-specific /UF. Invalid path inputs fail.
+A052	writer	direct	named_pages_and_hidden_templates	Pages name tree maps sorted names to visible page references.
+A053	consumer	na	-	An FDF import can still use a named page as a page or button appearance. The processor executes this behavior.
+A054	editorial	na	-	ECMAScript replaces JavaScript in the description of scripted page insertion. No independent AcroForm output change.
+A055	writer	direct	named_pages_and_hidden_templates	Named page references match both visible page tree children.
+A056	writer	direct	named_pages_and_hidden_templates,template_widgets_share_the_field_tree_without_consuming_page_indices,pdf20_template_widgets	Hidden template reference is separate from visible pages and does not consume a page index.
+A057	writer	direct	named_pages_and_hidden_templates	The hidden object carries /Type /Template.
+A058	writer	direct	named_pages_and_hidden_templates	The template object omits /Parent and /B.
+A059	external	na	-	FDF still supports server round trips and independent data files from PDF 1.2. Krilla does not write standalone FDF data.
+A060	external	na	-	Separate annotation exchange remains available from PDF 1.3. Krilla does not write standalone FDF data.
+A061	external	na	-	Cross-reference tables remain optional. Krilla does not write standalone FDF data.
+A062	external	na	-	Both forbid incremental changes to FDF itself. Krilla does not write standalone FDF data.
+A063	external	na	-	FDF object numbers must still be unique and generations zero. Krilla does not write standalone FDF data.
+A064	external	na	-	Stream lengths still cannot be indirect. Krilla does not write standalone FDF data.
+A065	external	na	-	EC3 introduces application/fdf as the primary media type. Krilla does not write standalone FDF data.
+A066	external	na	-	EC3 retains application/vnd.fdf as a deprecated alias. Krilla does not write standalone FDF data.
+A067	external	na	-	Platform identification becomes mandatory. Windows and UNIX use .fdf and the Mac type is printed as FDF without the former trailing space. Krilla does not write standalone FDF data.
+A068	external	na	-	Both require header and body. Both list an optional trailer despite counting three required components and mandating the trailer before EOF in the detailed clause. Krilla does not write standalone FDF data.
+A069	external	na	-	The first line still uses %FDF-1.2 even with a later catalog version. Krilla does not write standalone FDF data.
+A070	external	na	-	The body still contains the indirect catalog and its dependencies with direct or indirect object values. Krilla does not write standalone FDF data.
+A071	external	na	-	The last line still contains only %%EOF. Krilla does not write standalone FDF data.
+A072	external	na	-	Both detailed trailer clauses require a preceding trailer dictionary and permit additional catalog-related entries. Krilla does not write standalone FDF data.
+A073	editorial	na	-	Both tables require an indirect Root pointing at the catalog. 2.0 aligns the prose reference with the trailer table. No independent AcroForm output change.
+A074	external	na	-	Version remains an optional name from PDF 1.4 and overrides the header only if later. Krilla does not write standalone FDF data.
+A075	editorial	na	-	FDF remains the only required catalog entry. The catalog prose now points to the catalog table. No independent AcroForm output change.
+A076	external	na	-	Optional F still identifies the PDF source or destination. Krilla does not write standalone FDF data.
+A077	external	na	-	Optional ID still copies two identifier byte strings from that PDF trailer. Krilla does not write standalone FDF data.
+A078	external	na	-	Fields still lists root field dictionaries and excludes Pages. Krilla does not write standalone FDF data.
+A079	external	na	-	Status still uses PDFDocEncoding for a displayed result and excludes Pages. Krilla does not write standalone FDF data.
+A080	external	na	-	Pages still describes additions to the PDF and excludes Fields and Status from PDF 1.3. Krilla does not write standalone FDF data.
+A081	external	na	-	Encoding still defaults to PDFDocEncoding for string field names, values and options without U+FEFF. The alternative encoding list is unchanged. Krilla does not write standalone FDF data.
+A082	external	na	-	Both permit standard annotation types from the referenced table except Link, Movie, Widget, PrinterMark, Screen and TrapNet. Krilla does not write standalone FDF data.
+A083	consumer	na	-	Differences still includes every update since opening, including previously submitted changes, when IncludeAppendSaves is requested. The processor executes this behavior.
+A084	consumer	na	-	Both still require a fresh incremental save immediately before that submission. The processor executes this behavior.
+A085	consumer	na	-	Fields and Annots may still diverge from Differences. Only field values in signed Differences inherit that signature's trust. The processor executes this behavior.
+A086	external	na	-	Target still names the browser frame for the underlying document. Krilla does not write standalone FDF data.
+A087	external	na	-	EmbeddedFDFs still contains file specifications for nested FDF files. EC3 limits deprecation to encryption. Krilla does not write standalone FDF data.
+A088	editorial	na	-	The JavaScript key still supplies document-level scripts, now called ECMAScript. No independent AcroForm output change.
+A089	external	na	-	EC3 expressly deprecates FDF encryption and the encrypted stream's EncryptionRevision entry. Krilla does not write standalone FDF data.
+A090	external	na	-	For legacy encrypted FDF the revision remains required. 2.0 unambiguously fixes it at 1 and retains the same key derivation. Krilla does not write standalone FDF data.
+A091	editorial	na	-	Before still runs just before import under the new ECMAScript terminology. No independent AcroForm output change.
+A092	editorial	na	-	After still runs immediately after import under the new ECMAScript terminology. No independent AcroForm output change.
+A093	consumer	na	-	AfterPermsReady still waits for import and determination of usage rights. The processor executes this behavior.
+A094	consumer	na	-	2.0 drops the separate AfterPermsReady instruction to defer until the entire file is present. The rights condition remains. The processor executes this behavior.
+A095	editorial	na	-	Doc still pairs names with script strings or streams for registration and execution before Before. Only script terminology changes. No independent AcroForm output change.
+A096	consumer	na	-	Field import still replaces corresponding entries by fully qualified name unless a specific rule overrides it. The processor executes this behavior.
+A097	external	na	-	Kids still accepts direct or indirect immediate children in FDF. Krilla does not write standalone FDF data.
+A098	external	na	-	T remains a required partial name string. Krilla does not write standalone FDF data.
+A099	external	na	-	Optional V still follows the field type. Krilla does not write standalone FDF data.
+A100	consumer	na	-	Ff still replaces all field flags and overrides both masks. The processor executes this behavior.
+A101	consumer	na	-	SetFf still turns on selected field bits absent Ff. The processor executes this behavior.
+A102	consumer	na	-	ClrFf still clears selected bits after SetFf absent Ff. The processor executes this behavior.
+A103	consumer	na	-	F still replaces widget flags and overrides both widget masks. The processor executes this behavior.
+A104	consumer	na	-	SetF still turns on selected widget bits absent F. The processor executes this behavior.
+A105	consumer	na	-	ClrF still clears widget bits after SetF absent F. The processor executes this behavior.
+A106	external	na	-	AP still supplies pushbutton appearances as streams for N, R and D. Krilla does not write standalone FDF data.
+A107	external	na	-	APRef still supplies named page references for those states only when AP is absent. Krilla does not write standalone FDF data.
+A108	external	na	-	IF remains optional for buttons from PDF 1.3. Krilla does not write standalone FDF data.
+A109	external	na	-	Choice Opt is still required and accepts text or an option paired with a default appearance string. Krilla does not write standalone FDF data.
+A110	external	na	-	A still supplies an optional widget activation action. Krilla does not write standalone FDF data.
+A111	external	na	-	AA still supplies optional event actions. Krilla does not write standalone FDF data.
+A112	external	na	-	RV retains text string or stream storage but now refers directly to XFA 3.3 instead of the earlier rich text clause. Krilla does not write standalone FDF data.
+A113	writer	direct	icon_fit_in_both_editions,icon_fit_bounds_and_automatic_captions_are_checked	All four SW names A, B, S and N are emitted inside the shared icon-fit dictionary.
+A114	writer	direct	icon_fit_in_both_editions,icon_fit_bounds_and_automatic_captions_are_checked	Default proportional and explicit anamorphic scale types use P and A.
+A115	writer	direct	icon_fit_in_both_editions,icon_fit_bounds_and_automatic_captions_are_checked	Proportional fitting defaults to the center. Anamorphic fitting omits alignment even after a manual override.
+A116	writer	direct	icon_fit_in_both_editions,icon_fit_bounds_and_automatic_captions_are_checked	Default fit omits FB. Explicit bounds write true, subject to version checks.
+A117	external	na	-	Templates remains a required array describing the named pages to use. Krilla does not write standalone FDF data.
+A118	external	na	-	Info remains an optional page information dictionary. Krilla does not write standalone FDF data.
+A119	external	na	-	TRef still requires a named page reference locating the template. Krilla does not write standalone FDF data.
+A120	external	na	-	Fields still optionally references root field dictionaries for import. Krilla does not write standalone FDF data.
+A121	consumer	na	-	Rename still defaults to true. 2.0 spells out uniqueness on conflict and gives an illustrative naming scheme without prescribing an algorithm. The processor executes this behavior.
+A122	consumer	na	-	With Rename false, 2.0 explicitly requires applying each supplied attribute set to every same-named field. The processor executes this behavior.
+A123	external	na	-	Name still requires the referenced page's name string. Krilla does not write standalone FDF data.
+A124	external	na	-	Optional F still defaults to the associated PDF. Krilla does not write standalone FDF data.
+A125	editorial	na	-	EC3 shortens the required qualifier. The enclosing FDF annotation rule still mandates integer Page with zero-based numbering. No independent AcroForm output change.
+A126	omission	direct	@TR10	Neither XFA representation is used. Check the absence of the entire key on every form.
+A127	consumer	na	-	K.1, p. 944, adds a duty for supporting interactive processors to identify XFA interaction visibly to users. The processor executes this behavior.
+A128	consumer	na	-	K.1, p. 944, leaves XFA support optional and materialization of generated pages implementation dependent. The processor executes this behavior.
+A129	external	na	-	K.2, pp. 944–945, retains template, datasets and configuration packets. Krilla does not author XFA packets.
+A130	external	na	-	K.2, p. 945, still pairs names with XML streams and splits the outer element across boundary packets. Krilla does not author XFA packets.
+A131	external	na	-	K.2, p. 946, retains dictionary consistency and corresponding PDF fields with matching V values. Krilla does not author XFA packets.
+A132	external	na	-	K.2, p. 946, retains SOM name matching but changes the reference from XFA 2.5 to 3.3. Krilla does not author XFA packets.
+A133	editorial	na	-	K.2, p. 946, updates annotation references while retaining the prohibition on A and AA where XFA supplies actions. No independent AcroForm output change.
+A134	external	na	-	2.0 adds a forms subclause linking non-widget page content to PrintField semantics. The underlying attributes already appear in 1.7, p. 609. Tagged static content lies outside widget authoring.
