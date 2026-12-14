@@ -601,15 +601,7 @@ fn draw_forms_auto_text_layout(d: &mut Document) {
 #[test]
 fn forms_auto_text_errors() {
     use krilla::error::KrillaError;
-    for case in [
-        "password",
-        "multiline",
-        "comb",
-        "newline",
-        "inset",
-        "size",
-        "missing",
-    ] {
+    for case in ["password", "comb", "newline", "inset", "size", "missing"] {
         let mut d = Document::new();
         let mut page = d.start_page();
         let mut field = FormField::text("text".into()).with_value(Some("value".into()));
@@ -624,7 +616,6 @@ fn forms_auto_text_errors() {
         page.finish();
         match case {
             "password" => field.set_password(true),
-            "multiline" => field.set_mutliline(true),
             "comb" => field.set_comb(true),
             "newline" => field.set_value(Some("a\nb".into())),
             _ => {}
@@ -639,4 +630,60 @@ fn forms_auto_text_errors() {
             "{case}"
         );
     }
+}
+
+#[snapshot(document)]
+fn forms_auto_multiline(doc: &mut Document) {
+    draw_forms_auto_multiline(doc);
+}
+
+#[cfg(feature = "visreg")]
+#[krilla_macros::visreg(document, pdfium, mupdf)]
+fn forms_auto_multiline(doc: &mut Document) {
+    draw_forms_auto_multiline(doc);
+}
+
+fn draw_forms_auto_multiline(doc: &mut Document) {
+    let mut field = FormField::text("notes".into());
+    let mut page = doc.start_page_with(PageSettings::from_wh(240., 270.).unwrap());
+    for (i, w) in [200.0, 66.0].into_iter().enumerate() {
+        let rect = Rect::from_xywh(10.0, 10.0 + 130.0 * i as f32, w, 120.0).unwrap();
+        let widget = field.new_widget_auto(rect, text_style());
+        page.add_widget_annotation(&mut field, widget.into());
+    }
+    page.finish();
+    field.set_multiline(true);
+    field.set_value(Some("Alpha Beta Gamma\r\n\nDelta\rEcho".into()));
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+}
+
+#[test]
+fn multiline_keeps_blank_lines() {
+    let mut doc = Document::new_with(crate::settings_1());
+    draw_forms_auto_multiline(&mut doc);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/Tx BMC").count(), 2);
+    assert_eq!(text.matches(" Tm").count(), 8);
+}
+
+#[test]
+fn multiline_splits_long_words_and_clips_overflow() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let mut page = doc.start_page();
+    let mut field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_value(Some("WWWWWWWW\u{2028}hidden".into()));
+    let widget = field.new_widget_auto(wh_to_rect(20.0, 35.0), text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches(" Tm").count(), 2);
+    assert!(text.contains("/BBox [0 0 20 35]"));
 }
