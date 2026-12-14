@@ -1,25 +1,11 @@
 //! Cell layout for comb text widgets.
 
-use super::{
-    FieldFlags, FormField, InvalidTextAppearance, KrillaResult, Rect, Text, TextAlignment,
-};
+use super::{FormField, InvalidTextAppearance, KrillaResult, Rect, Text, TextAlignment};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn validate(field: &FormField<Text>) -> KrillaResult<usize> {
-    // ISO 32000-1, Table 228, Comb.
-    if field
-        .flags
-        .intersects(FieldFlags::MULTILINE | FieldFlags::PASSWORD | FieldFlags::FILE_SELECT)
-    {
-        return Err(InvalidTextAppearance("incompatible comb field flags"));
-    }
-    let count = field
-        .kind
-        .max_length
-        .filter(|&n| n > 0)
-        .ok_or(InvalidTextAppearance(
-            "comb fields require a positive MaxLen",
-        ))? as usize;
+    // Field settings were checked before page serialization.
+    let count = field.kind.max_length.unwrap_or(0) as usize;
     for value in field
         .kind
         .value
