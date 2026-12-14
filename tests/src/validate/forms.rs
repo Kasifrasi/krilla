@@ -19,12 +19,30 @@ fn text_document(
     count: usize,
     outside: bool,
 ) -> Document {
+    text_with_font(settings, parent, count, outside, false)
+}
+
+fn text_with_font(
+    settings: SerializeSettings,
+    parent: TagKind,
+    count: usize,
+    outside: bool,
+    embedded: bool,
+) -> Document {
     let mut doc = Document::new_with(settings);
     doc.set_metadata(metadata_2());
     doc.set_outline(Outline::new());
     let mut field = FormField::text("amount".into())
         .with_alt_name(Some("Amount".into()))
         .with_value(Some("5".into()));
+    if embedded {
+        use krilla::form::variable_text::{FormFont, VariableAppearance};
+        field.set_appearance(VariableAppearance {
+            font: FormFont::Embedded(Font::new(NOTO_SANS.clone(), 0).unwrap()),
+            font_size: 12.0,
+            ..Default::default()
+        });
+    }
     field.set_display_value(Some("[5]".into()));
     let mut group = TagGroup::new(parent);
     let mut page = doc.start_page_with(
@@ -214,5 +232,23 @@ fn pdf_ua_widget_action() {
     let pdf = doc.finish().unwrap();
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("automatic_button_UA1", &pdf);
+    }
+}
+
+#[test]
+fn combined_fonts() {
+    for profile in [Archival::A4, Archival::A4E, Archival::A4F] {
+        let pdf = text_with_font(archival_settings(profile), Tag::Form.into(), 1, false, true)
+            .finish()
+            .unwrap();
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("combined_{profile:?}"), &pdf);
+        }
+    }
+    let pdf = text_with_font(settings_15(), Tag::Form.into(), 1, false, true)
+        .finish()
+        .unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("combined_UA1", &pdf);
     }
 }

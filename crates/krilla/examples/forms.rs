@@ -12,7 +12,6 @@ use krilla::geom::{Path, PathBuilder, Point, Rect};
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::Font;
-use krilla::text::StandardFont;
 use krilla::text::TextDirection;
 use krilla::Document;
 
@@ -27,13 +26,6 @@ fn main() {
         let data = std::fs::read(&path).unwrap();
         Font::new(data.into(), 0).unwrap()
     };
-    let font_serif = {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/fonts/LibertinusSerif-Regular.otf");
-        let data = std::fs::read(&path).unwrap();
-        Font::new(data.into(), 0).unwrap()
-    };
-
     // Create a checkbox.
     let mut checkbox = FormField::checkbox("checkbox".to_string(), false);
     // Set an alternative name, for accessibility purposes.
@@ -50,9 +42,10 @@ fn main() {
     let mut text_field = FormField::text("text".to_string());
     // Set an alternative name, for accessibility purposes.
     text_field.set_alt_name(Some("A text field".to_string()));
-    // Set the appearance PDF processors should use when filling out this text field.
+    // Embed the complete font once so readers can draw new input. The initial
+    // appearances below use a separate subset for the text already on the page.
     text_field.set_appearance(VariableAppearance {
-        font: FormFont::Standard(StandardFont::TimesRoman),
+        font: FormFont::Embedded(font.clone()),
         font_size: 10.0,
         paint: Some(rgb::Color::new(255, 0, 255).into()),
         ..Default::default()
@@ -78,7 +71,7 @@ fn main() {
     combobox_field.set_edit(true);
     // Set the appearance PDF processors should use when filling out this combobox field.
     combobox_field.set_appearance(VariableAppearance {
-        font: FormFont::Standard(StandardFont::Helvetica),
+        font: FormFont::Embedded(font.clone()),
         font_size: 10.0,
         ..Default::default()
     });
@@ -97,7 +90,7 @@ fn main() {
     listbox_field.set_multiple_options(true);
     // Set the appearance PDF processors should use when filling out this listbox field.
     listbox_field.set_appearance(VariableAppearance {
-        font: FormFont::Standard(StandardFont::Helvetica),
+        font: FormFont::Embedded(font.clone()),
         font_size: 10.0,
         ..Default::default()
     });
@@ -265,7 +258,7 @@ fn main() {
         }));
         surface.draw_text(
             Point::from_xy(6.0, 13.0),
-            font_serif.clone(),
+            font.clone(),
             10.0,
             "testing",
             false,
