@@ -583,19 +583,60 @@ fn multiline_layout<'a>(
     let mut offset = 0;
     let mut style = RichTextStyle::default();
     let mut continuation = false;
+    let mut list_inset = (0., 0.);
     let mut y = 0.;
-    for segment in text.split(HARD_BREAKS) {
-        if !continuation {
-            let first = layout.span_at(offset);
+    for mut segment in text.split(HARD_BREAKS) {
+        let first = if continuation {
+            None
+        } else {
+            let first = layout.paragraph_at(offset);
             style = first.map(|s| s.style).unwrap_or_default();
             y += style.paragraph.margins.unwrap_or_default()[0].get();
-        }
+            list_inset = (0., 0.);
+            first
+        };
         if y >= clip.height() {
             flow.height = f32::INFINITY;
             break;
         }
         let p = style.paragraph;
         let [_, right, bottom, left] = p.margins.unwrap_or_default().map(|n| n.get());
+        if let Some(rich_text::Span {
+            kind: rich_text::SpanKind::Marker { depth, .. },
+            end,
+            ..
+        }) = first
+        {
+            // XFA 3.3 §27. Measure the marker independently of the
+            // item so wrapping, bidi and justification exclude it.
+            let (prefix, content) = segment.split_at(*end - offset);
+            segment = content;
+            let label = prefix.trim();
+            let runs =
+                layout.shape_line(&ParagraphBidiInfo::new(label, None), offset, 0..label.len());
+            let width: f32 = runs.iter().map(|r| r.width(size)).sum();
+            let indent = (36. * (f32::from(*depth) + 1.)).max(width + 6.);
+            let rtl = unicode_bidi::get_base_direction(content) == unicode_bidi::Direction::Rtl;
+            list_inset = if rtl { (0., indent) } else { (indent, 0.) };
+            if !runs.is_empty() {
+                let (left, alignment) = if rtl {
+                    (clip.width() - right - indent + 6., TextAlignment::Left)
+                } else {
+                    (left, TextAlignment::Right)
+                };
+                flow.lines.push(runs);
+                flow.positions.push(LinePosition {
+                    left,
+                    width: indent - 6.,
+                    y,
+                    alignment: Some(alignment),
+                    justify: false,
+                });
+            }
+            offset = *end;
+        }
+        let left = left + list_inset.0;
+        let right = right + list_inset.1;
         let indent = if continuation {
             0.
         } else {

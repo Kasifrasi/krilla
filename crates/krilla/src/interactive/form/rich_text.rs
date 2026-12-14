@@ -24,6 +24,7 @@
 //! ```
 
 mod defaults;
+mod lists;
 
 use std::fmt::Write;
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use crate::form::variable_text::TextAlignment;
 use crate::text::Font;
 
 pub(super) use defaults::RichValue;
+pub use lists::{ListMarker, ListStyle, RichTextList, RichTextListItem};
 
 // PDF 1.7 §12.7.3.4 defines a local formatting subset. PDF 2.0
 // §12.7.4.3, Table 228 refers to XFA 3.3 for /DS and /RV. Use the same
@@ -359,6 +361,13 @@ impl RichTextStyle {
 pub(super) enum SpanKind {
     Text,
     LineBreak,
+    // A block boundary in /V. The XHTML block tags already imply this break.
+    Separator,
+    // Structural tags have zero width. Only the marker contributes text to /V.
+    ListStart(lists::ListOptions),
+    Marker { depth: u8, value: Option<i32> },
+    ItemEnd,
+    ListEnd(ListStyle),
 }
 
 #[derive(Clone, Debug)]
@@ -368,6 +377,12 @@ pub(super) struct Span {
     pub(super) style: RichTextStyle,
     pub(super) font: Option<Font>,
     families: Option<Arc<[String]>>,
+}
+
+impl Span {
+    fn needs_xfa_33(&self) -> bool {
+        matches!(self.kind, SpanKind::ListStart(_)) || self.style.needs_xfa_33()
+    }
 }
 
 /// A sequence of styled text spans. Text is escaped during XML generation.
@@ -424,7 +439,8 @@ impl RichText {
             .collect::<Option<Arc<[_]>>>()
             .ok_or(InvalidTextAppearance("invalid rich text font family"))?;
         let maps: Vec<_> = fonts.iter().map(|font| font.font_ref().charmap()).collect();
-        // Resolve all clusters before appending anything.
+        // Resolve all clusters before appending anything, including a possible
+        // paragraph separator after a list. Coalesce adjacent equal faces.
         let mut runs = Vec::new();
         for (start, cluster) in text.grapheme_indices(true) {
             let face = maps
@@ -451,6 +467,7 @@ impl RichText {
     /// indentation rules and alignment. The plain fallback uses a newline.
     /// Requires multiline text and PDF 1.6 or later.
     pub fn push_line_break(&mut self) {
+        self.after_list();
         self.special("\n", SpanKind::LineBreak);
     }
 
@@ -479,6 +496,7 @@ impl RichText {
             .replace("\r\n", "\n")
             .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
             .replace('\t', " ");
+        self.after_list();
         self.text.push_str(&text);
         let end = self.text.len();
         if let Some(last) = self.spans.last_mut().filter(|s| {
@@ -493,6 +511,16 @@ impl RichText {
                 font,
                 families,
             });
+        }
+    }
+
+    fn after_list(&mut self) {
+        if self
+            .spans
+            .last()
+            .is_some_and(|s| matches!(s.kind, SpanKind::ListEnd(_)))
+        {
+            self.special("\n", SpanKind::Separator);
         }
     }
 
@@ -577,9 +605,9 @@ impl FormField<kind::Text> {
             let part = &text[start..span.end];
             let style = span.style;
             let extended = style.paragraph != Paragraph::default();
-            if style.needs_xfa_33() && !uses_xfa_33(version) {
+            if span.needs_xfa_33() && !uses_xfa_33(version) {
                 return Err(InvalidTextAppearance(
-                    "extended rich text formatting requires PDF 2.0",
+                    "extended rich text formatting and lists require PDF 2.0",
                 ));
             }
             if (extended || span.kind != SpanKind::Text)
@@ -588,6 +616,12 @@ impl FormField<kind::Text> {
                 return Err(InvalidTextAppearance(
                     "rich paragraph layout requires a multiline field and PDF 1.6 or later",
                 ));
+            }
+            if matches!(
+                span.kind,
+                SpanKind::ListStart(_) | SpanKind::ItemEnd | SpanKind::ListEnd(_)
+            ) {
+                continue;
             }
             let first = *paragraph.get_or_insert(style);
             if (style.alignment.is_some() && style.alignment != first.alignment)
@@ -772,13 +806,46 @@ pub(super) fn xml(text: &str, spans: &[Span], version: PdfVersion) -> String {
     );
     let mut start = 0;
     let mut in_paragraph = false;
+    let mut list_depth = 0;
     if spans.is_empty() {
         out.push_str("<p></p>");
     }
     for (i, span) in spans.iter().enumerate() {
         let part = &text[start..span.end];
         start = span.end;
-        if !in_paragraph {
+        match span.kind {
+            SpanKind::Separator => {
+                if in_paragraph {
+                    out.push_str("</p>");
+                    in_paragraph = false;
+                }
+                continue;
+            }
+            SpanKind::ListStart(options) => {
+                options.open(&mut out);
+                list_depth += 1;
+                continue;
+            }
+            SpanKind::Marker { value, .. } => {
+                out.push_str("<li");
+                if let Some(value) = value {
+                    write!(out, r#" value="{value}""#).unwrap();
+                }
+                block_style(&mut out, span.style);
+                continue;
+            }
+            SpanKind::ItemEnd => {
+                out.push_str("</li>");
+                continue;
+            }
+            SpanKind::ListEnd(kind) => {
+                write!(out, "</{}>", kind.tag()).unwrap();
+                list_depth -= 1;
+                continue;
+            }
+            _ => {}
+        }
+        if !in_paragraph && list_depth == 0 {
             paragraph(&mut out, Some(span.style));
             in_paragraph = true;
         }

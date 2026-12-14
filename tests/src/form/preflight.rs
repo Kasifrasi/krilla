@@ -431,8 +431,12 @@ fn text_fit_checks_ink_across_lines_but_keeps_word_underline_gaps() {
 
 #[test]
 fn text_fit_checks_visible_clusters_and_unsupported_artwork() {
-    use krilla::form::rich_text::{RichText, RichTextStyle};
+    use krilla::form::rich_text::{ListStyle, RichText, RichTextStyle};
     let value = |text| RichText::new().with_span(text, RichTextStyle::default());
+    let mut list = value(" x\u{301}  A\u{200d}\u{fe0f} B");
+    list.push_list(ListStyle::Ordered, &["بب", "next"]).unwrap();
+    let arabic = Font::new(crate::NOTO_SANS_ARABIC.clone(), 0).unwrap();
+    rich_fit(list, true, vec![arabic]).unwrap();
     assert_eq!(
         rich_fit(value(MISSING), true, vec![]).err(),
         Some(InvalidTextAppearance(

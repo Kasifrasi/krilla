@@ -202,6 +202,14 @@ impl<'f> Layout<'f> {
             .get(self.styles.partition_point(|s| s.end <= index))
     }
 
+    // A list item without a visible marker still establishes paragraph
+    // geometry. Look at structural spans at this boundary as well.
+    pub fn paragraph_at(&self, index: usize) -> Option<&rich_text::Span> {
+        self.styles[self.styles.partition_point(|s| s.end < index)..]
+            .iter()
+            .find(|s| s.end > index || matches!(s.kind, rich_text::SpanKind::Marker { .. }))
+    }
+
     pub fn shape<'a>(&self, text: &'a str) -> Vec<Run<'a>> {
         self.shape_line(&ParagraphBidiInfo::new(text, None), 0, 0..text.len())
     }

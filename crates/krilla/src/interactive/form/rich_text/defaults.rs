@@ -6,6 +6,7 @@ use tiny_skia_path::FiniteF32;
 
 use super::{
     family, font_css, paragraph_css, uses_xfa_33, xml, Paragraph, RichText, RichTextStyle, Span,
+    SpanKind,
 };
 use crate::color::{luma, rgb, RegularColor};
 use crate::configure::PdfVersion;
@@ -74,6 +75,9 @@ impl RichValue {
         self.xml = xml(text, &self.spans, version);
         for span in &mut self.spans {
             span.style.inherit(defaults);
+            if matches!(span.kind, SpanKind::Marker { .. }) {
+                span.style.paragraph.indent = None;
+            }
         }
         Ok(())
     }

@@ -564,18 +564,24 @@ fn rich_family_list_selects_the_first_face_covering_the_span() {
 }
 
 #[test]
-fn pdf20_preserves_space_runs_in_styled_text() {
+fn pdf20_preserves_space_runs_in_styled_text_and_lists() {
     let style = RichTextStyle::default().with_decoration(TextDecoration::Underline);
-    let value = RichText::new()
+    let mut value = RichText::new()
         .with_span("A  B ", style)
         .with_span(" C", RichTextStyle::default());
-    assert_eq!(value.plain_text(), "A  B  C");
+    value
+        .push_list(krilla::form::rich_text::ListStyle::Ordered, &["D  &  E"])
+        .unwrap();
+    assert_eq!(value.plain_text(), "A  B  C\n1. D  &  E");
     let field = FormField::text("notes".into())
         .with_rich_value(Some(value))
         .with_multiline(true);
     let pdf = finish(version(PdfVersion::Pdf20), field, true).unwrap();
     let data = String::from_utf8_lossy(&pdf);
+    let two = r#"<span style="xfa-spacerun:yes">&#160;&#160;</span>"#;
+    assert_eq!(data.matches(two).count(), 2);
     assert!(data.contains(r#"<span style="text-decoration:underline;">A</span><span style="text-decoration:underline;xfa-spacerun:yes">&#160;&#160;</span><span style="text-decoration:underline;">B</span><span style="text-decoration:underline;xfa-spacerun:yes">&#160;</span><span style="xfa-spacerun:yes">&#160;</span>C"#));
+    assert!(data.contains(&format!("<li>D{two}&amp;{two}E</li>")));
     let pdf = finish(version(PdfVersion::Pdf17), rich("A  B"), false).unwrap();
     assert!(!String::from_utf8_lossy(&pdf).contains("xfa-spacerun"));
 }
@@ -642,9 +648,17 @@ fn rich_paragraph_geometry_and_line_breaks() {
 }
 
 #[test]
-fn tracking_requires_pdf20() {
+fn lists_and_tracking_require_pdf20() {
+    use krilla::form::rich_text::ListStyle;
     let normal = RichTextStyle::default();
-    let v = RichText::new().with_span("AB", normal.with_letter_spacing(2.).unwrap());
+    let mut v = RichText::new().with_span("AB", normal.with_letter_spacing(2.).unwrap());
+    assert!(v.push_list(ListStyle::Ordered, &["bad\nitem"]).is_err());
+    assert_eq!(v.plain_text(), "AB");
+    v.push_list(ListStyle::Ordered, &["x & y", "z < q"])
+        .unwrap();
+    v.push_list(ListStyle::Unordered, &["ok"]).unwrap();
+    v.push_span("End", normal);
+    assert_eq!(v.plain_text(), "AB\n1. x & y\n2. z < q\n• ok\nEnd");
     let field = || {
         FormField::text("notes".into())
             .with_multiline(true)
@@ -654,6 +668,7 @@ fn tracking_requires_pdf20() {
     let pdf = finish(version(PdfVersion::Pdf20), field(), true).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains(r#"xfa:spec="3.3""#));
+    assert!(text.contains(r#"<p><span style="letter-spacing:2pt;">AB</span></p><ol><li>x &amp; y</li><li>z &lt; q</li></ol><ul><li>ok</li></ul><p>End</p>"#));
     assert!(normal.with_letter_spacing(f32::INFINITY).is_err());
 }
 
@@ -955,6 +970,157 @@ fn rich_double_word_underline_skips_expanded_spaces_but_strike_is_continuous() {
 }
 
 #[test]
+fn nested_lists_keep_rich_items_and_independent_counters() {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+    let normal = RichTextStyle::default();
+    let mut label = RichText::new()
+        .with_span("A&B", normal.with_color(rgb::Color::new(255, 0, 0)))
+        .with_span("<x>", normal);
+    label.push_line_break();
+    label.push_span("C", normal);
+    let nested = RichTextList::new(ListStyle::Ordered)
+        .with_marker(ListMarker::LowerLatin)
+        .with_item(RichTextListItem::new(label).with_value(26))
+        .with_item(RichTextListItem::plain("D"));
+    let list = RichTextList::new(ListStyle::Ordered)
+        .with_marker(ListMarker::UpperRoman)
+        .with_start(4)
+        .with_compound(true)
+        .with_item(RichTextListItem::plain("Parent").with_child(nested))
+        .with_item(RichTextListItem::plain("Last"));
+    let mut text = RichText::new();
+    text.push_rich_list(list).unwrap();
+    text.push_span("End", normal);
+    assert_eq!(
+        text.plain_text(),
+        "IV. Parent\n  IV.z. A&B<x>\nC\n  IV.aa. D\nV. Last\nEnd"
+    );
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_rich_value(Some(text));
+    let pdf = finish(version(PdfVersion::Pdf20), field, true).unwrap();
+    let pdf = String::from_utf8_lossy(&pdf);
+    assert!(pdf.contains(concat!(
+        r#"<ol start="4" style="list-style-type:upper-roman;xfa-list-item-tags:compound;"><li>Parent"#,
+        r#"<ol style="list-style-type:lower-latin;"><li value="26"><span style="color:#ff0000;">"#,
+        "A&amp;B</span>&lt;x&gt;<br/>C</li><li>D</li></ol></li><li>Last</li></ol><p>End</p>"
+    )));
+    assert!(pdf.contains("1 0 0 rg"));
+}
+
+#[test]
+fn list_markers_are_separate_from_wrapped_and_continuation_lines() {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+    let normal = RichTextStyle::default();
+    let first = normal
+        .with_margins(0., 0., 0., 6.)
+        .unwrap()
+        .with_first_line_indent(12.)
+        .unwrap();
+    let mut item = RichText::new().with_span(&"W".repeat(24), first);
+    item.push_line_break();
+    item.push_span("next", normal);
+    let child = RichTextList::new(ListStyle::Ordered).with_item(RichTextListItem::plain("child"));
+    let mut value = RichText::new();
+    value
+        .push_rich_list(
+            RichTextList::new(ListStyle::Ordered)
+                .with_item(RichTextListItem::new(item).with_child(child)),
+        )
+        .unwrap();
+    value
+        .push_rich_list(
+            RichTextList::new(ListStyle::Unordered)
+                .with_marker(ListMarker::None)
+                .with_item(RichTextListItem::plain("hidden marker")),
+        )
+        .unwrap();
+    let style = TextFieldStyle::new(
+        Font::new(NOTO_SANS.clone(), 0).unwrap(),
+        FontSize::Fixed(10.),
+    )
+    .unwrap();
+    let mut field = FormField::text("list".into())
+        .with_multiline(true)
+        .with_text_style(&style)
+        .with_rich_value(Some(value));
+    let mut doc = Document::new_with(version(PdfVersion::Pdf20));
+    let mut page = doc.start_page();
+    let widget = field.new_widget_styled(wh_to_rect(140., 180.));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    doc.set_field_tree(FieldTree {
+        fields: vec![field.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let pdf = String::from_utf8_lossy(&pdf);
+    assert!(pdf.contains(
+        r#"<li style="margin-top:0pt;margin-right:0pt;margin-bottom:0pt;margin-left:6pt">WWW"#
+    ));
+    assert!(pdf.contains(r#"<ul style="list-style-type:none;"><li>hidden marker</li></ul>"#));
+    let origins: Vec<_> = pdf
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(" Tm"))
+        .map(|line| {
+            let mut numbers = line
+                .split_whitespace()
+                .rev()
+                .map(|n| n.parse::<f32>().unwrap());
+            let y = numbers.next().unwrap();
+            (numbers.next().unwrap(), y)
+        })
+        .collect();
+    assert!(origins.len() >= 7, "{origins:?}");
+    let child = origins.len() - 3;
+    assert!(
+        origins[0].0 < 38. && origins[0].1 == origins[1].1,
+        "{origins:?}"
+    );
+    assert!(origins[1..child].iter().all(|p| p.0 == 44.), "{origins:?}");
+    assert!(
+        origins[child].0 < 68. && origins[child].1 == origins[child + 1].1,
+        "{origins:?}"
+    );
+    assert_eq!(origins[child + 1].0, 74.);
+    assert_eq!(origins[child + 2].0, 38.);
+}
+
+#[test]
+fn rich_list_errors_are_atomic_and_versions_are_checked_even_without_markers() {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+    let mut value = RichText::new().with_span("keep", RichTextStyle::default());
+    let list = || RichTextList::new(ListStyle::Unordered);
+    for invalid in [
+        list(),
+        list()
+            .with_start(2)
+            .with_item(RichTextListItem::plain("invalid")),
+        list().with_item(RichTextListItem::plain("bad\nitem")),
+        list().with_item(RichTextListItem::plain("parent").with_child(list())),
+    ] {
+        assert!(value.push_rich_list(invalid).is_err());
+        assert_eq!(value.plain_text(), "keep");
+    }
+    let mut single = RichText::new();
+    single
+        .push_rich_list(
+            list()
+                .with_marker(ListMarker::None)
+                .with_item(RichTextListItem::plain("item")),
+        )
+        .unwrap();
+    assert_eq!(single.plain_text(), "item");
+    let field = |multi| {
+        FormField::text("notes".into())
+            .with_multiline(multi)
+            .with_rich_value(Some(single.clone()))
+    };
+    assert!(finish(version(PdfVersion::Pdf17), field(true), false).is_err());
+    assert!(finish(version(PdfVersion::Pdf20), field(false), true).is_err());
+    finish(version(PdfVersion::Pdf20), field(true), true).unwrap();
+}
+
+#[test]
 fn rich_defaults_resolve_the_editing_face_before_serialization() {
     use krilla::form::variable_text::{FormFont, VariableAppearance};
     let mut doc = Document::new_with(version(PdfVersion::Pdf20));
@@ -1079,6 +1245,149 @@ fn strict_fit_checks_scaled_rich_defaults_in_each_widget() {
     ));
 }
 
+#[test]
+fn localized_list_counters_keep_xhtml_keywords_and_plain_markers() {
+    use krilla::form::rich_text::{ListMarker::*, ListStyle, RichTextList, RichTextListItem};
+    let cases = [
+        (Cambodian, "cambodian", 12, "១២"),
+        (Urdu, "urdu", 12, "۱۲"),
+        (LowerAlpha, "lower-alpha", 27, "aa"),
+        (UpperAlpha, "upper-alpha", 27, "AA"),
+        (Hangul, "hangul", 15, "가가"),
+        (HangulConsonant, "hangul-consonant", 14, "ㅎ"),
+        (Hiragana, "hiragana", 49, "ああ"),
+        (HiraganaIroha, "hiragana-iroha", 47, "す"),
+        (Katakana, "katakana", 48, "ン"),
+        (KatakanaIroha, "katakana-iroha", 48, "イイ"),
+        (Hebrew, "hebrew", 15, "טו"),
+        (Hebrew, "hebrew", 1016, "א׳טז"),
+        (Hebrew, "hebrew", 10999, "י׳תתקצט"),
+        (Hebrew, "hebrew", 11000, "11000"),
+        (JapaneseFormal, "japanese-formal", -1010, "マイナス壱阡壱拾"),
+        (JapaneseInformal, "japanese-informal", 1010, "千十"),
+        (JapaneseInformal, "japanese-informal", 0, "〇"),
+        (
+            SimplifiedChineseFormal,
+            "simp-chinese-formal",
+            2036,
+            "贰仟零叁拾陆",
+        ),
+        (
+            SimplifiedChineseInformal,
+            "simp-chinese-informal",
+            -12,
+            "负十二",
+        ),
+        (
+            SimplifiedChineseInformal,
+            "simp-chinese-informal",
+            1010,
+            "一千零一十",
+        ),
+        (
+            TraditionalChineseFormal,
+            "trad-chinese-formal",
+            2036,
+            "貳仟零參拾陸",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            -1001,
+            "負一千零一",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            10000,
+            "一〇〇〇〇",
+        ),
+        (
+            TraditionalChineseInformal,
+            "trad-chinese-informal",
+            -10000,
+            "-10000",
+        ),
+    ];
+    let mut value = RichText::new();
+    for (marker, _, start, expected) in cases {
+        value
+            .push_rich_list(
+                RichTextList::new(ListStyle::Ordered)
+                    .with_marker(marker)
+                    .with_start(start)
+                    .with_item(RichTextListItem::plain("x")),
+            )
+            .unwrap();
+        assert_eq!(
+            value.plain_text().lines().next_back().unwrap(),
+            format!("{expected}. x"),
+            "{marker:?}"
+        );
+    }
+    let plain: String = value
+        .plain_text()
+        .encode_utf16()
+        .map(|u| format!("{u:04X}"))
+        .collect();
+    let style =
+        TextFieldStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), FontSize::Auto).unwrap();
+    let field = FormField::text("notes".into())
+        .with_multiline(true)
+        .with_text_style(&style)
+        .with_rich_value(Some(value));
+    let bytes = finish(version(PdfVersion::Pdf20), field, false).unwrap();
+    let pdf = String::from_utf8_lossy(&bytes);
+    assert!(pdf.contains(&format!("/V <FEFF{plain}>")));
+    for (_, keyword, start, _) in cases {
+        assert!(pdf.contains(&format!(
+            r#"<ol start="{start}" style="list-style-type:{keyword};"><li>x</li></ol>"#
+        )));
+    }
+}
+
+#[test]
+fn compound_cjk_labels_use_the_drawing_fallback() {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+    let child = RichTextList::new(ListStyle::Ordered)
+        .with_marker(ListMarker::Katakana)
+        .with_item(RichTextListItem::plain("child"));
+    let mut value = RichText::new();
+    value
+        .push_rich_list(
+            RichTextList::new(ListStyle::Ordered)
+                .with_compound(true)
+                .with_marker(ListMarker::JapaneseInformal)
+                .with_start(10)
+                .with_item(RichTextListItem::plain("parent").with_child(child)),
+        )
+        .unwrap();
+    assert_eq!(value.plain_text(), "十. parent\n  十.ア. child");
+    let mut doc = Document::new_with(version(PdfVersion::Pdf20));
+    doc.set_form_fallback_fonts(vec![Font::new(crate::NOTO_SANS_CJK.clone(), 0).unwrap()]);
+    let style = TextFieldStyle::new(
+        Font::new(NOTO_SANS.clone(), 0).unwrap(),
+        FontSize::Fixed(10.),
+    )
+    .unwrap();
+    let mut field = FormField::text("steps".into())
+        .with_text_style(&style)
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let mut page = doc.start_page();
+    let widget = field.new_widget_styled(wh_to_rect(180., 90.));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    doc.set_field_tree(FieldTree {
+        fields: vec![field.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    assert!(data.contains("NotoSansCJK"));
+    assert!(data.contains("list-style-type:japanese-informal;xfa-list-item-tags:compound;"));
+    assert!(data.contains("list-style-type:katakana;"));
+}
+
 // Keep the document builder shared between the object and renderer tests.
 #[snapshot(document)]
 fn forms_rich_format(doc: &mut Document) {
@@ -1113,6 +1422,42 @@ fn draw_rich_widget(doc: &mut Document, value: RichText) {
     let mut page = doc.start_page_with(PageSettings::from_wh(224., 120.).unwrap());
     let rect = Rect::from_xywh(12., 12., 200., 96.).unwrap();
     let widget = field.new_widget_auto(rect, text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut tree = FieldTree::new();
+    tree.push(field);
+    doc.set_field_tree(tree);
+}
+
+// The list fixture embeds a complete editing font for PDF 2.0. Keep the
+// object assertions above and store just the small renderer references here.
+#[krilla_macros::visreg(document, pdfium, mupdf, settings_25)]
+fn forms_rich_lists(doc: &mut Document) {
+    use krilla::form::rich_text::{ListMarker, ListStyle, RichTextList, RichTextListItem};
+
+    let child = RichTextList::new(ListStyle::Ordered)
+        .with_marker(ListMarker::LowerLatin)
+        .with_item(RichTextListItem::plain("Review"))
+        .with_item(RichTextListItem::plain("Approve"));
+    let mut value = RichText::new();
+    value
+        .push_rich_list(
+            RichTextList::new(ListStyle::Ordered)
+                .with_compound(true)
+                .with_start(4)
+                .with_item(RichTextListItem::plain("Draft").with_child(child))
+                .with_item(RichTextListItem::plain("Publish")),
+        )
+        .unwrap();
+    let font = Font::new(NOTO_SANS.clone(), 0).unwrap();
+    let style = TextFieldStyle::new(font, FontSize::Fixed(14.)).unwrap();
+    let mut field = FormField::text("steps".into())
+        .with_text_style(&style)
+        .with_multiline(true)
+        .with_rich_value(Some(value));
+    let mut page = doc.start_page_with(PageSettings::from_wh(224., 136.).unwrap());
+    let rect = Rect::from_xywh(12., 12., 200., 112.).unwrap();
+    let widget = field.new_widget_styled(rect);
     page.add_widget_annotation(&mut field, widget.into());
     page.finish();
     let mut tree = FieldTree::new();
