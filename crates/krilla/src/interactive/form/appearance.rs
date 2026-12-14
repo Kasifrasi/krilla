@@ -222,7 +222,12 @@ impl TextWidgetStyle {
         }
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
-        let layout = Layout::new(&font, &sc.global_objects.forms.fallback_fonts, &content);
+        let layout = Layout::new(
+            &font,
+            &sc.global_objects.forms.fallback_fonts,
+            &content,
+            sc.serialize_settings().pdf_version(),
+        );
         let auto = font_size == 0.0;
         let font_size = if auto {
             style::fit(&layout, &content, clip)

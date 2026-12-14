@@ -18,7 +18,7 @@ use subsetter::GlyphRemapper;
 
 use super::{CIDIdentifier, FontIdentifier, PDF_UNITS_PER_EM};
 use crate::chunk_container::ChunkContainer;
-use crate::configure::ValidationError;
+use crate::configure::{PdfVersion, ValidationError};
 use crate::error::{KrillaError, KrillaResult};
 use crate::geom::Rect;
 use crate::serialize::{Cacheable, SerializeContext};
@@ -264,8 +264,9 @@ pub(crate) fn serialize_form_font(
     serialize_full_font(font, None, sc, chunk_container, root_ref)
 }
 
-// Check the format before selecting a fallback that must be embedded whole.
-fn full_font_outlines<'a>(source: &skrifa::FontRef<'a>) -> Result<Glyf<'a>, &'static str> {
+// Only TrueType supports unmodified full embedding on every target PDF
+// version. CFF1 can also be embedded unmodified starting with PDF 1.6.
+fn truetype_outlines<'a>(source: &skrifa::FontRef<'a>) -> Result<Glyf<'a>, &'static str> {
     if source.fvar().is_ok() || source.cff().is_ok() || source.cff2().is_ok() {
         return Err("full embedding requires a standalone, static TrueType font");
     }
@@ -291,13 +292,25 @@ fn serialize_full_font(
     if drawing.is_none() && !rights.allows_editing() {
         return Err(error("font does not permit editable outline embedding"));
     }
+    // A standalone OpenType CFF program with its cmap is a FontFile3
+    // stream of subtype OpenType, introduced in PDF 1.6 (ISO 32000-1, Table 126).
+    if source.cff().is_ok() && sc.serialize_settings().pdf_version() < PdfVersion::Pdf16 {
+        return Err(error(
+            "full OpenType CFF embedding requires PDF 1.6 or later",
+        ));
+    }
     let program = standalone::prepare(font, rights.no_subsetting()).map_err(error)?;
     let font = &program;
     let source = font.font_ref();
-    let glyf = full_font_outlines(source).map_err(error)?;
+    let is_cff = source.cff().is_ok();
+    let max_name_len = if is_cff {
+        127 - 1 - IDENTITY_H.len()
+    } else {
+        127
+    };
     let name = font
         .postscript_name()
-        .filter(|n| !n.is_empty() && n.len() <= 127)
+        .filter(|n| !n.is_empty() && n.len() <= max_name_len)
         .ok_or_else(|| error("missing or invalid PostScript name"))?;
     let charmap = source.charmap();
     if charmap.is_symbol() || !charmap.has_map() {
@@ -310,12 +323,6 @@ fn serialize_full_font(
         .maxp()
         .map_err(|_| error("missing maxp table"))?
         .num_glyphs();
-    let loca = source
-        .loca(None)
-        .map_err(|_| error("missing glyph offsets"))?;
-    if loca.len() != usize::from(count) || !loca.all_offsets_are_ascending() {
-        return Err(error("invalid glyph offsets"));
-    }
     let mut unicode = vec![None; usize::from(count)];
     for (cp, gid) in charmap.mappings() {
         let Some(ch) = char::from_u32(cp) else {
@@ -331,15 +338,35 @@ fn serialize_full_font(
     // A color font can have glyf and loca tables but store all its ink in
     // SVG or COLR. PDF readers such as PDFBox then accept input and draw
     // nothing. Check mapped glyphs only, excluding .notdef and color layers.
-    let has_outline = unicode.iter().enumerate().any(|(gid, ch)| {
-        ch.is_some()
-            && loca
-                .get(skrifa::GlyphId::new(gid as u32), &glyf)
-                .and_then(|entry| entry.into_glyph())
-                .is_some_and(|glyph| glyph.number_of_contours() != 0)
-    });
-    if !has_outline {
-        return Err(error("full font has no Unicode-mapped TrueType outlines"));
+    if is_cff {
+        if source.glyf().is_ok() {
+            return Err(error("ambiguous OpenType outlines"));
+        }
+        let has_outline = unicode.iter().enumerate().any(|(gid, ch)| {
+            ch.is_some()
+                && super::outline::glyph_path(font.clone(), GlyphId::new(gid as u32)).is_some()
+        });
+        if !has_outline {
+            return Err(error("full font has no Unicode-mapped CFF outlines"));
+        }
+    } else {
+        let glyf = truetype_outlines(source).map_err(error)?;
+        let loca = source
+            .loca(None)
+            .map_err(|_| error("missing glyph offsets"))?;
+        if loca.len() != usize::from(count) || !loca.all_offsets_are_ascending() {
+            return Err(error("invalid glyph offsets"));
+        }
+        let has_outline = unicode.iter().enumerate().any(|(gid, ch)| {
+            ch.is_some()
+                && loca
+                    .get(skrifa::GlyphId::new(gid as u32), &glyf)
+                    .and_then(|entry| entry.into_glyph())
+                    .is_some_and(|glyph| glyph.number_of_contours() != 0)
+        });
+        if !has_outline {
+            return Err(error("full font has no Unicode-mapped TrueType outlines"));
+        }
     }
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
     let mut widths = Vec::with_capacity(usize::from(count));
@@ -363,7 +390,7 @@ fn serialize_full_font(
         base_font: name.to_owned(),
         widths: &widths,
         cmap,
-        is_cff: false,
+        is_cff,
         full: true,
     }
     .serialize(sc, chunk_container, root_ref)
@@ -408,20 +435,26 @@ impl Embedding {
 // If subsetting is prohibited, prefer a later fallback over a format that
 // the full font serializer cannot embed.
 #[cfg(feature = "simple-text")]
-pub(crate) fn can_draw_fallback(font: &Font) -> bool {
+pub(crate) fn can_draw_fallback(font: &Font, version: PdfVersion) -> bool {
     let source = font.font_ref();
     source.os2().map_or(true, |os2| {
         let rights = Embedding::new(os2.version(), os2.fs_type());
         !rights.bitmap_only()
             && (rights.usage() == 4 || rights.allows_editing())
-            && (!rights.no_subsetting() || full_font_outlines(source).is_ok())
+            && (!rights.no_subsetting()
+                || truetype_outlines(source).is_ok()
+                || (version >= PdfVersion::Pdf16
+                    && source.fvar().is_err()
+                    && source.cff2().is_err()
+                    && source.glyf().is_err()
+                    && standalone::identity_cff(source).unwrap_or(false)))
     })
 }
 
 // Full drawing and editing dictionaries may have different ToUnicode maps.
-// Share only their immutable, byte-for-byte identical TrueType program.
+// Share only their immutable, byte-for-byte identical font program.
 #[derive(Hash)]
-struct FullProgram(Font, i32);
+struct FullProgram(Font, Option<i32>);
 
 impl Cacheable for FullProgram {
     fn serialize(self, sc: &mut SerializeContext, chunks: &mut ChunkContainer, id: Ref) {
@@ -431,13 +464,17 @@ impl Cacheable for FullProgram {
         let mut chunk = sc.new_chunk();
         let mut stream = chunk.stream(id, encoded.encoded_data());
         encoded.write_filters(stream.deref_mut());
-        stream.pair(Name(b"Length1"), self.1);
+        if let Some(length) = self.1 {
+            stream.pair(Name(b"Length1"), length);
+        } else {
+            stream.pair(Name(b"Subtype"), Name(b"OpenType"));
+        }
         stream.finish();
         chunks.streams.fonts.push(chunk);
     }
 }
 
-/// Shared Type 0 font writer for subsets and complete TrueType programs.
+/// Shared Type 0 font writer for subsets and complete font programs.
 struct CidProgram<'a> {
     font: &'a Font,
     program: Font,
@@ -465,7 +502,10 @@ impl CidProgram<'_> {
         let data_ref = if self.full {
             let length = i32::try_from(self.program.font_data().as_ref().len())
                 .map_err(|_| KrillaError::Font(self.font.clone(), "full font too large".into()))?;
-            sc.register_cacheable(chunk_container, FullProgram(self.program.clone(), length))
+            sc.register_cacheable(
+                chunk_container,
+                FullProgram(self.program.clone(), (!self.is_cff).then_some(length)),
+            )
         } else {
             sc.new_ref()
         };

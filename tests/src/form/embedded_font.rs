@@ -119,12 +119,77 @@ fn assert_rejected(font: Font, reason: &str) {
     assert!(error.to_string().contains(reason), "{error}");
 }
 
+fn check_cff_font(pdf: &str, data: &[u8], ch: char) {
+    use skrifa::{FontRef, MetadataProvider};
+
+    let font = editing_dictionary(pdf);
+    assert!(font.contains("/Encoding /Identity-H"));
+    let cid = resolve(pdf, font, "/DescendantFonts [");
+    assert!(cid.contains("/Subtype /CIDFontType0"));
+    assert!(!cid.contains("/CIDToGIDMap"));
+    let descriptor = resolve(pdf, cid, "/FontDescriptor ");
+    assert!(!descriptor.contains("/CIDSet"));
+    let file = resolve(pdf, descriptor, "/FontFile3 ");
+    assert!(file.contains("/Subtype /OpenType"));
+    assert!(!file.contains("/Length1 "));
+    let gid = FontRef::new(data)
+        .unwrap()
+        .charmap()
+        .map(ch)
+        .unwrap()
+        .to_u32();
+    let cmap = resolve(pdf, font, "/ToUnicode ");
+    assert!(cmap.contains(&format!("<{gid:04X}> <{:04X}>", ch as u32)));
+}
+
+#[test]
+fn static_cff_editing_font() {
+    // The full editing program retains the original GIDs, including the
+    // currency sign absent from the widgets. Also exercise collection offsets.
+    let collection = collection(NOTO_SANS.as_ref(), LIBERTINUS_SERIF.as_ref());
+    let font = Font::new(collection, 1).unwrap();
+    let pdf = text_form(settings_1(), font).finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    check_cff_font(&text, LIBERTINUS_SERIF.as_ref(), '€');
+    assert!(editing_dictionary(&text).contains("/BaseFont /LibertinusSerif-Regular-Identity-H"));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("embedded_cff_pdf17", &pdf);
+    }
+
+    // No-subsetting permits sharing this unmodified font between /AP and /DR.
+    let font = with_permissions(LIBERTINUS_SERIF.as_ref(), 4, 0x0108);
+    let pdf = drawn_font(settings_26(), font).finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/FontFile3 ").count(), 2);
+    assert_eq!(text.matches("/Subtype /OpenType").count(), 1);
+    assert!(!text.contains("/CIDFontType0C"));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("validate_full_cff_drawing_A4", &pdf);
+    }
+}
+
+#[test]
+fn cid_keyed_cff_editing_font() {
+    // This font contains all 65,535 GIDs in the Adobe-Identity collection.
+    // Prohibiting subsetting ensures we take the original program unchanged.
+    let data = crate::NOTO_SANS_CJK.as_ref();
+    let font = with_permissions(data, 4, 0x0108);
+    let pdf = text_form(settings_30(), font).finish().unwrap();
+    check_cff_font(&String::from_utf8_lossy(&pdf), data, '中');
+}
+
 #[test]
 fn unsupported_editing_fonts() {
-    assert_rejected(
-        Font::new(LIBERTINUS_SERIF.clone(), 0).unwrap(),
-        "standalone, static TrueType",
-    );
+    let cff = Font::new(LIBERTINUS_SERIF.clone(), 0).unwrap();
+    let error = text_form(settings_19(), cff).finish().unwrap_err();
+    assert!(matches!(error, KrillaError::Font(_, _)));
+    assert!(error.to_string().contains("requires PDF 1.6"), "{error}");
+    for flags in [2, 4, 0x0208] {
+        assert_rejected(
+            with_permissions(LIBERTINUS_SERIF.as_ref(), 4, flags),
+            "editable outline embedding",
+        );
+    }
     for data in [NOTO_SANS_VAR.clone(), crate::CANTARELL_VAR.clone()] {
         assert_rejected(
             with_permissions(data.as_ref(), 4, 0x0108),
@@ -246,11 +311,7 @@ fn rejects_unsupported_outline_embedding_before_subsetting() {
     for (data, flags, reason) in [
         (NOTO_SANS.clone(), 0x0208, "embedding bitmaps"),
         (NOTO_SANS_VAR.clone(), 0x0108, "standalone, static TrueType"),
-        (
-            LIBERTINUS_SERIF.clone(),
-            0x0108,
-            "standalone, static TrueType",
-        ),
+        (LIBERTINUS_SERIF.clone(), 0x0208, "embedding bitmaps"),
     ] {
         let font = with_permissions(data.as_ref(), 4, flags);
         let error = drawn_font(settings_1(), font).finish().unwrap_err();

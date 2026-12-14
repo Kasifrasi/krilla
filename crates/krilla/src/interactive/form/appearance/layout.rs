@@ -32,9 +32,18 @@ pub(super) struct Layout<'f> {
 }
 
 impl<'f> Layout<'f> {
-    pub fn new(primary: &'f Font, fallback: &'f [Font], content: &Content<'_>) -> Self {
+    pub fn new(
+        primary: &'f Font,
+        fallback: &'f [Font],
+        content: &Content<'_>,
+        version: crate::configure::PdfVersion,
+    ) -> Self {
         let fonts = std::iter::once(primary)
-            .chain(fallback.iter().filter(|font| can_draw_fallback(font)))
+            .chain(
+                fallback
+                    .iter()
+                    .filter(|font| can_draw_fallback(font, version)),
+            )
             .map(|font| (font, font.font_ref().charmap()))
             .collect();
         let mut layout = Self {

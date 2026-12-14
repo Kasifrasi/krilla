@@ -11,7 +11,16 @@ fn arabic() -> Font {
 }
 
 fn document(value: &str, display: &str, fallbacks: Vec<Font>) -> Document {
-    let mut doc = Document::new_with(settings_1());
+    document_with(settings_1(), value, display, fallbacks)
+}
+
+fn document_with(
+    settings: krilla::SerializeSettings,
+    value: &str,
+    display: &str,
+    fallbacks: Vec<Font>,
+) -> Document {
+    let mut doc = Document::new_with(settings);
     let style =
         TextFieldStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), FontSize::Auto).unwrap();
     let mut page = doc.start_page();
@@ -71,13 +80,21 @@ fn fallback_applies_only_to_the_initial_drawing() {
 }
 
 #[test]
-fn skip_cff_fallback_that_forbids_subsetting() {
-    let restricted = super::embedded_font::with_permissions(NOTO_SANS_CJK.as_ref(), 4, 0x108);
-    let usable = Font::new(NOTO_SANS_CJK.clone(), 0).unwrap();
-    let pdf = document("EUR", "中文", vec![restricted, usable])
-        .finish()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&pdf).contains("NotoSansCJK"));
+fn full_cff_fallback_depends_on_output_version() {
+    let data = crate::LIBERTINUS_SERIF.as_ref();
+    let full = super::embedded_font::with_permissions(data, 4, 0x108);
+    let usable = Font::new(crate::LIBERTINUS_SERIF.clone(), 0).unwrap();
+    // Noto Sans lacks the arrow. PDF 1.4 must skip the first candidate,
+    // PDF 1.7 can embed that candidate as a complete OpenType program.
+    for (settings, complete) in [(crate::settings_17(), false), (settings_1(), true)] {
+        let pdf = document_with(settings, "EUR", "→", vec![full.clone(), usable.clone()])
+            .finish()
+            .unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("LibertinusSerif"));
+        assert_eq!(text.contains("/Subtype /OpenType"), complete);
+        assert_eq!(text.contains("/Subtype /CIDFontType0C"), !complete);
+    }
 }
 
 #[test]
