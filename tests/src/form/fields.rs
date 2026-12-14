@@ -1,0 +1,112 @@
+use super::*;
+use krilla::action::JavaScriptAction;
+use krilla::error::KrillaError;
+use krilla::form::Node;
+
+fn finish(mut fields: Vec<Node>, ordered: bool) -> krilla::error::KrillaResult<Vec<u8>> {
+    let mut doc = Document::new_with(crate::settings_1());
+    doc.start_page().finish();
+    if ordered {
+        let action = JavaScriptAction::new("event.value = 1;").unwrap();
+        fields.push(
+            FormField::text("result".into())
+                .with_action_calculate(Some(action))
+                .into(),
+        );
+        doc.set_calculation_order(vec!["result".into()]);
+    }
+    doc.set_field_tree(FieldTree { fields });
+    doc.finish()
+}
+
+fn invalid(fields: Vec<Node>, ordered: bool, path: &str) {
+    // Preserve the existing diagnostic for documents with a calculation order.
+    let expected = if ordered {
+        KrillaError::InvalidCalculationOrder(format!("invalid or ambiguous field name {path:?}"))
+    } else {
+        KrillaError::InvalidFieldName(path.into())
+    };
+    assert_eq!(finish(fields, ordered).err(), Some(expected));
+}
+
+#[test]
+fn rejects_duplicate_field_names() {
+    for ordered in [false, true] {
+        let mut group = FieldGroup::new("order".into());
+        group.push(FormField::text("value".into()));
+        group.push(FormField::checkbox("value".into(), false));
+        invalid(vec![group.into()], ordered, "order.value");
+    }
+}
+
+#[test]
+fn rejects_ambiguous_group_paths() {
+    let group = || {
+        let mut group = FieldGroup::new("order".into());
+        group.push(FormField::text("value".into()));
+        Node::from(group)
+    };
+    let leaf = || Node::from(FormField::text("order".into()));
+    for ordered in [false, true] {
+        for fields in [
+            vec![group(), leaf()],
+            vec![leaf(), group()],
+            vec![group(), group()],
+        ] {
+            invalid(fields, ordered, "order");
+        }
+    }
+}
+
+#[test]
+fn rejects_invalid_partial_names_at_finish() {
+    for ordered in [false, true] {
+        for name in ["", "a.b"] {
+            let mut group = FieldGroup::new(name.into());
+            group.push(FormField::text("valid".into()));
+            for node in [
+                Node::from(group),
+                FormField::text(name.into()).into(),
+                FormField::checkbox(name.into(), false).into(),
+                FormField::radio(name.into(), None).into(),
+                FormField::push_button(name.into()).into(),
+                FormField::combobox(name.into()).into(),
+                FormField::listbox(name.into()).into(),
+                FormField::signature(name.into()).into(),
+            ] {
+                invalid(vec![node], ordered, name);
+            }
+        }
+    }
+}
+
+#[test]
+fn permits_matching_partial_names_under_different_parents() {
+    for ordered in [false, true] {
+        let mut fields = Vec::new();
+        for name in ["order", "receipt"] {
+            let mut group = FieldGroup::new(name.into());
+            group.push(FormField::text("value".into()));
+            fields.push(group.into());
+        }
+        finish(fields, ordered).unwrap();
+    }
+}
+
+#[test]
+fn clearing_custom_reset_does_not_restore_an_old_index() {
+    // Switching back to a non-editable combo is legal once the free text
+    // has been cleared. The old indexed reset must not reappear as /DV.
+    let combo = FormField::combobox("currency".into())
+        .with_options(vec![ChoiceOption::new("EUR".into(), None)])
+        .with_value(Some(0))
+        .with_default_value(Some(0))
+        .with_edit(true)
+        .with_custom_default_value(Some("CAD".into()))
+        .with_custom_default_value(None)
+        .with_edit(false);
+    let pdf = finish(vec![combo.into()], false).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/V (EUR)"));
+    assert!(text.contains("/DV null"));
+}

@@ -25,14 +25,15 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 pub enum KrillaError {
     /// A JavaScript stream exceeds the supported byte length.
     ScriptTooLong(usize),
-    /// Invalid widget presentation settings.
+    /// Invalid widget presentation settings or field association.
     InvalidWidget(&'static str),
     /// A choice field has an invalid selection or default selection.
     InvalidChoice(String),
+    /// A field or group has an empty, dotted or duplicate partial name.
+    InvalidFieldName(String),
     /// The calculation order is invalid or incomplete.
     InvalidCalculationOrder(String),
-    /// An automatic text widget could not be drawn.
-    #[cfg(feature = "simple-text")]
+    /// Invalid text field settings or an unusable text appearance.
     InvalidTextAppearance(&'static str),
     /// An error while attempting to embed a font.
     Font(Font, String),
@@ -89,10 +90,12 @@ impl Display for KrillaError {
             KrillaError::InvalidChoice(reason) => {
                 write!(f, "invalid form choice: {reason}")
             }
+            KrillaError::InvalidFieldName(path) => {
+                write!(f, "invalid or ambiguous field name {path:?}")
+            }
             KrillaError::InvalidCalculationOrder(reason) => {
                 write!(f, "invalid form calculation order: {reason}")
             }
-            #[cfg(feature = "simple-text")]
             KrillaError::InvalidTextAppearance(reason) => {
                 write!(f, "invalid text appearance: {reason}")
             }

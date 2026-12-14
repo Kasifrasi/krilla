@@ -1,5 +1,6 @@
 mod actions;
 mod embedded_font;
+mod fields;
 mod styles;
 
 use krilla::action::{
@@ -424,7 +425,7 @@ fn forms_button_actions(d: &mut Document) {
             .into(),
     ));
 
-    let mut submit_button_3 = FormField::push_button("submit2".to_string());
+    let mut submit_button_3 = FormField::push_button("submit3".to_string());
     let mut submit_button_3_widget = submit_button_3.new_widget(
         Rect::from_xywh(70.0, 20.0, 10.0, 10.0).unwrap(),
         button_appearance.clone(),
@@ -1260,5 +1261,65 @@ fn invalid_comb_and_password_values() {
             matches!(doc.finish(), Err(KrillaError::InvalidTextAppearance(_))),
             "{case}"
         );
+    }
+}
+
+#[test]
+fn text_limits_without_automatic_appearances() {
+    use krilla::error::KrillaError;
+    for manual in [false, true] {
+        for case in [
+            "negative",
+            "missing",
+            "multiline",
+            "password",
+            "pdf14",
+            "zero",
+            "valid",
+        ] {
+            let mut doc = if case == "pdf14" {
+                Document::new_with(crate::settings_17())
+            } else {
+                Document::new()
+            };
+            let mut field = FormField::text("code".into());
+            let mut page = doc.start_page();
+            if manual {
+                let rect = wh_to_rect(100.0, 24.0);
+                let mut surface = page.surface();
+                let mut builder = surface.stream_builder();
+                let mut content = builder.surface_with_bbox(rect);
+                content.start_variable_text();
+                content.end_variable_text();
+                content.finish();
+                let widget = field.new_widget(rect, builder.finish());
+                surface.finish();
+                page.add_widget_annotation(&mut field, widget.into());
+            }
+            page.finish();
+            field.set_comb(!matches!(case, "negative" | "zero"));
+            field.set_multiline(case == "multiline");
+            field.set_password(case == "password");
+            field.set_max_length(match case {
+                "negative" => Some(-1),
+                "missing" => None,
+                "zero" => Some(0),
+                _ => Some(4),
+            });
+            let mut group = FieldGroup::new("group".into());
+            group.push(field);
+            let mut tree = FieldTree::new();
+            tree.push(group);
+            doc.set_field_tree(tree);
+            let result = doc.finish();
+            if matches!(case, "zero" | "valid") {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(result, Err(KrillaError::InvalidTextAppearance(_))),
+                    "{case}, manual={manual}"
+                );
+            }
+        }
     }
 }
