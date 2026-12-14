@@ -186,3 +186,72 @@ fn signature_hint_depends_on_fields_even_without_widgets() {
         assert_eq!(text.matches("/FT /Sig").count(), count);
     }
 }
+
+#[test]
+fn visible_empty_signature_with_lock() {
+    use krilla::form::appearance::TextWidgetStyle;
+    let mut doc = Document::new_with(crate::settings_26());
+    doc.set_metadata(crate::metadata_2());
+    let mut page = doc.start_page();
+    let mut field = signature().with_alt_name(Some("Approval".into()));
+    let widget = field.new_widget_auto(
+        Rect::from_xywh(50., 50., 200., 36.).unwrap(),
+        "Sign here".into(),
+        TextWidgetStyle::new(Font::new(crate::NOTO_SANS.clone(), 0).unwrap(), 0.),
+    );
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    let pdf = doc.finish().unwrap();
+    let data = unsigned(&pdf);
+    assert!(data.contains("/AP "));
+    // The automatic placeholder paints a plain background and one text run.
+    // Custom captions and arbitrary caller-supplied streams are opaque.
+    let normal = data
+        .split_once("/AP <<")
+        .unwrap()
+        .1
+        .split_once("/N ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let artwork = data
+        .split_once(&format!("\n{normal} 0 obj\n"))
+        .unwrap()
+        .1
+        .split_once("stream\n")
+        .unwrap()
+        .1
+        .split_once("endstream")
+        .unwrap()
+        .0;
+    let paint = artwork
+        .split_whitespace()
+        .filter(|op| {
+            matches!(
+                *op,
+                "Tj" | "TJ"
+                    | "'"
+                    | "\""
+                    | "Do"
+                    | "BI"
+                    | "sh"
+                    | "f"
+                    | "f*"
+                    | "F"
+                    | "S"
+                    | "s"
+                    | "B"
+                    | "B*"
+                    | "b"
+                    | "b*"
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(artwork.contains("0 0 m\n200 0 l\n200 36 l\n0 36 l\nh\nf\n"));
+    assert!(matches!(paint.as_slice(), ["f", "Tj" | "TJ"]), "{artwork}");
+}

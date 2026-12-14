@@ -39,6 +39,7 @@ impl WidgetHighlight {
 
 #[derive(Default)]
 pub(super) struct WidgetOptions {
+    pub(super) icons: Option<Box<ButtonIcons>>,
     pub(super) highlight: WidgetHighlight,
     no_zoom: bool,
     no_rotate: bool,
@@ -50,6 +51,7 @@ pub(super) struct WidgetOptions {
 
 #[derive(Default)]
 pub(super) struct Captions {
+    pub(super) icons: Option<Box<icons::RegisteredIcons>>,
     pub(super) normal: Option<String>,
     pub(super) rollover: Option<String>,
     pub(super) alternate: Option<String>,

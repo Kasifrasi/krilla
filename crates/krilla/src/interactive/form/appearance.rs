@@ -18,6 +18,7 @@ pub(crate) enum Automatic {
     Inherit,
     Toggle(ToggleSymbol),
     Button(Box<TextWidgetStyle>),
+    Signature(String, Box<TextWidgetStyle>),
 }
 
 use std::collections::HashMap;
@@ -135,6 +136,21 @@ impl FormField<super::kind::PushButton> {
         let mut widget = self.new_widget(rect, Stream::empty());
         widget.auto_style = Some(Automatic::Button(Box::new(style)));
         widget.with_normal_caption(caption)
+    }
+}
+
+impl FormField<super::kind::Signature> {
+    /// Draw a centered placeholder on an unsigned signature widget.
+    /// The label is static artwork. The field has no signature value.
+    pub fn new_widget_auto(
+        &self,
+        rect: Rect,
+        label: String,
+        style: TextWidgetStyle,
+    ) -> WidgetAnnotation<SimpleAppearanceStream> {
+        let mut widget = self.new_widget(rect, Stream::empty());
+        widget.auto_style = Some(Automatic::Signature(label, Box::new(style)));
+        widget
     }
 }
 
@@ -450,7 +466,7 @@ fn index_fields<'a>(nodes: &'a [Node], fields: &mut HashMap<Ref, &'a FieldKind>)
                     FieldKind::ComboBox(f) => f.identifier,
                     FieldKind::Checkbox(f) => f.identifier,
                     FieldKind::Radio(f) => f.identifier,
-                    _ => None,
+                    FieldKind::Signature(f) => f.identifier,
                 };
                 if let Some(id) = id {
                     fields.insert(id, field);
@@ -500,10 +516,29 @@ pub(crate) fn prepare_widgets(
             let frame = Frame::new(widget.rect(), widget.style())?;
             match (widget, style, field) {
                 (
+                    WidgetAnnotationKind::Simple(w),
+                    Automatic::Signature(label, style),
+                    FieldKind::Signature(_),
+                ) => {
+                    w.set_normal_stream(style.draw(
+                        Content::Caption(&label),
+                        TextAlignment::Center,
+                        false,
+                        frame,
+                        sc,
+                        chunks,
+                    )?);
+                }
+                (
                     WidgetAnnotationKind::Named(w),
                     Automatic::Button(style),
                     FieldKind::PushButton(_),
                 ) => {
+                    if w.has_icons() {
+                        return Err(crate::error::KrillaError::InvalidWidget(
+                            "button icons require a manual appearance",
+                        ));
+                    }
                     w.set_normal_stream(style.draw(
                         Content::Caption(w.normal_caption().unwrap_or_default()),
                         TextAlignment::Center,
