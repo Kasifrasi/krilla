@@ -292,3 +292,38 @@ fn reject_invalid_choice_settings() {
         assert!(matches!(doc.finish(), Err(KrillaError::InvalidChoice(_))));
     }
 }
+
+#[test]
+fn vector_marks_keep_button_values_and_need_no_font() {
+    use krilla::form::appearance::ToggleSymbol::*;
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    let mut tree = FieldTree::new();
+    let mut group = FormField::radio("response".into(), Some("2".into()));
+    for (i, symbol) in [Check, Circle, Square, Cross, Diamond]
+        .into_iter()
+        .enumerate()
+    {
+        let x = 10. + 40. * i as f32;
+        let mut field = FormField::checkbox(format!("test{i}"), true);
+        let widget =
+            field.new_widget_with_symbol(Rect::from_xywh(x, 10., 27., 27.).unwrap(), symbol);
+        page.add_widget_annotation(&mut field, widget.into());
+        tree.push(field);
+        let widget = group.new_widget_with_symbol(
+            Rect::from_xywh(x, 50., 27., 27.).unwrap(),
+            i.to_string(),
+            symbol,
+        );
+        page.add_widget_annotation(&mut group, widget.into());
+    }
+    page.finish();
+    tree.push(group);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/AS /Yes").count(), 5);
+    assert_eq!(text.matches("/AS /Off").count(), 4);
+    assert!(text.contains("/AS /2") && !text.contains("/FontFile"));
+    assert_eq!(text.matches("/N <<").count(), 10);
+}
