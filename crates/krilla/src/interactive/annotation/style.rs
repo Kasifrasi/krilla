@@ -142,23 +142,26 @@ impl WidgetStyle {
     pub(super) fn write(
         self,
         annotation: &mut pdf_writer::writers::Annotation<'_>,
-        sc: &mut SerializeContext,
-        location: Option<Location>,
+        captions: Option<&options::Captions>,
     ) {
-        if self.visibility != Visibility::Visible {
-            sc.register_validation_error(ValidationError::WidgetNotVisibleAndPrintable(location));
-        }
-        let mut flags = match self.visibility {
-            Visibility::Visible => AnnotationFlags::PRINT,
-            Visibility::ScreenOnly => AnnotationFlags::empty(),
-            Visibility::PrintOnly => AnnotationFlags::PRINT | AnnotationFlags::NO_VIEW,
-            Visibility::Hidden => AnnotationFlags::HIDDEN,
-        };
-        flags.set(AnnotationFlags::LOCKED, self.locked);
-        annotation.flags(flags);
         let border = self.visible_border();
-        if self.rotation != WidgetRotation::None || self.background.is_some() || border.is_some() {
+        if self.rotation != WidgetRotation::None
+            || self.background.is_some()
+            || border.is_some()
+            || captions.is_some()
+        {
             let mut mk = annotation.appearance_characteristics();
+            if let Some(captions) = captions {
+                if let Some(text) = &captions.normal {
+                    mk.normal_caption(TextStr(text));
+                }
+                if let Some(text) = &captions.rollover {
+                    mk.rollover_caption(TextStr(text));
+                }
+                if let Some(text) = &captions.alternate {
+                    mk.alternate_caption(TextStr(text));
+                }
+            }
             match self.rotation {
                 WidgetRotation::None => {}
                 WidgetRotation::Deg90 => {

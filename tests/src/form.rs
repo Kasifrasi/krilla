@@ -13,6 +13,7 @@ mod sequences;
 mod styles;
 mod targets;
 mod values;
+mod widget_options;
 
 use krilla::action::{
     ActionFieldFilter, HttpMethod, ResetFormAction, SubmissionFormat, SubmitFormAction,
