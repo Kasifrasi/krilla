@@ -33,6 +33,7 @@ pub(crate) enum OperandKind {
     #[default]
     Any,
     Terminal,
+    Choice,
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]

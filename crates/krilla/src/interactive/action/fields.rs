@@ -11,6 +11,8 @@ impl OperandKind {
             (Self::Any, _) => Ok(()),
             (_, FieldTarget::Group) => Err(Invalid("expected a terminal field")),
             (Self::Terminal, _) => Ok(()),
+            (Self::Choice, FieldTarget::Choice { .. }) => Ok(()),
+            _ => Err(Invalid("expected a list or combo box")),
         }
     }
 }

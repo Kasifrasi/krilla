@@ -28,6 +28,7 @@ mod choices;
 mod defaults;
 pub(crate) mod format;
 mod preflight;
+mod selection;
 mod text_stream;
 
 use std::{
