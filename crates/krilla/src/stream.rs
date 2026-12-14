@@ -48,19 +48,29 @@ use crate::SerializeSettings;
 
 // Each SerializeContext owns a distinct settings allocation. Keep only a weak
 // reference so a surviving stream cannot mistake a later document for its owner.
-// Ownership is validation metadata and must not affect content-based caching.
-#[derive(Clone, Debug, Default)]
-struct StreamOwner(Option<Weak<SerializeSettings>>);
+// Validation metadata must not affect content-based caching or expose field values in Debug.
+#[derive(Clone, Default)]
+struct StreamMetadata {
+    owner: Option<Weak<SerializeSettings>>,
+    #[cfg(feature = "simple-text")]
+    value: Option<Arc<str>>,
+}
 
-impl PartialEq for StreamOwner {
+impl std::fmt::Debug for StreamMetadata {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamMetadata").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for StreamMetadata {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-impl Eq for StreamOwner {}
+impl Eq for StreamMetadata {}
 
-impl std::hash::Hash for StreamOwner {
+impl std::hash::Hash for StreamMetadata {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
@@ -71,7 +81,7 @@ impl std::hash::Hash for StreamOwner {
 // we might need to clone a pattern (including its stream)
 #[derive(Debug, Hash, Eq, PartialEq, Clone)]
 pub struct Stream {
-    owner: StreamOwner,
+    metadata: StreamMetadata,
     pub(crate) content: Vec<u8>,
     pub(crate) bbox: Rect,
     // Important: Each object that uses a stream must ensure to pass on the validation
@@ -95,7 +105,7 @@ impl Stream {
         text_without_variable_section: bool,
     ) -> Self {
         Self {
-            owner: StreamOwner::default(),
+            metadata: StreamMetadata::default(),
             content,
             bbox,
             validation_errors,
@@ -106,20 +116,30 @@ impl Stream {
         }
     }
 
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_checked_text(&mut self, text: String) {
+        self.metadata.value = Some(text.into());
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn checked_text(&self) -> Option<&str> {
+        self.metadata.value.as_deref()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.content.is_empty()
     }
 
     pub(crate) fn can_use_in(&self, settings: &SerializeSettings) -> bool {
-        self.owner
-            .0
+        self.metadata
+            .owner
             .as_ref()
             .is_none_or(|owner| std::ptr::eq(owner.as_ptr(), settings))
     }
 
     pub(crate) fn empty() -> Self {
         Self {
-            owner: StreamOwner::default(),
+            metadata: StreamMetadata::default(),
             content: vec![],
             bbox: Rect::from_xywh(0.0, 0.0, 0.0, 0.0).unwrap(),
             validation_errors: vec![],
@@ -190,7 +210,7 @@ impl<'a> StreamBuilder<'a> {
     /// Turn the stream builder into a stream.
     pub fn finish(mut self) -> Stream {
         if self.stream.resource_dictionary != ResourceDictionary::default() {
-            self.stream.owner = StreamOwner(Some(Arc::downgrade(&self.sc.serialize_settings())));
+            self.stream.metadata.owner = Some(Arc::downgrade(&self.sc.serialize_settings()));
         }
         self.stream
     }

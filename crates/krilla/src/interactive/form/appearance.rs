@@ -6,6 +6,7 @@ mod layout;
 mod overflow;
 mod style;
 mod toggle;
+mod values;
 
 use std::collections::HashMap;
 
@@ -31,6 +32,7 @@ use crate::text::{Font, Glyph};
 
 pub use style::{FontSize, TextFieldStyle};
 pub use toggle::ToggleSymbol;
+pub(crate) use values::ValueTrace;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
@@ -210,6 +212,12 @@ impl TextWidgetStyle {
             fill,
             inset,
         } = self;
+        if sc.global_objects.forms.strict_values
+            && !button
+            && (fill.opacity.get() == 0. || fill.paint.is_empty_gradient())
+        {
+            return Err(InvalidTextAppearance("invisible field value"));
+        }
         let bbox = frame.local;
         let (w, h) = (bbox.width(), bbox.height());
         if !font_size.is_finite() || font_size < 0.0 || !inset.is_finite() || inset < 0.0 {
@@ -315,7 +323,7 @@ impl TextWidgetStyle {
             if line.is_empty() {
                 continue;
             }
-            if sc.global_objects.forms.strict_appearances
+            if (sc.global_objects.forms.strict_appearances || sc.global_objects.forms.strict_values)
                 && line
                     .iter()
                     .flat_map(|run| &run.glyphs)
@@ -549,9 +557,10 @@ pub(crate) fn prepare_widgets(
                 WidgetAnnotationKind::DualState(w) => (w.parent, w.auto_style.take()),
                 WidgetAnnotationKind::Named(w) => (w.parent, w.auto_style.take()),
             };
-            let Some(style) = style else {
+            let strict = sc.global_objects.forms.strict_values;
+            if style.is_none() && !strict {
                 continue;
-            };
+            }
             let index = fields.get_or_insert_with(|| {
                 let mut index = HashMap::new();
                 if let Some(tree) = tree {
@@ -562,6 +571,12 @@ pub(crate) fn prepare_widgets(
             let field = parent
                 .and_then(|id| index.get(&id).copied())
                 .ok_or(InvalidTextAppearance("missing field in field tree"))?;
+            if strict {
+                values::check_value(widget, field, style.is_some())?;
+            }
+            let Some(style) = style else {
+                continue;
+            };
             let inherit = matches!(style, Automatic::Inherit);
             let style = match style {
                 Automatic::Inherit => style::inherit(field)?,
@@ -634,10 +649,7 @@ pub(crate) fn prepare_widgets(
                 ) => {
                     let frame = Frame::new(rect, w)?;
                     let combo = &field.kind;
-                    let text = combo
-                        .custom_value
-                        .as_deref()
-                        .unwrap_or_else(|| combo.value.map_or("", |i| combo.options[i].label()));
+                    let text = combo.visible_value();
                     w.set_normal_stream(style.draw(
                         Content::Text(text, false),
                         combo.variable_text.text_alignment,

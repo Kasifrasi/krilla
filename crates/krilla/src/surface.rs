@@ -280,6 +280,10 @@ impl<'a> Surface<'a> {
     pub fn start_variable_text(&mut self) {
         self.bd.get_mut().active_variable_text = true;
         self.bd.get_mut().start_marked_content(Name(b"Tx"));
+        #[cfg(feature = "simple-text")]
+        if self.sc.global_objects.forms.strict_values && self.push_instructions.is_empty() {
+            self.bd.root_builder.start_value_trace();
+        }
     }
 
     /// End the current variable text marked section.
@@ -461,7 +465,23 @@ impl<'a> Surface<'a> {
     ) {
         let glyphs = naive_shape(text, font.clone(), direction);
 
+        let trace = self.bd.root_builder.take_value_trace().filter(|_| {
+            self.bd.root_builder.active_variable_text
+                && self.push_instructions.is_empty()
+                && !outlined
+                && self.stroke.is_none()
+                && self.fill.as_ref().is_none_or(|f| {
+                    f.opacity.get() == 1. && matches!(f.paint.0, InnerPaint::Color(_))
+                })
+        });
+        let trace = trace.and_then(|mut t| {
+            t.record(start, &font, font_size, text, &glyphs)
+                .then_some(t)
+        });
         self.draw_glyphs(start, &glyphs, font, text, font_size, outlined);
+        if let Some(trace) = trace {
+            self.bd.root_builder.resume_value_trace(trace);
+        }
     }
 
     /// Set the location that should be assumed for subsequent operations.

@@ -358,3 +358,181 @@ fn text_fit_checks_each_placement_after_layout() {
         ));
     }
 }
+
+fn value_stream(surface: &mut Surface<'_>, text: &str, kind: &str) -> Stream {
+    let font = Font::new(crate::NOTO_SANS.clone(), 0).unwrap();
+    let mut builder = surface.stream_builder();
+    let rect = wh_to_rect(100., 24.);
+    let mut s = builder.surface_with_bbox(rect);
+    // Custom artwork precedes the replaceable field value.
+    s.set_fill(Some(blue_fill(1.)));
+    s.draw_path(&rect_to_path(0., 0., 100., 24.));
+    s.set_fill(None);
+    s.start_variable_text();
+    if !text.is_empty() {
+        let x = if kind == "clipped" { 99. } else { 3. };
+        s.draw_text(
+            Point::from_xy(x, 15.),
+            font.clone(),
+            10.,
+            text,
+            kind == "outline",
+            TextDirection::Auto,
+        );
+    }
+    if kind == "extra" {
+        s.draw_text(
+            Point::from_xy(18., 15.),
+            font,
+            10.,
+            "!",
+            false,
+            TextDirection::Auto,
+        );
+    }
+    s.end_variable_text();
+    if kind == "overpaint" {
+        s.set_fill(Some(red_fill(1.)));
+        s.draw_path(&rect_to_path(0., 0., 100., 24.));
+    }
+    s.finish();
+    builder.finish()
+}
+
+#[test]
+fn checked_appearances_use_the_final_text_and_reject_unverifiable_drawings() {
+    use krilla::form::WidgetLayout;
+    let export = |strict, layout, value: &str, drawn: &str, kind: &str| {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_strict_form_values(strict);
+        doc.set_widget_layout(layout);
+        let mut page = doc.start_page();
+        let mut field = FormField::text("answer".into()).with_value(Some("old".into()));
+        let ap = value_stream(&mut page.surface(), drawn, kind);
+        let widget = field.new_widget(wh_to_rect(100., 24.), ap);
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        field.set_value(Some(value.into()));
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        doc.finish()
+    };
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        export(true, layout, "final", "final", "plain").unwrap();
+        export(true, layout, "", "", "plain").unwrap();
+        export(false, layout, "final", "old", "plain").unwrap();
+        for drawn in ["old", ""] {
+            assert!(matches!(
+                export(true, layout, "final", drawn, "plain"),
+                Err(InvalidTextAppearance("appearance differs from field value"))
+            ));
+        }
+        for kind in ["extra", "overpaint", "clipped", "outline"] {
+            assert!(
+                matches!(
+                    export(true, layout, "final", "final", kind),
+                    Err(InvalidTextAppearance(
+                        "cannot verify manual field appearance"
+                    ))
+                ),
+                "{kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn checked_appearances_use_visible_choice_labels_after_sorting() {
+    use krilla::form::kind::ChoiceOption;
+    for (custom, drawn, ok) in [
+        (None, "Zulu", true),
+        (None, "Z", false),
+        (Some("Other"), "Other", true),
+        (Some("Other"), "Zulu", false),
+    ] {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_strict_form_values(true);
+        let mut field = FormField::combobox("choice".into())
+            .with_edit(true)
+            .with_options(vec![
+                ChoiceOption::new("Z".into(), Some("Zulu".into())),
+                ChoiceOption::new("A".into(), None),
+            ])
+            .with_value(Some(0))
+            .with_sorted(true);
+        if let Some(value) = custom {
+            field.set_custom_value(Some(value.into()));
+        }
+        let mut page = doc.start_page();
+        let ap = value_stream(&mut page.surface(), drawn, "plain");
+        let widget = field.new_widget(wh_to_rect(100., 24.), ap);
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        let result = doc.finish();
+        if ok {
+            result.unwrap();
+        } else {
+            assert!(matches!(
+                result,
+                Err(InvalidTextAppearance("appearance differs from field value"))
+            ));
+        }
+    }
+}
+
+#[test]
+fn checked_appearances_check_each_placement_and_display_override() {
+    let export = |second: &str, display: &str, transparent: bool| {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_strict_form_values(true);
+        let style = TextFieldStyle::new(
+            Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+            FontSize::Fixed(10.),
+        )
+        .unwrap();
+        let mut field = FormField::text("answer".into())
+            .with_value(Some("42".into()))
+            .with_text_style(&style);
+        field.set_display_value(Some(display.into()));
+        let rect = wh_to_rect(100., 24.);
+        let mut page = doc.start_page();
+        let widget = if transparent {
+            let font = Font::new(crate::NOTO_SANS.clone(), 0).unwrap();
+            let mut drawing = krilla::form::appearance::TextWidgetStyle::new(font, 10.);
+            drawing.fill = blue_fill(0.);
+            field.new_widget_auto(rect, drawing)
+        } else {
+            field.new_widget_styled(rect)
+        };
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut page = doc.start_page();
+        let ap = value_stream(&mut page.surface(), second, "plain");
+        let widget = field.new_widget(rect, ap);
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        doc.set_field_tree(FieldTree {
+            fields: vec![field.into()],
+        });
+        doc.finish()
+    };
+    export("42", "42", false).unwrap();
+    assert!(matches!(
+        export("42", "42", true),
+        Err(InvalidTextAppearance("invisible field value"))
+    ));
+    assert!(matches!(
+        export("43", "42", false),
+        Err(InvalidTextAppearance("appearance differs from field value"))
+    ));
+    assert!(matches!(
+        export("42", "43", false),
+        Err(InvalidTextAppearance(
+            "display override differs from field value"
+        ))
+    ));
+}

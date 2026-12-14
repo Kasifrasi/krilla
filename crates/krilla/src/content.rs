@@ -58,6 +58,8 @@ pub(crate) struct ContentBuilder {
     pub(crate) active_variable_text: bool,
     has_text: bool,
     has_variable_section: bool,
+    #[cfg(feature = "simple-text")]
+    value_trace: Option<Box<crate::form::appearance::ValueTrace>>,
     // Some editors read the editing color only from inside BT ... ET.
     variable_text_rgb: Option<rgb::Color>,
     pub(crate) xobject_identifier: Option<XObjectTagIdentifier>,
@@ -109,6 +111,8 @@ impl ContentBuilder {
             active_variable_text: false,
             has_text: false,
             has_variable_section: false,
+            #[cfg(feature = "simple-text")]
+            value_trace: None,
             variable_text_rgb: None,
             xobject_identifier: None,
         }
@@ -124,10 +128,14 @@ impl ContentBuilder {
     }
 
     pub(crate) fn finish(self, sc: &mut SerializeContext) -> Stream {
+        #[cfg(feature = "simple-text")]
+        let checked = self
+            .value_trace
+            .filter(|trace| self.has_variable_section && trace.offset == self.content.len());
         let buf = self.content.finish();
         sc.register_limits(buf.limits());
 
-        Stream::new(
+        let stream = Stream::new(
             buf.into_vec(),
             self.bbox
                 .unwrap_or(Rect::from_xywh(0.0, 0.0, 1.0, 1.0).unwrap()),
@@ -136,7 +144,44 @@ impl ContentBuilder {
             self.uses_mask,
             self.xobject_identifier.filter(|xi| xi.mcid > 0),
             self.has_text && !self.has_variable_section,
-        )
+        );
+        #[cfg(feature = "simple-text")]
+        if let Some(trace) = checked {
+            let mut stream = stream;
+            stream.set_checked_text(trace.into_text());
+            return stream;
+        }
+        stream
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn start_value_trace(&mut self) {
+        use crate::form::appearance::ValueTrace;
+        // Only a stream with a fixed, top-down bounding box can prove fit.
+        if self.has_variable_section || self.has_text || self.bbox_important {
+            return;
+        }
+        if let Some(b) = self.bbox {
+            if self.root_transform == Transform::from_row(1., 0., 0., -1., 0., b.height()) {
+                self.value_trace = Some(Box::new(ValueTrace::new(self.content.len(), b)));
+            }
+        }
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn take_value_trace(&mut self) -> Option<Box<crate::form::appearance::ValueTrace>> {
+        self.value_trace
+            .take()
+            .filter(|v| v.offset == self.content.len())
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn resume_value_trace(
+        &mut self,
+        mut trace: Box<crate::form::appearance::ValueTrace>,
+    ) {
+        trace.offset = self.content.len();
+        self.value_trace = Some(trace);
     }
 
     #[cfg(feature = "simple-text")]
@@ -171,7 +216,13 @@ impl ContentBuilder {
     }
 
     pub(crate) fn end_variable_text(&mut self) {
+        #[cfg(feature = "simple-text")]
+        let trace = self.take_value_trace();
         self.end_marked_content();
+        #[cfg(feature = "simple-text")]
+        if let Some(trace) = trace {
+            self.resume_value_trace(trace);
+        }
         self.has_variable_section |= self.active_variable_text;
         self.active_variable_text = false;
         self.variable_text_rgb = None;

@@ -286,10 +286,35 @@ impl Document {
     /// This can conservatively reject outlines whose boxes intersect even
     /// when their painted shapes do not. Overlap within one shaped line is
     /// allowed for joining and combining marks. Future edits and custom
-    /// streams are outside this check.
+    /// streams are outside this check. See [Self::set_strict_form_values].
     #[cfg(feature = "simple-text")]
     pub fn set_strict_form_text_fit(&mut self, strict: bool) {
         self.serializer_context.global_objects.forms.strict_text_fit = strict;
+    }
+
+    /// Require normal widget appearances to agree with the final field value.
+    ///
+    /// Enable before drawing custom widgets. The default is off. At export
+    /// Krilla checks each placement after inheritance and option sorting.
+    /// Text display overrides must equal the resolved text. Combo boxes use
+    /// the option label or the custom input. Use automatically drawn widgets
+    /// for list boxes, comb fields, checkboxes and radio buttons.
+    ///
+    /// A custom text or combo appearance may draw a background first. Use
+    /// [StreamBuilder::surface_with_bbox](crate::stream::StreamBuilder::surface_with_bbox)
+    /// and finish with one [variable section](crate::surface::Surface::start_variable_text)
+    /// containing one untransformed, opaque, filled
+    /// [draw_text](crate::surface::Surface::draw_text) call (or no text for
+    /// an empty value). Krilla checks its source text and glyph bounds.
+    /// Unverifiable drawings and text painted over later are rejected.
+    ///
+    /// This checks the initial value and its drawing commands. It cannot
+    /// interpret pictures, verify contrast or predict changes by a viewer.
+    /// Pushbuttons and unsigned signatures have no displayed field value.
+    /// For automatic layout also enable [Self::set_strict_form_text_fit].
+    #[cfg(feature = "simple-text")]
+    pub fn set_strict_form_values(&mut self, strict: bool) {
+        self.serializer_context.global_objects.forms.strict_values = strict;
     }
 
     /// Enable additional checks for interactive form appearances at export.
