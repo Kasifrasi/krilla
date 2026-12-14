@@ -1,0 +1,111 @@
+S001	direct	sig-type,pdf:sig-live-type	Acrobat creates a native signature field.	The JS type is signature and the saved field type is /Sig.
+S002	partial	sig-empty,pdf:sig-live-empty	Unsigned control only. No populated signature is produced.	An empty signature omits /V. For a signed copy inspect /V as a signature dictionary.
+S003	manual	-	The signing lifecycle requires a signer.	Compare /V and the normal appearance across the signed revision with the blank original.
+S004	manual	-	Export of a populated signature was not exercised.	Inspect T, V and AP in a permitted signature export and distinguish optional data.
+S005	direct	sig-split,pdf:sig-child,pdf:sig-live-count	Both layouts are exercised. Acrobat creates the second field on page two.	The split child points to its parent. The live field resolves to exactly one widget.
+S006	direct	sig-page,sig-bounds,pdf:sig-live-position,pdf:sig-live-page	Page and coordinate mapping across the Acrobat and PDF conventions.	The live field is on zero-based page 1. Its PDF rectangle is [30 672 150 690].
+S007	direct	sig-zero,pdf:sig-zero-rect	The input has a zero-area signature rectangle.	The two extents are zero and the stored Rect retains four zeros.
+S008	editorial	-	A change in processor terminology has no distinct rendering assertion.	Compare the two notes beside the zero-area rule and retain S007 for the geometry.
+S009	partial	sig-hidden,sig-noview,pdf:sig-flags	Acrobat reports hidden and no-view states separately. Pixel output is untested.	Hidden yields display.hidden and NoView plus Print yields display.noView.
+S010	partial	pdf:sig-live-count,pdf:sig-live-page	Positive single placement only. No invalid document is signed.	Expect one annotation on page two. The Krilla boundary test rejects a second placement in 2.0.
+S011	partial	pdf:sig-appearance,sig-split	The saved normal stream of a supplied split widget is checked without rendering.	The preserved Form stream paints the exact supplied 120 by 18 rectangle.
+S012	manual	-	Creation of a signed appearance needs an external signer.	Compare the pre-signing and post-signing AP streams for a visible field.
+S013	manual	-	Signature validation needs an independently signed fixture.	Check that trust status is obtained from signed data without relying on visual marks.
+S014	manual	-	The test leaves the signature unsigned.	Inspect a generated signed AP for any assertion of verification status.
+S015	direct	sig-all,pdf:sig-lock-indirect	The lock exists in the source and is rechecked after Acrobat save.	Each of the three field locks must use an indirect reference.
+S016	direct	pdf:sig-seed-indirect	Seed object identity is checked on disk.	The Required field must retain an indirect SV reference.
+S017	direct	sig-target,sig-include-names,pdf:sig-lock-fields	Field references are checked against actual form targets.	The first Include name resolves to TargetA and both names retain their order.
+S018	manual	-	Enforcement across signed revisions cannot be inferred from lock metadata.	Validate signed revisions with a changed locked value and an unchanged control.
+S019	direct	pdf:sig-lock-type	All three optional lock type markers are supplied.	Verify the preserved /SigFieldLock name on every tested lock.
+S020	partial	sig-all,pdf:sig-lock-action,pdf:sig-lock-fields	Checks All without a field list. Actual locking remains untested.	The All action omits specific targets. Verify lock enforcement separately after signing.
+S021	partial	sig-include,sig-include-names,pdf:sig-lock-action	Checks Include syntax and readback without activating the lock.	The action and both selected names survive. A signed control should lock only those targets.
+S022	partial	sig-exclude,sig-exclude-names,pdf:sig-lock-action	Checks Exclude readback. No edits to signed data are made.	The action excludes TargetB. Confirm signed behavior with changes to A and B separately.
+S023	direct	sig-include-names,sig-exclude-names,pdf:sig-lock-fields	Acrobat and pypdf independently resolve the lock target arrays.	Include retains TargetA and TargetB. Exclude retains only TargetB.
+S024	direct	pdf:sig-lock-permissions,pdf:sig-mdp	Lock/P is intentionally separate from SV/MDP/P.	The three locks carry 1, 2 and 3 only in 2.0. Seed MDP values are checked independently.
+S025	partial	pdf:sig-lock-omit	Omission survives the save. Signature validation remains out of scope.	No P is introduced in PlainLock. Check verifier treatment on an independently signed specimen.
+S026	partial	pdf:sig-lock-permissions	Only the P=1 encoding is tested.	The first 2.0 lock requests 1. A separate validator must reject ordinary post-signing changes.
+S027	partial	pdf:sig-lock-permissions	Only the P=2 encoding is tested.	The second 2.0 lock requests 2. Test field edits, template use and signing on authorized specimens.
+S028	partial	pdf:sig-lock-permissions	Only the P=3 encoding is tested.	The third 2.0 lock requests 3. Check validator acceptance of permitted annotation changes.
+S029	manual	-	No signed revision is created.	Validate an authorized signed control and a revision that violates its permission mask.
+S030	manual	-	The unsigned file has no document security store or timestamp revision.	Compare DSS-only and document-timestamp-only updates to ordinary content changes at each level.
+S031	manual	-	There is no certification workflow in this test.	Verify the effective initial permission in a document without an author signature.
+S032	manual	-	Sequential certification enforcement requires several signed revisions.	Compare changes that tighten the initial limit with one requesting a less restrictive level.
+S033	partial	sig-mask,sig-default-mask	Required and advisory masks are visible. Enforcement is untested.	The required mask reads 127, while the advisory default is zero.
+S034	partial	pdf:sig-advisory-absence	The saved advisory seed lacks four optional properties.	Confirm Ff, MDP, DigestMethod and AddRevInfo remain absent. Check signer defaults separately.
+S035	direct	sig-private-neighbor,pdf:sig-private	Two independent private namespaces share an unsigned SV. Acrobat reads an adjacent standard entry.	Verify that the First and Second handler modes both survive and the Control reason remains readable.
+S036	partial	sig-private-neighbor,pdf:sig-private	Acrobat parses the public property beside private data. No vendor handler is invoked.	The standard reason remains Control. Separately compare private handler output with and without foreign options.
+S037	direct	pdf:sig-seed-type	The seed includes an explicit optional type marker.	The saved dictionary Type is /SV.
+S038	partial	sig-mask,sig-default-mask,pdf:sig-advisory-absence	The first seven bits are exercised together. Individual signer enforcement is untested.	The combined mask is 127 and the omitted Ff case has no mandatory bits.
+S039	direct	sig-doc-mask,pdf:sig-lock-names	LockDocument preference is required only in the 2.0 input.	Check bit 8 using mask 128 in 2.0 and zero for the earlier control.
+S040	direct	sig-art-mask,sig-art-name	An explicitly named appearance is required only in the 2.0 input.	The required bit has mask 256. The 1.7 input omits the preference.
+S041	direct	sig-handler,sig-mask	Handler name and bit 1 are read together.	The handler name is Adobe.PPKLite and bit 1 is set.
+S042	manual	-	A successful getter does not exercise handler selection.	Verify refusal when the specified mandatory handler is unavailable.
+S043	manual	-	The advisory handler is present but no signer selection occurs.	Verify substitution with an alternative handler when the advisory handler is unavailable.
+S044	direct	sig-order,sig-format-mask	Ordered encoding names are tested separately from digest alternatives.	Detached PKCS7 is first and bit 2 is the only required bit.
+S045	partial	sig-order	The example deliberately selects the legacy SHA1 subfilter only in 1.7. Deprecation follows the norm.	PKCS7 detached stays first. The second choice uses a SHA1 variant only in 1.7.
+S046	partial	sig-order	The 2.0 control includes CAdES. RFC3161 signing and encoding validity require separate coverage.	ETSI.CAdES.detached is the second subfilter in 2.0.
+S047	manual	-	Support for private encodings depends on a specific handler.	Use a documented extension and verify its stated revocation behavior.
+S048	manual	-	The getter preserves order but never selects an encoding.	Give a signer two supported subfilters and verify the first supported one is selected.
+S049	manual	-	The test never asks a signer to resolve unsupported encodings.	An unsupported mandatory set must prevent signing. An advisory set may permit fallback.
+S050	partial	sig-digests	The getter exposes an unordered set of digest alternatives. No signer consumes them.	Compare the sorted names with SHA256 and SHA384. Check actual selection separately.
+S051	partial	sig-digest	Version-specific digest preference is read back. Deprecation is a standards judgment.	Only the 1.7 control requests SHA1. The 2.0 control requests SHA256.
+S052	partial	pdf:sig-advisory-absence	No DigestMethod entry is supplied in the advisory case.	Verify omission. A separate signer test should record its default digest without prescribing a specific name.
+S053	manual	-	Algorithm-specific exceptions are properties of the signing mechanism.	Compare an unconstrained digest choice and a mechanism requiring one particular digest.
+S054	partial	sig-level-mask,pdf:sig-parser-mask,pdf:sig-parser-integer	Integer syntax is preserved in the 2.0 sample. The 1.7 specimen follows the integer convention used by Krilla. The getter is evaluated independently.	The stored V is an integer and bit 3 has value 4. A getter error is an interoperability finding.
+S055	partial	sig-level-one,pdf:sig-parser	Level 1 is tested separately from the required mask. No signer consumes this value.	Read back level 1 and compare it with the preserved token.
+S056	partial	sig-level-two,pdf:sig-parser	Level 2 is isolated. The meaning of the corrected wording requires a standards review.	Read back level 2 in both versions and compare with its stored representation.
+S057	partial	sig-level-current,pdf:sig-parser	The latest level is isolated from other seed preferences.	Read back level 2 for 1.7 and level 3 for 2.0. Preserve any API failure independently.
+S058	direct	sig-cert-mask,pdf:sig-cert-type	The nested certificate criteria object is read without requesting credentials.	The Cert dictionary exposes mask 40 and retains Type SVCert.
+S059	direct	sig-reasons,sig-mask	An ordered pair of text choices and bit 4 are supplied.	Expect Reviewed then Approved and a mask with bit 4 set.
+S060	partial	sig-reasons	The getter enumerates configured reasons. The signing dialog remains unopened.	Verify the configured list. A manual signing dialog check must confirm replacement of the built-in choices.
+S061	partial	sig-mask,sig-reasons	The mandatory reason options are read without interactive enforcement.	Confirm both strings and bit 4. An unlisted choice must be rejected at signing.
+S062	partial	sig-advisory-reason,sig-default-mask	An advisory reason is supplied separately from the required list.	Verify the Read option without a mandatory flag. Check custom text in a separate signing session.
+S063	partial	sig-period,sig-period-mask	A single period and bit 4 exercise the special suppression request.	The getter must return the period with mask 8. Test signed Reason omission separately.
+S064	partial	sig-absent-mask,pdf:sig-absent-reasons	The second suppression form deliberately omits Reasons.	Verify mask 8 and missing Reasons. Actual omission in signed data remains untested.
+S065	partial	pdf:sig-mdp	The numeric approval convention is checked on disk. Terminology is a source comparison.	Verify MDP.P zero in the approval specimen.
+S066	partial	sig-mdp-one,sig-mdp-two,sig-mdp-three,pdf:sig-mdp	All three certification requests are read. Permission enforcement after signing remains untested.	Acrobat maps values 1, 2 and 3 to allowNone, default and defaultAndComments respectively.
+S067	partial	pdf:sig-advisory-absence	The advisory specimen omits the entire MDP dictionary.	Check the missing MDP entry. Test a separate signer with missing nested P for unrestricted signature type.
+S068	direct	sig-stamp-url,pdf:sig-timestamp	The address is inert and no service is contacted.	Acrobat reads the synthetic ASCII URL and the stored URL is unchanged.
+S069	structural	-	Protocol reference update. The fixture never contacts a timestamp server.	Compare the referenced RFC versions and validate a separate timestamp response against the intended profile.
+S070	partial	sig-stamp-flag,sig-stamp-optional,pdf:sig-timestamp	Both explicit timestamp flags are exercised independently of the outer seed mask.	Expect nested 1 for Required and 0 for Stamp. The omitted flag case still needs a default-value check.
+S071	manual	-	No timestamp service or signing session is started.	A failed mandatory timestamp request must prevent completion.
+S072	partial	sig-attest,sig-mask,pdf:sig-attestation	The supplied attestation text and mandatory bit are checked. The cited subclause is renumbered.	Read the Witness choice and confirm bit 5. Report any difference between object retention and JS visibility.
+S073	partial	sig-revoke,sig-mask,pdf:sig-revocation,pdf:sig-advisory-absence	Test true, bit 6 and an omitted preference. A signer must establish the actual default behavior.	Check the required true value and the absence of the optional key on the advisory specimen.
+S074	partial	sig-revoke,sig-order	The supplied true preference uses detached PKCS7. No unsupported extension is signed.	Confirm the PKCS7 setting. Test rejection of incompatible encodings at the writer boundary.
+S075	manual	-	Certificate revocation processing is outside the inert fixture.	Check a permitted test chain including intermediates under the handler's configured status policy.
+S076	manual	-	An unsigned control cannot contain a signer-generated revocation result.	Inspect the contents of a signed test object for the requested revocation data.
+S077	manual	-	The test does not supply or revoke credentials.	Verify that an unsatisfied mandatory revocation requirement prevents completion.
+S078	editorial	-	A note about trust anchor choice was removed.	Compare the old note against the current AddRevInfo table. No writer change follows from this omission.
+S079	direct	sig-doc-yes,sig-doc-no,pdf:sig-lock-names	Document locking preferences are independent of Lock dictionaries.	The 2.0 seed contains name values for all three choices. The 1.7 controls omit them.
+S080	partial	sig-doc-yes,sig-doc-mask	The requested lock and bit 8 are read. User override behavior is untested.	Expect true and mask 128 in the 2.0 input. At signing a mandatory setting must not be overridden.
+S081	partial	sig-doc-no,pdf:sig-lock-names	The no-lock setting is read. No user override is attempted.	Expect false only in the 2.0 case and check actual mandatory behavior with a signer separately.
+S082	partial	sig-doc-auto,pdf:sig-lock-names	An explicitly stored auto is distinguished from a missing entry on disk.	Verify the 2.0 name auto. Test the choice presented by the signing application separately.
+S083	direct	sig-art-name,sig-art-mask	The optional named signing appearance is supplied as a text string in the 2.0 seed.	Expect Initials and bit 9 in 2.0, with neither in the 1.7 control.
+S084	partial	sig-art-name,sig-art-mask	The mandatory request is tested before signing only.	Verify mask 256 and the appearance name. An unavailable mandatory appearance must block actual signing.
+S085	direct	pdf:sig-cert-type,sig-cert-mask	An explicit certificate type is retained on save.	Verify Type SVCert on the certificate dictionary observed by the getter.
+S086	partial	sig-cert-mask,pdf:sig-policy-independent	The sample uses bits 4 and 6. The policy control omits flags.	Confirm mask 40 excludes the reserved bit. Policy fields introduce no additional required bit.
+S087	direct	sig-public-mask,sig-public-subject,pdf:sig-public-mask,pdf:sig-der-subject,pdf:sig-x509-version	The synthetic Subject holds one public DER certificate with bit 1. No credential lookup occurs.	Require the recorded SHA-256 digest of the original DER, X.509 v3 and the expected subject name.
+S088	partial	pdf:sig-x509-version,pdf:sig-x509-dn,pdf:sig-x509-usage,pdf:sig-x509-policy	A synthetic v3 certificate is parsed for representative RFC 5280 fields. Full certificate profile compliance is untested.	Check the decoded name, usage and policy extensions. Review the RFC 3280 to 5280 reference change separately.
+S089	direct	pdf:sig-policy-oid,pdf:sig-policy-independent	An inert signing-policy identifier survives independently of certificate-policy matching.	The 2.0 specimen has the ASCII OID 1.2.3.4 without an issuer or certificate OID array.
+S090	partial	pdf:sig-policy-digest	A deterministic binary digest is used for transport only. No CAdES policy is interpreted.	Compare the saved bytes with the SHA-256 digest of the fixture octets. Verify the input model separately.
+S091	partial	pdf:sig-policy-name,pdf:sig-policy-digest	The direct digest naming convention is tested. The subfilter naming ambiguity is unresolved.	Check that the 2.0 name SHA256 survives alongside the binary digest.
+S092	direct	pdf:sig-commitments	The ASCII commitment array is supplied in the 2.0 certificate dictionary.	Verify both ordered OID strings and their absence in the earlier control.
+S093	partial	pdf:sig-any-commitment	An explicit wildcard is tested as an encoded value.	Verify the one-element array containing an empty string. Signer acceptance of all commitments remains untested.
+S094	partial	pdf:sig-no-commitment,pdf:sig-policy-oid	An additional policy fixture omits the commitment key.	Verify the omitted entry on disk and verify commitment choice separately with a signer.
+S095	manual	-	No orphan policy options are sent to a signing application.	Compare signing selection with and without dependent entries when SignaturePolicyOID is absent.
+S096	partial	pdf:sig-no-commitment	The policy-only specimen has no digest. It does not create PAdES-EPES output.	Verify hash omission and test policy retrieval separately using a compatible signer.
+S097	partial	sig-cert-dn,sig-cert-mask,pdf:sig-dn	One attribute dictionary with two alphanumeric keys is exercised under bit 4.	Check CN and O values. A dotted-name alternative and credential matching remain untested.
+S098	partial	pdf:sig-x509-dn,sig-public-subject,sig-public-issuer	The supplied subject and issuer DNs are decoded independently. Neither edition is certified against the entire RFC.	Check both common names and organizations. Review the revised DN profile text separately.
+S099	manual	-	Matching subject attributes requires candidate credentials.	Exercise a matching candidate with extra attributes and a candidate missing a required attribute.
+S100	partial	sig-cert-usage,sig-cert-mask,pdf:sig-key-usage	Two alternatives with opposite leading values are supplied under bit 6.	Expect two nine-character patterns. Hardware or signer enforcement is outside this check.
+S101	partial	pdf:sig-x509-usage,pdf:sig-x509-version	The actual KeyUsage extensions are decoded from supplied DER. The profile reference itself requires a text review.	The subject permits digital signatures but not certificate signing. The issuer has the opposite pair of bits.
+S102	partial	pdf:sig-key-usage	The first two positions are distinguished with opposite constraints.	The stored patterns start 10 and 01. Verify each remaining individual position separately.
+S103	manual	-	Tolerant interpretation of malformed or short key usage input requires separate consumer cases.	Verify that trailing positions are ignored and missing or unknown positions impose no constraint.
+S104	direct	sig-public-issuer,sig-public-mask,pdf:sig-der-issuer,pdf:sig-x509-self,pdf:sig-x509-version	The explicitly untrusted synthetic issuer is self-signed. No trust store is accessed.	Verify the preserved issuer bytes, v3 marker, required bit 2 and the issuer self-signature independently.
+S105	partial	pdf:sig-x509-direct,sig-public-issuer	The supplied leaf is checked directly against the supplied issuer. Indirect issuance and handler selection remain open.	Verify the direct relationship using the two saved certificates. Test an intermediate chain separately.
+S106	partial	sig-public-oid,pdf:sig-oid,pdf:sig-public-mask,pdf:sig-der-issuer	The dotted certificate-policy OID is carried as a byte string under bit 3 with an issuer. No negative signer case is attempted.	Check the serialized OID, nonempty Issuer and required mask. Separately test writer rejection of an issuerless policy.
+S107	partial	pdf:sig-x509-policy,pdf:sig-oid	The certificatePolicies extension is parsed independently of the seed OID list. A complete RFC 5280 profile audit remains open.	The saved certificate policy identifier must equal the synthetic seed OID. Review the RFC reference change separately.
+S108	partial	sig-cert-url,sig-cert-mask	A reserved-domain enrollment URL is read without opening it. The URL flag is clear.	Expect the supplied ASCII address and mask 40. Required handling of a custom service is separate.
+S109	partial	pdf:sig-browser,sig-cert-url	The explicit Browser name survives. Default and extension handling remain open.	Check the preserved Browser name and separately verify default behavior and custom handler names.
+S110	manual	-	The fixture does not attempt enrollment or exercise a required browser URL.	In a controlled signing UI confirm that the Browser mode ignores the mandatory URL bit.
+S111	manual	-	No enrollment UI is launched.	Use a controlled offline handler to inspect the available enrollment action when no credential matches.

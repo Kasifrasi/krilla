@@ -1,0 +1,134 @@
+A001	partial	pdf:subtypes,resetLeaf	Three inert native action dictionaries survive an Acrobat save. JS exercises reset only.	Require SubmitForm, ResetForm and ImportData subtypes. Do not execute external actions.
+A002	manual	-	Transmission is outside the offline harness.	Compare a captured submission from a separate test viewer against its selected field names and values.
+A003	partial	pdf:submitMask,pdf:flagsExclude,pdf:flagsEmbed	Acrobat preserves representative legal low and high bits. No malformed mask is executed.	Check nonnegative integer masks with bit 13 and bits above 14 clear.
+A004	direct	pdf:submit	The inert SubmitForm sample is inspected after saving, independently of its target.	Require /S /SubmitForm in the saved action fixture.
+A005	direct	pdf:url,pdf:path	Saved URL file specification is inspected offline.	Require /FS /URL and the fixture's encoded /F path.
+A006	partial	pdf:path	The two editions carry different valid example URLs. Acceptance of an invalid address is untested.	Preserve %20 in both and the RFC 3986 fragment in the PDF 2.0 sample.
+A007	direct	qualified,pdf:mixedEmpty	Real field lookup and a qualified selector in the inert action are checked together.	Resolve scope.first and preserve that exact qualified string in /Fields.
+A008	direct	pdf:mixedEmpty	The second member of a mixed array must be an actual indirect form reference.	Preserve the text name followed by the field reference named excluded.
+A009	partial	pdf:noFields	The dictionary omits /Fields. No payload was transmitted.	Check omission and separately verify that both inclusion and exclusion modes submit all eligible fields.
+A010	partial	pdf:noFlags,pdf:flagsXml	Checks absence at default and an explicit mask. Processors are not tested for implicit inheritance.	Require absent /Flags for All and 32 for XFDF, then check default zero in a processing test.
+A011	partial	pdf:charset	Version-specific UTF-8 metadata is preserved without testing other encoding values or inheritance.	Expect utf-8 in the PDF 2.0 HTML action and no /CharSet in the 1.7 specimen.
+A012	partial	pdf:flagsExclude,pdf:submitScope,resetDescendant	Preserved exclusion target and real nested hierarchy. Inclusion or exclusion on the wire remains untested.	Check the group selector scope and mask 1. In a separate capture, compare the selected descendants against the complementary set.
+A013	partial	pdf:flagsEmpty,pdf:resetBlank	Checks requested inclusion and the presence of a field without V. No payload.	Expect mask 2. Verify a separate submission includes the empty field by name.
+A014	partial	pdf:flagsPost,pdf:noFlags	Saved mask samples cover HTML and default FDF. No transmitted content.	Expect 4 for HTML POST and omitted /Flags for default FDF.
+A015	partial	pdf:flagsGet,pdf:flagsPost	Saved HTML masks are distinguished without a network request.	Check masks 12 and 4. Verify GET and POST independently in a controlled transport test.
+A016	partial	pdf:flagsCoordinates	The saved coordinate request includes ExportFormat. Invalid combinations are not executed.	Require mask 20 for coordinates plus HTML.
+A017	partial	widgetOrigin,pdf:flagsCoordinates	The actual Acrobat widget corner and a coordinate request are checked independently. No pointer click is captured.	Expect upper left 40,602. A click at that corner should be transmitted as zero offsets.
+A018	partial	submitPrefix,blankPrefix	The two Acrobat mapping names are read back. No coordinate pair is sent.	Expect point and one ASCII space. Verify point.x and point.y versus bare x and y in a separate payload capture.
+A019	partial	pdf:flagsXml,fdf:xmlValue	The submitted format flag and a separate local XFDF import are checked. No outgoing XML was captured.	Expect mask 32 and a successful independent XFDF value import.
+A020	partial	pdf:flagsChanges	Saved IncludeAppendSaves bit only. No incremental data transmission.	Require 64 in a default FDF action and compare a separate captured Differences stream with the full update history.
+A021	partial	pdf:flagsMarkup,fdf:annotation	The saved request and a separate FDF text annotation are tested. Actual inclusion by the submitter is untested.	Require mask 128 and parse the independent annotation note.
+A022	partial	pdf:flagsDocument	Checks whole-document format selection only.	Require mask 256. Independently compare any captured document bytes with the current saved PDF.
+A023	editorial	-	Media-type citation changes without a new writer rule.	Compare the two references and retain application/pdf.
+A024	partial	pdf:flagsDocument,pdf:flagsGet	Representative isolated modes are checked. Precedence among contradictory modifiers is untested.	Verify 256 for PDF and 12 for HTML GET. Test ignored modifiers separately with a controlled receiver.
+A025	partial	pdf:flagsDates	Saved XFDF, empty-field and canonical date bits only.	Require 546. Separately compare the actual submitted value of a date-formatted field to its canonical PDF date.
+A026	partial	pdf:flagsAuthor	The request combines the current-user filter with IncludeAnnotations.	Require 1152, with HTML, XFDF and whole PDF clear.
+A027	manual	-	No server identity or authenticated annotation-filtering test is present.	Use a controlled receiver and two markup authors. Only the authenticated user's matching annotation should arrive.
+A028	partial	pdf:flagsOmit	The saved flag is available. The submitted FDF bytes are not.	Require mask 2048 and separately inspect that the submitted FDF lacks the source /F.
+A029	partial	pdf:flagsEmbed	The saved request sets EmbedForm without the omit bit. No original PDF is submitted.	Require 8192. Inspect an independent submission for the embedded source PDF.
+A030	partial	pdf:targets,missingTarget	Resolve the generated named targets and an intentionally absent name without executing the action.	Require each real selector to exist and scope.absent to be unresolved. Invalid submitted targets require a separate negative test.
+A031	partial	pdf:noExport,pdf:mixedEmpty	A selected indirect field really has NoExport. No receiver is present.	Require bit value 4 and explicit selection. Verify the field is absent from a separate captured payload.
+A032	partial	pdf:noFlags,pdf:flagsPost,pdf:flagsXml,pdf:flagsDocument	All four format choices survive an Acrobat save. The action dictionaries remain inert.	Distinguish omitted, 4, 32 and 256 as FDF, HTML, XFDF and PDF requests respectively.
+A033	partial	fdf:xmlValue,fdf:xmlOther	PDFBox imports a minimal XFDF fixture. This does not certify ISO 19444-1 compliance.	Check Grace as the imported value and preserve the unrelated field. Review the referenced grammar separately.
+A034	partial	qualified,initialValue	Real Acrobat lookup establishes the pre-submit name and current value only.	Verify scope.first is edited. Compare that pair to a separate captured submission before reset.
+A035	partial	faceNormal,faceDown,faceOver,fdf:states	Acrobat distinguishes three button faces and PDFBox parses independent AP streams. No exported button payload was captured.	Keep separate captions and resolve N, D and R streams in an FDF fixture. Compare actual submitted AP streams separately.
+A036	partial	pdf:noFields,resetButton	A pushbutton and absent field list coexist in the specimen. This is not a transmission test.	Confirm omission of /Fields and the presence of the button. Check actual FDF for omission of the pushbutton.
+A037	partial	pdf:flagsEmpty,pdf:resetBlank,pdf:noFlags	Checks the two request configurations and absent V before transmission.	For an empty field compare omitted name against name only in an independent pair of captures.
+A038	direct	resetLeaf,pdf:resetSaved	Acrobat restores the default in memory and serializes it after reset.	Change the leaf from initial to edited, reset it and require initial in the saved V.
+A039	direct	resetNoDefault,pdf:resetBlankDV,pdf:resetBlank	Check the difference between an empty JS value and physical omission in the saved form.	A field previously containing remove me must have neither DV nor V after reset.
+A040	direct	resetButton	Acrobat resets the entire form with a pushbutton present.	The pushbutton must retain its caption Keep caption.
+A041	direct	pdf:resetType	Inspect the saved inert reset dictionary.	Require /S /ResetForm.
+A042	direct	qualified,resetLeaf,resetSibling,resetOther,pdf:mixedReset	A qualified leaf target is used both in JavaScript and in the saved action fixture.	Only scope.first should reset. Sibling and similarly named fields outside the group must remain changed.
+A043	partial	resetAllOne,resetAllTwo,pdf:resetOmitted	Acrobat exercises an unqualified reset. The exclusion-bit specimen is inspected without executing it.	Expect both defaults after resetForm() and no /Fields in the separate bit-1 dictionary.
+A044	direct	pdf:mixedReset	A mixed reset selector is inspected after Acrobat saves it.	Require the qualified string followed by an indirect field from AcroForm.Fields.
+A045	partial	pdf:resetDefault,resetLeaf	Acrobat omits the default mask in the specimen. JS exercises inclusion. Parent flag leakage is untested.	Require absent /Flags and reset only the named target.
+A046	partial	pdf:resetExclude,pdf:resetDefault	Generated masks are valid. A reader's response to reserved bits is untested.	Check zero by omission on the inclusion sample and exactly 1 on exclusion.
+A047	direct	resetGroup,resetDescendant,resetOutside	Acrobat performs a real reset on a nonterminal name.	Require initial and deep for both descendants while the other root remains untouched.
+A048	partial	pdf:resetExclude,resetDescendant	The sample names the nonterminal exemption. Acrobat exercises its positive scope only.	Require /Flags 1 with scope. Activate a separate native exclusion action and assert both descendants retain edits.
+A049	partial	fdf:value,fdf:xmlValue,fdf:xmlOther	PDFBox imports separate FDF and XFDF data. Acrobat ImportData is deliberately inert.	Check customer becomes Ada or Grace respectively without changing other.
+A050	direct	pdf:importType	Inspect saved action identity without opening an external file.	Require /S /ImportData.
+A051	partial	pdf:importFile,fdf:value,fdf:xmlValue	The file selector changes by edition. The parser runs independently of the action.	Require values.fdf in 1.7 and values.xfdf in 2.0, then parse each local fixture.
+A052	direct	visibleNamed,pdf:visible	Acrobat resolves the visible template by name and retains its page reference.	Require Visible in the Pages name tree pointing at visible page two.
+A053	partial	visibleNamed,fdf:appearancePage,fdf:sheet	The two local FDF page references are read independently. No appearance is imported by Acrobat.	Require an APRef normal reference to Visible and a TRef named Sheet.
+A054	editorial	-	The change concerns script terminology.	Check that the reference still describes scripted insertion without imposing a new action subtype.
+A055	direct	pageCount,visiblePage,pdf:visible	Verify that the name tree and page tree share the same visible page.	Require two visible pages with Visible unhidden and its object identical to page two.
+A056	direct	hiddenNamed,hiddenPage,pageCount,pdf:hidden	Acrobat recognizes a hidden template outside the visible tree.	Require Sheet in Templates and two visible pages without Sheet.
+A057	direct	pdf:type	Inspect the hidden page dictionary after Acrobat save.	Require /Type /Template.
+A058	direct	pdf:noParent	Inspect forbidden entries on the saved template object.	Require both /Parent and /B to be absent.
+A059	partial	fdf:value,fdf:roundtrip	PDFBox imports a local FDF and exports it for reloading. No server round trip occurs.	Require Ada at the target field and again in a freshly parsed export.
+A060	partial	fdf:annotation,fdf:page	A text annotation survives parsing separately from the field branch. No viewer places it.	Check note on zero-based page 1.
+A061	direct	fdf:value,fdf:children	PDFBox accepts cross-reference-free fixtures containing both kinds of field linkage.	Read Ada from the flat sample and both children from the hierarchy without an xref table.
+A062	partial	fdf:trailer	A fresh PDFBox export is checked for a single revision. Rejection of an incremental FDF is untested.	Require one trailer and one EOF marker with no appended revision.
+A063	direct	fdf:idsUnique	Inspect the independent PDFBox FDF writer's object headers.	All object numbers must be unique and every generation must be zero.
+A064	partial	fdf:states,fdf:embedded	PDFBox resolves the appearance and embedded file streams supplied with direct lengths. No malformed indirect length is tested.	Parse N, R and D plus the embedded FDF. Separately reject an indirect Length in a syntax audit.
+A065	manual	-	Local data files have no HTTP Content-Type. No server was contacted.	Capture the PDF 2.0 response and require application/fdf as primary media type.
+A066	manual	-	Transport alias negotiation is out of the local run.	Compare application/vnd.fdf with the primary type on a compatible receiver, recording deprecation separately.
+A067	partial	fdf:roundtrip	A Windows .fdf file is saved and parsed. Macintosh metadata and UNIX associations are untested.	Reopen roundtrip.fdf. Separately inspect the platform file type where supported.
+A068	partial	fdf:header,fdf:objects,fdf:trailer	PDFBox exports the conservative three-part layout. The conflicting optional-trailer prose remains unresolved.	Check a header, an object body and exactly one trailer.
+A069	direct	fdf:header,fdf:version	Check the header generated by PDFBox and read a later catalog Version from the independent fixture.	Require %FDF-1.2 in the export and read catalog Version 1.7 from data.fdf.
+A070	direct	fdf:rootRef,fdf:objects,fdf:children	Check a real indirect catalog reference and resolve direct and indirect leaf children.	Require Root as a reference, FDF and Fields in the export and both child names in the separate sample.
+A071	direct	fdf:end	Check the final marker in PDFBox's independent export.	Require %%EOF as the final nonempty line.
+A072	direct	fdf:trailer,fdf:rootRef	Inspect the exported trailer and its catalog link.	Require a single trailer with indirect Root before EOF.
+A073	editorial	-	A prose cross-reference is corrected while the underlying Root requirement stays intact.	Inspect the updated table reference. A072 covers the actual trailer and indirect Root.
+A074	partial	fdf:version,fdf:header	The parser exposes a later catalog Version. An earlier override and handler feature selection are untested.	Read 1.7 from data.fdf and %FDF-1.2 in the separate export.
+A075	editorial	-	A table reference is corrected without changing the catalog's required FDF entry.	Confirm unchanged FDF entry requirements. A070 exercises the resulting object structure.
+A076	direct	fdf:file	Read the source or destination file specification without opening it.	Expect source.pdf in the parsed FDF dictionary.
+A077	partial	fdf:ids	PDFBox reads an ordered pair of synthetic identifiers. No external source identity is claimed.	Check orig followed by edit and compare with a real source trailer in a separate exchange.
+A078	direct	fdf:root,fdf:noPages	Parse fields and check mutual exclusion on the fields-side example.	Require four root dictionaries and no Pages.
+A079	partial	fdf:status,fdf:noPages	PDFBox resolves the status in the default ASCII subset. No status dialog is opened.	Read accepted and no Pages. Test a non-ASCII PDFDocEncoding status separately.
+A080	direct	fdf:pages,fdf:onlyPages	Check the separate page-addition example.	Require one FDF page with neither Fields nor Status at dictionary level.
+A081	partial	fdf:plain,fdf:unicode	Check the default ASCII subset and a BOM-prefixed UTF-16BE override. Other encodings are untested.	Require Ada and Lee from two differently encoded string values.
+A082	partial	fdf:subtype,fdf:annotation	The local parser handles a permitted Text annotation. Excluded subtypes are not tested.	Check Text and note. Audit Link, Movie, Widget, PrinterMark, Screen and TrapNet separately.
+A083	manual	-	No submission or real revision history is created.	Perform two edits across a prior submission and compare all revisions since opening with the Differences bytes.
+A084	manual	-	Incremental saving immediately before transmission requires a separate instrumented processor.	Trace the final edit into the last appended revision just before submission.
+A085	manual	-	No signed document or signature verification is used.	Compare conflicting field and annotation data with a signed Differences stream and attribute trust only to verified data.
+A086	partial	fdf:target	The named browser target is parsed. No browser navigation takes place.	Require formFrame and verify actual frame selection in a separate browser test.
+A087	partial	fdf:embedded	PDFBox resolves the file specification for a nested compressed FDF. Embedded import is not executed.	Check values.fdf in EmbeddedFDFs and separately compare inner data after recursive import.
+A088	editorial	-	The script terminology changes. This fixture intentionally contains no document-level scripts.	Confirm that JavaScript remains the dictionary key despite the ECMAScript terminology.
+A089	manual	-	No encrypted legacy payload is generated. Encryption deprecation is a normative classification.	Review a legacy encrypted sample for EncryptionRevision and document the 2.0 deprecation separately.
+A090	manual	-	Legacy encrypted FDF processing lies outside this clear-text corpus.	Inspect that the legacy encrypted stream carries revision 1. Compare handling of missing and unsupported revisions.
+A091	editorial	-	Before retains the same lifecycle point under updated terminology.	Review that Before still precedes import in both tables.
+A092	editorial	-	After retains its lifecycle point under the new terminology.	Review that After still follows the import in both tables.
+A093	manual	-	The harness does not execute FDF callbacks or determine rights.	Record import completion, rights determination and AfterPermsReady, requiring both conditions before the callback.
+A094	manual	-	No progressive-delivery or usage-rights experiment is attempted.	Compare a partially delivered rights-enabled document under both editions. Do not infer a 2.0 permission to ignore rights.
+A095	editorial	-	The Doc description uses updated terminology. No script is present or executed.	Compare the registration order and name/script pairs with the preceding edition.
+A096	partial	fdf:value,fdf:other,fdf:children	PDFBox replaces one top-level value and preserves an unrelated field. Nested children are parsed separately.	Require customer=Ada and other=unchanged. Test nested partial-name collisions in a distinct import.
+A097	direct	fdf:children	The same Kids array contains a direct dictionary and an indirect child.	Require both children in the declared order, first followed by last.
+A098	direct	fdf:group,fdf:children	Read the group and the children's partial names separately.	Require person as the parent and first and last as local names.
+A099	partial	fdf:plain,fdf:unicode,fdf:value	Text V is parsed and applied. Names, arrays and other value types require separate fixtures.	Read Ada and Lee and apply Ada to the text field.
+A100	direct	fdf:replaceField	PDFBox imports Ff together with conflicting SetFf and ClrFf.	Require exactly 2 after replacement despite contradictory masks.
+A101	direct	fdf:bitsField	PDFBox applies SetFf to a field already carrying bit 1.	Require 1 OR 2 to produce 3.
+A102	direct	fdf:clearField	PDFBox applies overlapping SetFf and ClrFf masks without Ff.	Require (1 OR 2) AND NOT 3 to produce 0.
+A103	direct	fdf:replaceWidget	PDFBox receives explicit F and conflicting widget masks.	Require exactly 8 irrespective of SetF and ClrF.
+A104	direct	fdf:bitsWidget	PDFBox applies SetF to the original print flag.	Require 4 OR 8 to produce 12.
+A105	direct	fdf:clearWidget	PDFBox applies overlapping SetF and ClrF masks.	Require (4 OR 8) AND NOT 12 to produce 0.
+A106	partial	fdf:states,faceNormal,faceDown,faceOver	PDFBox resolves three FDF streams and Acrobat distinguishes the three caption states. No imported artwork is rendered.	Check streams at N, R and D plus the independent Normal, Over and Down caption values.
+A107	partial	fdf:appearancePage,visibleNamed	PDFBox resolves the APRef normal page name and Acrobat exposes a matching named page. Precedence is untested.	Check Visible in both specimens and verify a separately imported AP overrides APRef when both exist.
+A108	partial	fdf:fit,fitProportional	Read a button IF dictionary and inspect Acrobat icon scaling separately.	Confirm P in FDF and proportional scaling on the native button. Test rendering after import separately.
+A109	partial	fdf:options,choiceLabel,choiceExport	Read a simple FDF Opt array. The native control distinguishes labels and exports. The paired FDF default-appearance form remains open.	Check red and green in Opt and Austria with export AT in the independent Acrobat list.
+A110	partial	fdf:activation	PDFBox parses the inert button activation in data.fdf. No widget action is invoked.	Expect /A with /S /Named. Verify final owner separately after viewer import.
+A111	partial	fdf:mouseDown	PDFBox reads an independent MouseDown action from the offline FDF button. No event runs.	Resolve AA/D to the PrevPage named action. Verify final event ownership separately after viewer import.
+A112	partial	fdf:rich	Read an XHTML RV string through PDFBox. Stream storage and full XFA 3.3 grammar are untested.	Require the rich value to contain Ada and separately test the same markup as a stream.
+A113	partial	fitLarge,fitSmall,fitNever,fitAlways,fdf:scale	Exercise four Acrobat widget scaling options and parse FDF SW. Default omission and rendering are untested.	Read all four settings back and require B for the explicit FDF oversized-icon setting.
+A114	partial	fitStretch,fitProportional,fdf:fit	Acrobat distinguishes the two scale modes and PDFBox reads S. Actual scaling factors are not measured.	Read both modes and P in the FDF. Verify the minimum scale factor in a rendering test.
+A115	partial	fitLeft,fitBottom,fdf:alignment	Check explicit offsets in Acrobat percentages and FDF fractional coordinates. Defaults are untested.	Compare 25 and 75 against 0.25 and 0.75. Separately check centered defaults and anamorphic placement.
+A116	partial	fitInset,fitEdge,fdf:bounds	Check the Acrobat property and FDF flag without measuring the drawn icon.	Require toggling false to true and FB true in the fixture. Verify border handling visually.
+A117	direct	fdf:templateCount	The page requests two template entries in its Templates array.	Require exactly two decoded templates.
+A118	direct	fdf:info	The parser exposes the optional page information dictionary.	Require a non-null Info dictionary on the first page.
+A119	direct	fdf:sheet	Follow TRef in a parsed FDF template.	Require the first reference to resolve to the page name Sheet.
+A120	direct	fdf:templateField	Inspect template-local root field selection.	Require quantity under the first template's Fields array.
+A121	partial	fdf:renameDefault	Test the PDFBox API default for absent Rename. No conflicting pages are instantiated.	Require true per Tables 249 and 252. A false result identifies a PDFBox accessor discrepancy only.
+A122	partial	fdf:renameFalse	The parser honors explicit false. No duplicate fields are updated by an actual template import.	Require false, then separately apply one update to all colliding fields and check every target.
+A123	direct	fdf:sheet,hiddenNamed	The FDF page name is read independently and matched to a real hidden Acrobat template.	Require Sheet in the reference and in the Acrobat template index.
+A124	partial	fdf:linked,fdf:external	Check omitted versus explicit F on two named-page references without fetching any file.	Expect absent first F and other.pdf for the second. Resolve the implicit association separately.
+A125	editorial	-	The Page requirement was shortened editorially. Its underlying value is checked in A060.	Confirm required zero-based integer Page and compare the fixture's page 1 with the second document page.
+A126	structural	-	Deprecated XFA form payloads are outside the native AcroForm generation scope.	Inspect any external legacy sample for stream versus packet-array representation under Annex K.
+A127	manual	-	The native two-page fixture does not launch a legacy XFA interface.	In a supporting viewer observe whether an explicit XFA interaction indicator is shown.
+A128	manual	-	The harness has no dynamic XFA forms or materialized XFA pages.	Compare behavior with the optional processor enabled and disabled, recording page creation separately.
+A129	structural	-	Legacy XDP packet generation is excluded.	Inspect template, datasets and configuration packet boundaries in an independent XDP fixture.
+A130	structural	-	The native document has no XDP packet array.	Inspect name and XML stream alternation plus the opening and closing wrapper packets in a legacy sample.
+A131	manual	-	No hybrid XFA data source is loaded.	Compare corresponding AcroForm values and XFA data before and after a viewer edit.
+A132	manual	-	SOM matching requires a separate legacy XFA processor.	Resolve names against the respective XFA versions and compare the resulting field identities.
+A133	editorial	-	The annotation reference was updated. Hybrid actions are excluded.	Compare the reference targets and confirm the duplicate-event prohibition is unchanged.
+A134	direct	fdf:staticVersion,fdf:staticNoForm,fdf:printField,fdf:mcid	PDFBox inspects an independent tagged static checkbox in static-check.pdf, without a Krilla or Acrobat rendering claim.	Require the matching PDF edition, no widgets or AcroForm, a Form structure element with PrintField/cb and an MCID resolving back through the parent tree.

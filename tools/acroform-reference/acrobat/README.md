@@ -9,6 +9,7 @@ a change to Acrobat's security preferences.
 | Rust capture, PDFBox, veraPDF and writer audit | `python tools/acroform-reference/acrobat/editions/suite.py --without-adobe` |
 | The same checks with live Acrobat references | `python tools/acroform-reference/acrobat/editions/suite.py` |
 | Include editing, saving, reopening and negative controls | `python tools/acroform-reference/acrobat/editions/suite.py --roundtrip` |
+| Check individual comparison IDs | [Provision suite](coverage/README.md) with the full capture's `rust.log` |
 | Supplementary browser and PDFium checks | [Viewer checks](roundtrip/README.md#independent-tests) |
 
 The [edition runner](editions/README.md) supports filters by version and ISO

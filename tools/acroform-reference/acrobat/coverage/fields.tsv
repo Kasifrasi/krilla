@@ -1,0 +1,123 @@
+F001	direct	pdf:static-box,pdf:catalog,root-count	Page artwork and a single interactive form coexist.	Resolve the page rectangle independently of the three terminals created first.
+F002	direct	page-zero,page-one,shared-update,pdf:widget-pages	One logical field spans both pages.	The two page references differ and an edit on the second appears on the first.
+F003	partial	fdf:payload,fdf:value-before,fdf:value-after,fdf:unrelated-after	Local PDFBox FDF subset export and import on two copies of the saved Acrobat PDF.	Only left and restrictions travel. Left changes from Updated to Local and invoice.name remains Outside. No Acrobat transfer action runs.
+F004	partial	fdf:payload,fdf:value-after,fdf:required-after,fdf:excluded-after	PDFBox serializes, reloads and imports the FDF. Action dispatch is not exercised.	Check Local and Ready on the receiver while the omitted right field retains Right.
+F005	editorial	-	The change concerns a note distinguishing the catalog form from a Form XObject.	Compare the note references. The object distinction is exercised under F056.
+F006	partial	pdf:static-box,pdf:catalog	A drawn box stays separate from AcroForm.	Retain the rectangle on saving. Conversion of static pages is outside this example.
+F007	editorial	-	The hierarchy definitions moved to another clause.	Compare the terminology and references. Terminal and group behavior is addressed under F032 and F033.
+F008	direct	pdf:two-widgets,pdf:one-merged,pdf:left-object	Single and repeated placements exercise both legal layouts.	A merged terminal is the page annotation. The repeated field owns two separate widgets.
+F009	direct	plain-edit,pdf:one-merged,pdf:edited-text,pdf:drawn-value	Compare merged text values with saved normal-stream text operands.	All five unrotated examples draw their current values after editing.
+F010	direct	plain-edit,pdf:normal-types,pdf:edited-text	Acrobat generates the normal appearance after setting an initially blank field.	Updated must be present in the saved stream.
+F011	editorial	-	The catalog entry was renamed in prose only.	Compare the catalog cross-reference. F012 exercises the object path.
+F012	direct	pdf:catalog,pdf:roots-only,pdf:group-kids	The form contains root fields, with descendants in Kids.	No Fields element has a Parent. The nested group contains city and name.
+F013	partial	pdf:redraw	Observe the effective NeedAppearances default in a native form.	Expect false or absence. An observed omission does not establish deprecation.
+F014	partial	pdf:incomplete,pdf:redraw	The conditional check applies only in PDF 2.0. PDF 1.7 provides a baseline for the flag.	Report visible positive-area fields missing normal appearances when NeedAppearances is false. The separate AP duty still applies.
+F015	partial	pdf:signature-mask	The example contains an unsigned signature.	Expect mask 1. Check absent SigFlags on a separate document without signatures.
+F016	direct	order-index,pdf:order-indirect,pdf:calc-order	Check the calculated fields and physical CO references.	The indirect subtotal reference precedes grand.
+F017	direct	initial-calc,edit-calc	A field edit drives a two-step dependency.	Quantities 2 and 5 produce subtotal and grand values of 6 and 7 then 15 and 16.
+F018	direct	pdf:form-dr,pdf:tf-resources	Resolve the form default font and all five editing fonts.	DR.Font contains Helv and each Tf resource name resolves.
+F019	direct	pdf:form-da,pdf:tf-sizes	Read the original ASCII bytes of DA rather than treating it as visible text.	The default content program survives a byte round trip and selects size zero.
+F020	direct	pdf:form-q,pdf:quadding	Compare omitted form quadding and explicit leaf values.	The effective form default is zero. Leaf values are 0, 1 and 2.
+F021	partial	pdf:no-xfa	Native AcroForm output uses rich content without a form-level XFA payload.	Check absence of XFA. No legacy packet handling is inferred.
+F022	direct	pdf:signature-mask	Only the low signature-presence bit is set.	The entire integer equals 1, excluding stray reserved bits.
+F023	direct	unsigned-type,pdf:unsigned,pdf:signature-mask	An unsigned field is enough to report signature presence.	The field has FT Sig, no V and the catalog mask is 1.
+F024	partial	pdf:unsigned,pdf:signature-mask	Control case with no applied signature.	Bit 2 is clear. A vulnerable signed revision requires a signing fixture.
+F025	editorial	-	Replacement of reader terminology does not alter UI requirements.	Compare the two notes without asserting which controls an application displays.
+F026	editorial	-	A potential full-save warning remains optional.	Review the language. This test never signs or edits signed files.
+F027	direct	pdf:indirect	Walk the complete saved tree, including separate widgets.	All field references are indirect.
+F028	partial	pdf:effective-da,pdf:quadding	The form DA supplies the missing local value while other terminals override it.	Check middle has no local DA and resolves the form value. A conflicting pair of ancestors is not present.
+F029	partial	deep-lookup,deep-group,pdf:parents	Exercise forty nested name segments.	The leaf and the parent getArray result agree. A finite sample cannot prove an unlimited depth.
+F030	partial	types-four,pdf:types	All four effective terminal families occur.	Resolve Tx, Sig, Ch and Btn. An FT inherited from a group requires a crafted fixture.
+F031	direct	pdf:parents,pdf:roots-only	Check each child reference against the immediate parent during traversal.	Every child back-pointer matches and every root has no parent.
+F032	direct	group-count,group-name,pdf:group-kids	The nested shipping group has exactly two children.	Only city and name occur in its Kids array.
+F033	direct	pdf:two-widgets,pdf:widget-types,pdf:one-merged	Compare the separate and merged terminal layouts.	The repeated field has two Widget children. The merged field has no Kids.
+F034	partial	pdf:shared-name,pdf:widget-names	Named terminals and unnamed widget children are present.	Check local name storage separately from widget naming. An unnamed field dictionary is not generated.
+F035	direct	ui-label,labels-distinct,pdf:ui-label	UI label differs from the internal name.	Contact label survives in TU while the name remains contact.
+F036	direct	export-label,labels-distinct,pdf:mapping	Mapping name differs from the internal name.	TM equals export_contact while T remains contact.
+F037	partial	ui-label,pdf:ui-label	The label survives the API and saved dictionary.	Confirm the tooltip or assistive UI actually presents Contact label in a separate UI test.
+F038	partial	export-label,pdf:mapping	The export mapping survives the API and saved dictionary.	Check the outgoing name in a captured offline export before claiming transport behavior.
+F039	partial	initial-flags,pdf:default-flags,pdf:common-flags	Plain and independently configured flags exercise default and combined values.	Compare effective 0 with explicit 3. No conflicting inherited masks are supplied.
+F040	partial	button-on,choice-export,pdf:check-value,pdf:check-state,pdf:choice-value,pdf:text-pair	Compare name and string values in different field families.	Inspect checkbox name and state, choice export and text value. Group-level inheritance remains separate.
+F041	partial	shared-default,pdf:text-pair	Independent current and default values survive saving.	Expect Outside and Out as separate strings. This fixture has no inherited default.
+F042	direct	reset-current,reset-sibling,reset-excluded	A group reset targets its two descendants only.	Restore Ada and Paris and preserve Outside.
+F043	direct	validate-trigger,pdf:field-events	Merged widget and field triggers occupy separate AA keys.	A programmatic value change fires validation only and D and V coexist in AA.
+F044	partial	pdf:no-actions,pdf:field-events	Compare a plain field and a field with additional actions.	No AA is needed on the plain field. Parent inheritance of AA is not exercised.
+F045	partial	format:focus-button,format:pdf:button-events	Positive merged widget focus event only.	Require Fo and exclude field events K, F, V and C from the saved button.
+F046	direct	required,editable,readonly,flags-coexist,pdf:common-flags	Set required first, then read-only, on one text field.	Ff equals 3 and both properties remain true.
+F047	partial	readonly,pdf:common-flags	The read-only flag is set in the saved file.	Use keyboard input and verify no value change. A script assignment is not user input.
+F048	partial	required,pdf:common-flags	The required flag is set in the saved file.	Use a controlled empty submission to test enforcement outside the script.
+F049	partial	fdf:included-before,fdf:no-export-bit,fdf:payload,fdf:excluded-after	Set NoExport through PDFBox and use a local filter on selected fields. No viewer submission is triggered.	The selected group starts with three fields. Bit 3 removes right from the serialized FDF and its previous receiver value is retained.
+F050	partial	readonly,pdf:common-flags	A read-only control is prepared for physical interaction.	Attempt keyboard editing and pointer activation separately. Only value modification is categorically forbidden.
+F051	partial	fdf:required-flag,fdf:empty-required,fdf:payload,fdf:required-after	Exercise the explicit required-value and exclusion filter in FieldTransfer.java on an Acrobat-authored flag. The filter models submission rules locally.	Reject empty restrictions, then allow Ready without exporting the excluded right field. No Acrobat or network submission is claimed.
+F052	editorial	-	The definition of a qualified name is preserved.	Compare the joined-name wording. F053 checks the stored partial components.
+F053	direct	full-name,distinct-tree,pdf:partial-name,pdf:shared-name	Dotted input builds a hierarchy with local components.	No saved T contains a period. The last component of order.ship.name is name.
+F054	direct	shared-current,shared-type,pdf:widget-names,pdf:widget-types	Both placements use the same parent field.	The two child widgets lack a local T and share one field value.
+F055	partial	shared-update,shared-default,shared-type	Acrobat combines repeated names into a shared field.	Both widgets expose the same type, value and default. Separate duplicate fields are not authored.
+F056	direct	pdf:one-form,pdf:normal-types,pdf:drawn-value	Known field content is drawn in normal Form XObjects.	Check AP/N subtype and displayed text independently of the catalog AcroForm object.
+F057	direct	plain-edit,pdf:edited-text,pdf:normal-types	An unknown value becomes known before saving.	The normal stream must draw Updated rather than the earlier Initial value.
+F058	partial	plain-edit,pdf:normal-types	Acrobat leaves a usable saved appearance on a newly authored field.	An existing document with AP deliberately removed is needed to isolate repair behavior.
+F059	direct	pdf:effective-da,pdf:form-da,pdf:tf-operands	An unset local DA resolves through the form defaults.	The default byte program supplies valid Tf operands.
+F060	partial	alignments,pdf:quadding,pdf:form-q	Compare alignment semantics in the API and saved dictionaries.	Expect left, center and right as integers 0, 1 and 2. A nonzero group default is not present.
+F061	direct	default-size,pdf:rich-default	The styled rich field has an explicit default.	The saved DS contains the requested 11 point size.
+F062	partial	rich-first,rich-second,pdf:rich-storage,pdf:span-text	Acrobat writes inline rich XML as a PDF text string.	Both runs survive in RV. Stream storage is not exercised.
+F063	direct	choice-export,pdf:choice-plain	A populated list box remains a plain choice field.	It exports DE and has neither rich value nor RichText bit.
+F064	partial	rich-initial,rich-plain,pdf:new-rich,pdf:old-erased	The rich appearance is regenerated on a styled edit.	Old disappears and BoldItalic is drawn. This cannot prove replacement beyond the text block.
+F065	direct	font-face,pdf:font-identity	Trace the active Helvetica resource through both dictionaries.	The appearance font and DR.Font point to the same indirect object.
+F066	direct	pdf:bbox-left,pdf:bbox-middle,pdf:bbox-right,pdf:bbox-wide,pdf:bbox-thin	Compare five unrotated normal bounding boxes.	The origin is zero and dimensions equal the corresponding rectangle extents.
+F067	partial	pdf:form-type,pdf:normal-types	Inspect FormType and Matrix on the five text appearances.	Expect type 1 and identity matrix. Other optional defaults are not exhaustively audited.
+F068	editorial	-	The target of an example reference changed.	Check the example reference in the two texts. An actual Tx block is inspected under F079.
+F069	direct	pdf:operators	Parse the five effective DA programs as PDF content.	Each program in this simple fixture uses Tf followed by g and no drawing operators.
+F070	direct	fixed-size,pdf:tf-operands,pdf:tf-sizes	Check operator arity, name and numeric operands.	Each Tf has one name and one number and the sizes match the requested styles.
+F071	direct	pdf:tf-resources,pdf:form-dr	Resolve every editing font operand in DR.Font.	All five effective Tf resource names have font entries.
+F072	direct	auto-size,fixed-size,pdf:tf-sizes,pdf:auto-drawn,pdf:explicit-drawn	Distinguish a requested auto size from an explicit size.	A zero request yields a positive drawing size. Explicit 12 remains 12.
+F073	partial	width-input,width-auto,pdf:auto-drawn,pdf:bbox-wide,pdf:bbox-thin	Keep text and height fixed while varying horizontal space.	This Acrobat build selects a smaller size in the narrow box. This observation is implementation specific.
+F074	direct	pdf:matrix-count	Count Tm operators in the generated DA examples.	No effective program has more than one Tm.
+F075	partial	format:before,format:after,format:pdf:changed,format:pdf:matrix-scale,format:pdf:translation	A nonidentity Tm and unusual translation expose regeneration behavior. Acrobat also uses a separate Td.	Inspect the first four Tm operands and whether Acrobat replaces the final two after editing. Check the effective text position separately.
+F076	partial	pdf:matrix-count,pdf:placement	Inspect effective positioning when DA has no Tm.	Acrobat emits Td between Tf and Tj. This verifies positioning order without claiming the literal Tm instruction.
+F077	partial	plain-edit,pdf:font-identity	The saved appearance after editing resolves its font through DR.	A pre-existing appearance missing this resource is needed to prove the copy operation.
+F078	partial	format:after,format:pdf:changed,format:pdf:local-resource,format:pdf:default-resource	A regenerated form XObject and AcroForm deliberately share a font resource name.	After the edit require Courier in the appearance and Helvetica in DR under the same name.
+F079	editorial	-	EC3 corrects an example reference. The example still uses a marked Tx block.	Inspect the updated reference separately from the marked content inspection in F080.
+F080	partial	pdf:marked,pdf:placement	Acrobat produces a complete Tx block on a new field.	Check the opening BMC and closing EMC. Appending to an existing stream without Tx is a separate case.
+F081	partial	literal-text,literal-span,pdf:literal-text,pdf:body	Verify an XHTML body and literal handling of user-supplied angle brackets.	Text survives XML escaping. This does not certify the full external grammar.
+F082	direct	pdf:span-bold,pdf:span-italic,pdf:span-text	Style declarations occur on the two intended runs.	The first run carries weight and the second carries italic style.
+F083	partial	pdf:observed-spec,pdf:xfa-namespace	Record the Acrobat compatibility marker separately from the normative dependency.	This Acrobat build emits 2.0.2 on both target versions. Do not interpret that as the required PDF mapping.
+F084	partial	pdf:body	Parse the root element of the saved rich XML.	Expect an XHTML body. The alternative html wrapper is not exercised.
+F085	direct	two-lines,pdf:paragraph	Inspect a multiline field containing a carriage return.	The p element contains both lines separated by a carriage return.
+F086	partial	italic,pdf:span-italic	A styled run carries italic text through inline CSS.	Check font-style on the second span. The literal i element is not requested by the Span API.
+F087	partial	bold,pdf:span-bold	A bold run is expressed as a style declaration.	Check weight on the first span. Literal b markup is not requested by the Span API.
+F088	direct	rich-first,rich-second,pdf:span-text	The two styled runs become independent spans.	Expect separate Bold and Italic text nodes in source order.
+F089	direct	pdf:body,pdf:xfa-namespace	Parse expanded names rather than matching prefixes.	Expect the XHTML body and the XFA data namespace with its trailing slash on spec.
+F090	partial	pdf:observed-type-absent	Record a producer discrepancy rather than treating it as a normative pass.	Acrobat omits xfa:contentType in this sample. Review the 1.7 requirement independently.
+F091	partial	pdf:producer	The Acrobat compatibility hint includes a product prefix and a dotted version.	Check the producer pattern without deriving a permitted PDF 2.0 grammar from the observed value.
+F092	manual	-	Local numeric version comparison is not exposed by the API.	Use fixtures with 5.2, 5.2.0 and 5.13 and observe a processor that exposes its compatibility decision.
+F093	partial	pdf:observed-spec	The named XFA compatibility attribute is recorded for both editions.	Acrobat writes 2.0.2 on both. Compare the producer convention with the target specification separately.
+F094	direct	span-align,pdf:rich-align	Apply right alignment to an individual rich run.	The span property and serialized text-align declaration agree.
+F095	partial	superscript,base-text,pdf:rich-offset	The Span API reports superscript and serializes vertical-align.	The declaration is present. A positive nonzero physical shift is not inferred.
+F096	direct	override-size,pdf:rich-size,pdf:rich-override	A local size overrides the default in the saved appearance.	Verify 14 points in the API, XML and normal stream.
+F097	direct	italic,pdf:span-italic	Check the named italic style in the run and its XML.	Both representations identify italic.
+F098	direct	bold,pdf:span-bold	Check the weight value and its keyword serialization.	Acrobat returns weight 700 and serializes bold.
+F099	partial	pdf:rich-family	A family list is serialized in the field XML.	Verify Helvetica followed by sans-serif. A missing-glyph fallback needs additional fonts.
+F100	partial	pdf:rich-shorthand,pdf:rich-family,pdf:rich-default	Compare Acrobat DS shorthand with longhand XML declarations.	Both representations carry Helvetica and the default style carries 11 points. This is a producer observation.
+F101	direct	blue,pdf:rich-color	Check rich run RGB color serialization.	Blue is preserved as hexadecimal 0000FF.
+F102	partial	pdf:rich-rgb,pdf:rich-color	Follow a concrete RGB rich style into its normal appearance.	The stream sets DeviceRGB blue. No non-RGB or ICC conversion is exercised.
+F103	partial	underlined,struck,pdf:rich-decorations	Apply underline and strikethrough simultaneously.	Both survive in text-decoration. Extended double and word-only modes are not tested.
+F104	direct	condensed,pdf:rich-width	Check a condensed run independently of normal weight.	The saved font-stretch keyword agrees with the Span API.
+F105	direct	rich-bit,pdf:rich-flag,pdf:rich-storage	The authored text field stores its rich value with the RichText flag.	Check bit 26 and an RV text string.
+F106	partial	rich-bit,pdf:rich-flag,pdf:rich-storage	An inline rich field supplies a flag control.	The special legacy recommendation for an RV stream requires an oversized fixture.
+F107	direct	markup-text,markup-bold,pdf:note-rich,pdf:note-storage	The rich markup rule has moved to annotation clauses.	Check Note in RC and confirm distinct rich storage keys on the widget and annotation. The reference move itself is editorial.
+F108	direct	pdf:note-default,pdf:rich-default	Free-text default style is addressed by the annotation clause.	Compare distinct annotation and field DS values on the same document. The reference move itself is editorial.
+F109	partial	default-size,override-size,pdf:rich-default,pdf:rich-override,pdf:rich-family	Compare the default font family with an explicit size override.	The default is 11 points and the styled run draws at 14. This covers one inheritance combination.
+F110	direct	rich-plain,pdf:rich-plain,pdf:new-rich	Observe the retained plain fallback and compare the drawn text.	Both equal BoldItalic without XML markup. This does not reinstate a removed recommendation.
+F111	partial	pdf:rich-da,pdf:rich-default	The saved rich field retains an effective editing appearance.	Check 11 points in the effective DA and DS. No pre-existing file is reopened for a second save.
+F112	partial	pdf:rich-family,pdf:rich-shorthand	A real and generic font family occur in preference order.	Check family order in both encodings. Installed-face selection is not directly observable.
+F113	partial	pdf:font-identity,pdf:rich-da	The rich editing font is named in DA. Plain text AP and DR share the same face.	A competing installed font and a distinct embedded face are needed to prove the rich preference.
+F114	partial	literal-text,pdf:literal-text,pdf:no-link	Literal input containing an anchor stays data.	The parsed XML contains no a element. Active links are outside this inert fixture.
+F115	partial	format:indent,format:pdf:indent	Paragraph indentation read and preserved. No measurement of baseline spacing.	Require AV in the rich spans and preservation of the inserted text-indent style.
+F116	manual	-	The test does not paginate formatted content across widgets.	Compare an authored two-page paragraph and its block alignment before and after a save.
+F117	partial	format:tracking,format:pdf:tracking	Absolute tracking round trip. No check of the actual advance or relative units.	Require AV and the 1.5pt declaration after Acrobat saves.
+F118	partial	format:scales,format:pdf:scales	Authored scale declarations through Acrobat. No glyph measurement.	Require AV and the horizontal scaling declaration after saving.
+F119	partial	format:kern,format:pdf:kern	Pair kerning declaration only. Actual shaping is not measured.	Require AV and preservation of the pair-kerning token.
+F120	manual	-	The API example supplies no tab stop or leader declarations.	Compare an authored tabbed paragraph against the requested stop coordinates and leader pattern.
+F121	partial	format:ordered,format:pdf:ordered	An ordered list starts at four. The input probes reader behavior, not the availability of the syntax in PDF 1.7.	Compare logical text, list structure and start number after saving. Plain paragraphs lose list semantics.
+F122	partial	space-plain,space-rich,pdf:rich-space	The script sets three consecutive spaces.	Both API values and parsed RV retain all three. No particular spacerun encoding or rendered width is inferred.
+F123	partial	literal-span,pdf:literal-text,pdf:no-object	A literal object tag is treated as text without dereferencing data.	Verify no embedded object node was created. Active external object resolution is excluded.

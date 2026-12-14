@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krilla · AcroForm · Prüfnachweis</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#172d40;font:16px/1.53 system-ui,sans-serif}
+main{max-width:1220px;margin:auto;padding:30px 4%}header{color:#476171;font-weight:650;letter-spacing:.1em}
+h1{font-size:clamp(28px,4vw,47px);letter-spacing:-.04em;margin:8px 0}
+a,b,summary{color:#05665e}a{text-underline-offset:3px}
+nav{display:flex;flex-wrap:wrap;gap:8px;position:sticky;top:0;padding:16px 0;background:#f4f6f7;z-index:1}
+input,select,button{padding:9px;border:1px solid #bdc9d0;border-radius:6px;color:inherit;background:white;font:inherit}
+input{flex:1;min-width:170px}button,summary{cursor:pointer}
+article{margin:12px 0;background:white;padding:18px;border:1px solid #d6dee1;border-radius:8px;overflow-wrap:anywhere;scroll-margin-top:160px}
+h2{font-size:18px;margin:6px 0}p{margin:8px 0}aside{background:#e2eeef;border-radius:7px;padding:12px}
+strong{color:#8f420f}code{white-space:pre-wrap}summary{font-weight:600}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+section>div{background:#f0f5f6;padding:10px 12px;border-radius:6px}
+details{margin-top:10px}small{color:#42596b}
+@media(max-width:720px){nav{position:static}select{max-width:100%}section{display:block}}
+</style>
+<main><header>KRILLA &nbsp; / &nbsp; ACROFORM &nbsp; / &nbsp; ISO 32000</header>
+<h1>Prüfnachweis zu 435 Vergleichspunkten</h1>
+<p id="overview"></p>
+<aside>Die Einstufung beschreibt den Umfang der Prüfung. „Direkt“ belegt den angegebenen Einzelfall. „Teilweise“ lässt Aspekte offen. Ein Befund ist eine Abweichung vom Prüfwert. Das kann auch eine Grenze der Acrobat-API sein. Die Angabe „ohne Lauf“ betrifft den externen Vergleich. Zugeordnete Rust-Tests stehen separat.</aside>
+<p><a href="coverage.tsv">Matrix</a> · <a href="observations.tsv">Alle Messwerte</a> · <a href="findings.tsv">Abweichungen</a> · <a href="README.md">Methodik</a></p>
+<nav><input id="q" type="search" aria-label="Suche" placeholder="ID, Test, Klausel …">
+<select id="topic" aria-label="Bereich"><option value="">Alle Bereiche</option></select>
+<select id="level" aria-label="Abdeckung"><option value="">Alle Stufen</option></select>
+<select id="source" aria-label="Methode"><option value="">Alle Methoden</option><option>Acrobat JS</option><option>Saved PDF</option><option>FDF / offline</option></select>
+<select id="state" aria-label="Ergebnis"><option value="">Alle Ergebnisse</option><option value="FINDING">Mit Befund</option><option value="PASS">Ohne Befund</option><option value="N/A">Ohne Lauf</option></select>
+<button id="clear">Zurücksetzen</button></nav>
+<b id="count"></b><div id="results"></div></main>
+<script>
+const data=/*DATA*/;
+const el=k=>document.getElementById(k),rows=data.rows;
+const labels={direct:"Direkt",partial:"Teilweise",manual:"Manuell",structural:"Strukturprüfung offen",editorial:"Redaktionell"};
+const topics={controls:"Feldtypen und Widgets",fields:"Feldbaum und Rich Text",actions:"Aktionen und FDF",signatures:"Signaturen"};
+const status=r=>r["1.7"]==="FINDING"||r["2.0"]==="FINDING"?"FINDING":r["1.7"];
+for(const [id,mapping] of [["topic",topics],["level",labels]])for(const [key,value] of Object.entries(mapping))el(id).add(new Option(value+" ("+rows.filter(r=>r[id==="level"?"coverage":"topic"]===key).length+")",key));
+el("overview").textContent=rows.filter(r=>r.keys.length).length+" Punkte mit Messwerten · "+rows.filter(r=>r.sources.includes("Acrobat JS")).length+" mit Acrobat-JavaScript · "+rows.filter(r=>status(r)==="FINDING").length+" mit Befund";
+const esc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+function edition(r,ver){
+ const checks=data.evidence[ver][r.topic],status=r[ver],tag=status==="PASS"?"<b>Prüfwerte erfüllt</b>":status==="FINDING"?"<strong>Befund</strong>":"Ohne Lauf";
+ const k=r.keys.filter(k=>Object.hasOwn(checks,k)),target=r.keys.some(k=>k.startsWith("conflict:"))?"conflicts-input":r.keys.some(k=>k.startsWith("format:"))?"formatting":r.topic;
+ let links=[];
+ if(k.some(key=>!key.startsWith("fdf:")))links.push('<a href="'+ver+'/'+target+'.pdf">PDF</a>');
+ if(k.some(key=>key.startsWith("fdf:")))links.push('<a href="'+ver+'/'+(r.topic==="fields"?"fields-transfer.log":"fdf.log")+'">Offline-Protokoll</a>');
+ return '<div><b>PDF '+ver+'</b> · '+tag+'<br>'+esc(r[ver==="1.7"?"pdf17":"pdf20"])+
+ (k.length?'<details><summary>Messwerte ('+k.length+')</summary>'+links.join(' · ')+k.map(key=>{
+ const v=checks[key];return '<p>'+(v.ok?'<b>✓</b>':'<strong>Abweichung</strong>')+' <code>'+esc(key)+'</code><br>Ist · '+esc(v.actual)+'<br>Soll · '+esc(v.expected)+'</p>'
+ }).join("")+'</details>':'')+'</div>';
+}
+function show(){
+ const q=el("q").value.toLowerCase(),t=el("topic").value,l=el("level").value,s=el("state").value,m=el("source").value;
+ const found=rows.filter(r=>(!t||r.topic===t)&&(!l||r.coverage===l)&&(!s||status(r)===s)&&(!m||r.sources.includes(m))&&JSON.stringify(r).toLowerCase().includes(q));
+ el("count").textContent=found.length+" / "+rows.length+" Punkte";
+ el("results").innerHTML=found.map(r=>'<article id="'+r.id+'"><small><a href="#'+r.id+'">'+r.id+'</a> · '+topics[r.topic]+' · '+r.category+' · '+labels[r.coverage]+' · '+r.sources.join(" / ")+'</small><h2>'+esc(r.comparison)+'</h2><section>'+edition(r,"1.7")+edition(r,"2.0")+'</section><p><b>Umfang</b> · '+esc(r.scope)+'</p><p><b>Prüfkriterium</b> · '+esc(r.oracle)+'</p><details><summary>Krilla und ergänzende Prüfung</summary><p>'+esc(r.krilla)+'</p><code>'+esc(r.rust||"Kein direkter Rust-Test")+'</code><p>'+esc(r.rust_scope)+'</p><p>'+esc(r.procedure)+'</p></details></article>').join("");
+}
+function clearAll(){for(const id of ["q","topic","source","state","level"])el(id).value="";show()}
+el("clear").onclick=clearAll;document.querySelector("nav").oninput=show;show();
+if(location.hash)el(location.hash.slice(1))?.scrollIntoView();
+</script></html>

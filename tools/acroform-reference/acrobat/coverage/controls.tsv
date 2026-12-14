@@ -1,0 +1,67 @@
+C001	direct	signature,tx,checkbox,combo,many,pdf:sign-type	All four field types and list multiselect.	Verify Sig, Tx, Btn and Ch and the two selected exports.
+C002	direct	push,single-type,checkbox,pdf:push,pdf:radio,pdf:check	Three button APIs and their saved subtype masks.	Button, radio and checkbox masks must be distinct.
+C003	partial	single-second,pdf:radio	Selected radio with bit 15. No pointer deselection.	Try to deselect the only active widget in the UI.
+C004	partial	pdf:unplaced	A pre-existing radio with NoToggleToOff and no widgets round-trips through Acrobat.	Inspect the saved mask, Off value and absence of placements. Neither specification defines a gesture without a widget.
+C005	direct	single-type,pdf:single-type,pdf:radio	Radio subtype.	Btn with bit 16 and no bit 17.
+C006	direct	push,pdf:press-type,pdf:push	Pushbutton subtype.	Btn with bit 17 and no bit 16.
+C007	direct	together-type,together-export,together-first,together-second,together-last,pdf:unison,pdf:unison-states	Matching states on separate pages.	Bit 26 selects both matching widgets and leaves the third off.
+C008	editorial	-	The processor name changes.	Compare activation wording in both clauses. A live click cannot distinguish terminology.
+C009	direct	push,pdf:momentary	Common momentary representation.	Omit both V and DV. The EC3 deletion does not mandate emitting them.
+C010	direct	checkbox,pdf:active-type,pdf:check	Checkbox subtype.	Btn with both radio and push flags clear.
+C011	partial	off,pdf:copy-off	Off value and saved AS. No dedicated checkbox off stream produced.	If an off appearance exists require the spelling Off.
+C012	partial	on,on-export,pdf:check-on	Localized on name, recorded separately from the English recommendation.	The selected on name is distinct from Off. Yes is advisory in 1.7.
+C013	direct	on-export,pdf:check-state	Single checkbox appearance state.	Saved V and AS match.
+C014	partial	copy-on,copy-off,pdf:copy-off	Synchronized copies only.	Inspect independently selected indexed checkbox siblings separately.
+C015	partial	conflict:box-as	Seeded mismatch. JS isBoxChecked can expose logical V instead of the rendered state.	Compare visible drawing against Off AS, independently of the reported API state.
+C016	partial	on-export,single-export,pdf:radio-opt,pdf:active-index	The indexed example uses the common button option representation on a radio group.	Compare duplicate checkbox exports separately.
+C017	direct	copy-on,copy-off,pdf:copy-off	Shared checkbox placements across pages.	Both widgets switch on and off together.
+C018	direct	single-first,together-first,pdf:unison	Compare matching exports with unison toggled.	Only unison activates the other matching widget.
+C019	direct	single-second,pdf:radio-opt,pdf:radio-states	Three kids in insertion order.	Their exports follow the three positions in Opt.
+C020	direct	single-export,pdf:active-index,pdf:number-names	Numeric naming is permitted. This checks one Adobe representation.	The second selected widget maps to the name /1.
+C021	partial	inherit-export,pdf:parent-opt	Read inherited Opt via exportValues and inspect preserved parent data.	The supplied parent export is Mail. Record any viewer fallback separately.
+C022	direct	single-first,single-second,single-last,together-first,together-second,together-last	Exclusive and unison behavior.	Only identical exports with unison enabled activate together.
+C023	direct	single-type,pdf:radio,pdf:single-type	Radio flag and field type.	Btn with radio flag. This fixture sets NoToggleToOff.
+C024	partial	single-export,pdf:radio-states,pdf:active-index	The current state selects the second child.	Also check the initial default on a fresh radio before selection.
+C025	direct	single-last,pdf:radio-ap,pdf:off-case,pdf:number-names	Radio AP state names.	An optional off drawing uses Off. Its absence is permitted.
+C026	direct	single-second,pdf:radio-states	Appearance states for the exclusive group.	Only the active AS equals V. Inactive siblings are Off.
+C027	partial	conflict:radio-as,conflict:radio-off	Contradictory radio V and AS. The JavaScript result is a diagnostic proxy.	Compare the rendered second button with its saved AS before any update.
+C028	partial	single-unicode,together-unicode,pdf:radio-opt	Non-ASCII export round trip.	Preserve Grüße. This does not distinguish legal byte encodings.
+C029	direct	tx,pdf:plain-type	Text field family.	Text API and Tx in the field dictionary.
+C030	direct	one-line,newline,pdf:multi,pdf:txflags	Single and multiline fields.	A multiline field retains a line break and bit 13.
+C031	direct	password,pdf:password	Empty password widget only.	Password property and bit 14 agree.
+C032	partial	empty-password,pdf:no-secret	No credentials entered.	An empty password leaves no stored secret. Test interactive masking separately.
+C033	direct	file,pdf:fileselect	Inert pre-existing file-select field. No file is accessed.	Read bit 21 and preserve it on save.
+C034	direct	spell,pdf:txflags	Spell checking disabled.	doNotSpellCheck corresponds to bit 23.
+C035	direct	no-scroll,scroll,pdf:multi,pdf:txflags	Single-line non-scrolling and scrolling multiline controls.	Bit 24 is independent of bit 13.
+C036	partial	no-scroll,pdf:txflags	Configuration only.	Manually type beyond the visible width and inspect accepted characters.
+C037	manual	-	Non-interactive overflow is a producer recommendation.	Compare measured advances with the clipping area for a long non-scrolling value.
+C038	direct	comb,comb-limit,pdf:comb,pdf:max	Positive comb configuration.	Require MaxLen 4 and bit 25 without Multiline, Password or FileSelect.
+C039	partial	comb-text,pdf:max	Content and cell count only.	Measure four equally spaced positions in the rendered widget.
+C040	direct	rich-plain,rich-bold,pdf:rich,pdf:pair	Rich span and fallback.	Save RV, plain V and bit 26. The API reports a bold span.
+C041	partial	pdf:plain,pdf:pair	Non-null values only.	Check the separate null and stream cases in addition to the strings.
+C042	partial	plain-size,pdf:plain-da,pdf:plain-ap	Plain styling and generated normal appearance.	Check that all painted runs use the effective default style.
+C043	manual	-	No HTML file transfer.	Check multipart boundaries and parts using a separate isolated receiver.
+C044	manual	-	No file attachment or transmission.	Inspect an offline FDF file selection for a file specification.
+C045	manual	-	No XML transmission.	Inspect an isolated XML export for omission of file-select data.
+C046	partial	no-limit,comb-limit,pdf:max	Zero limit through the API and positive saved value.	Check negative and inherited MaxLen with independent negative controls.
+C047	direct	list,combo,pdf:list-type,pdf:choice-type	List and combo field families.	Both serialize Ch.
+C048	direct	combo,pdf:combo,pdf:list	Combo versus list.	Only combo sets bit 18.
+C049	direct	custom,pdf:editable	Free text outside the option array.	Editable combo sets bits 18 and 19 and accepts Custom.
+C050	manual	-	Acrobat setItems supplies an already ordered array.	Compare a sorted Krilla export to its unsorted control with differing export and display order.
+C051	partial	first-label,first-value,pdf:opt	Inspect item order through the API and saved array.	Zulu stays first. Compare the visual popup separately.
+C052	direct	one,scalar,many,pdf:list,pdf:multi-value	One and multiple selections.	Bit 22 enables the array of selected exports.
+C053	direct	choice-spell,pdf:editable	Editable combo with spell-check suppression.	Bits 18, 19 and 23 are set together.
+C054	direct	commit,deferred,pdf:combo,pdf:editable	Immediate and deferred controls.	Only the immediate control sets bit 27.
+C055	partial	commit,deferred	Configuration without UI timing.	Record actual commit and blur event ordering with physical input.
+C056	direct	string-item,pdf:string,pdf:opt	Plain strings and export/display pairs.	Preserve both forms in Opt.
+C057	direct	first-value,first-label,pdf:opt	First item carries distinct export and display text.	Pair order is export then label.
+C058	partial	empty	Before assignment the list reports no items.	Check serialized missing Opt independently of an empty array.
+C059	partial	pdf:offset	Initial offset only.	The effective top index defaults to zero. Test nonzero scrolling separately.
+C060	direct	indices,pdf:index-array	Non-contiguous selection.	The saved indices are ascending and zero-based.
+C061	direct	duplicate,label,export,pdf:dup-index,pdf:scalar	Single selection with duplicate exports.	Deutsch is index 1 and V is de.
+C062	partial	many,pdf:index-array,pdf:multi-value	Adobe keeps I for multiple selections.	Verify array representation. A positive sample cannot prove a requirement was removed.
+C063	partial	duplicate,pdf:dup-index	Indexed single selection saved in both editions.	Check the old recommendation independently of the ambiguous example.
+C064	partial	conflict:list-v,conflict:list-i	A conflicting I points to the middle option while V contains the first and last.	V should govern selection. Compare the API value and index reports and inspect display separately.
+C065	partial	scalar,many,pdf:multi-value,pdf:scalar	Scalar and array serialization.	Check an unselected default separately.
+C066	partial	export,label,pdf:scalar,pdf:choice-ap	Adobe stores the export and exposes the display label separately.	Verify the painted label separately. This example does not settle ambiguous wording.
+W001	partial	pdf:plain-ap,pdf:choice-ap,pdf:required-ap	Check normal appearances and, for PDF 2.0, missing AP on all non-point widgets of the Adobe control document.	Report every non-exempt widget missing AP. The 1.7 general rule is optional.
