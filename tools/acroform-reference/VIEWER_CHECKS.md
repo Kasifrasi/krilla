@@ -157,7 +157,7 @@ including save and reopen. A static render cannot exercise the live editor.
 Run each available setting separately and record unavailable controls. Inspect saved values independently of the visible text. Do not mark the reader matrix complete from structural tests.
 
 
-The optional script test simulates an invalid change before commit.
+The [optional script test](README.md) simulates an invalid change before commit.
 With validation only at commit, PDF.js 5.6.205 emitted an empty field value
 for rejected letters. The shared-function example now also checks the proposed
 change in /K. Applications should still validate submitted values independently.

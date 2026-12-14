@@ -6,6 +6,7 @@ a change to Acrobat's security preferences.
 
 | Scope | Command or entry point |
 | --- | --- |
+| [Rich text, independent Acrobat fields and editing](rich_text/README.md) | `python tools/acroform-reference/acrobat/rich_text/run.py` |
 | Rust capture, PDFBox, veraPDF and writer audit | `python tools/acroform-reference/acrobat/editions/suite.py --without-adobe` |
 | The same checks with live Acrobat references | `python tools/acroform-reference/acrobat/editions/suite.py` |
 | Include editing, saving, reopening and negative controls | `python tools/acroform-reference/acrobat/editions/suite.py --roundtrip` |

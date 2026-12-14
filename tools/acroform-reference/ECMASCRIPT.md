@@ -1,6 +1,6 @@
 # ECMAScript for interactive forms
 
-The AcroForm suite checks serialized actions and reader behavior.
+The [AcroForm suite](README.md) checks serialized actions and reader behavior.
 Krilla writes PDFs and never executes embedded
 programs. A form must open with useful values and normal appearances when
 the reader disables scripting.

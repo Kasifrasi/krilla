@@ -1,3 +1,5 @@
+mod adobe;
+
 use super::*;
 use crate::{metadata_2, settings_1, settings_26, settings_7, NOTO_SANS};
 use krilla::configure::{ConfigurationBuilder, PdfVersion};
