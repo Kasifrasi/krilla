@@ -6,7 +6,7 @@ use std::ops::DerefMut;
 
 use pdf_writer::types::TabOrder;
 use pdf_writer::writers::NumberTree;
-use pdf_writer::{Chunk, Finish, Ref, TextStr};
+use pdf_writer::{Chunk, Finish, Name, Ref, TextStr};
 
 use crate::action::{Action, JavaScriptAction};
 use crate::annotation::AnnotationType;
@@ -187,6 +187,33 @@ impl Default for PageSettings {
     }
 }
 
+// A template can own widgets but never consumes a page index or a tag-tree key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum PageTarget {
+    Visible(usize),
+    Template(Ref),
+}
+
+impl PageTarget {
+    fn index(self) -> Option<usize> {
+        match self {
+            Self::Visible(index) => Some(index),
+            Self::Template(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct WidgetId(pub PageTarget, pub usize);
+
+impl WidgetId {
+    pub(crate) fn tag(self) -> Option<AnnotationIdentifier> {
+        self.0
+            .index()
+            .map(|page| AnnotationIdentifier::new(page, self.1))
+    }
+}
+
 /// A single page.
 ///
 /// You cannot create an instance of this type yourself. Instead, you should use the
@@ -200,7 +227,7 @@ pub struct Page<'a> {
     sc: &'a mut SerializeContext,
     chunk_container: &'a mut ChunkContainer,
     page_settings: PageSettings,
-    page_index: usize,
+    target: PageTarget,
     page_stream: Stream,
     num_mcids: i32,
     annotations: Vec<Annotation>,
@@ -210,14 +237,14 @@ impl<'a> Page<'a> {
     pub(crate) fn new(
         sc: &'a mut SerializeContext,
         chunk_container: &'a mut ChunkContainer,
-        page_index: usize,
+        target: PageTarget,
         page_settings: PageSettings,
     ) -> Self {
         Self {
             sc,
             chunk_container,
             page_settings,
-            page_index,
+            target,
             num_mcids: 0,
             page_stream: Stream::empty(),
             annotations: vec![],
@@ -259,16 +286,21 @@ impl<'a> Page<'a> {
     }
 
     /// Add a tagged annotation to the page.
+    /// On a hidden template this adds an untagged annotation and returns a dummy identifier.
     pub fn add_tagged_annotation(&mut self, mut annotation: Annotation) -> Identifier {
         let annot_index = self.annotations.len();
-        let ai = AnnotationIdentifier::new(self.page_index, annot_index);
+        let Some(page_index) = self.target.index() else {
+            self.add_annotation(annotation);
+            return Identifier::dummy();
+        };
+        let ai = AnnotationIdentifier::new(page_index, annot_index);
         let struct_parent = self.sc.register_annotation_parent(ai);
         annotation.struct_parent = struct_parent;
         self.add_annotation(annotation);
 
         match struct_parent {
             None => Identifier::dummy(),
-            Some(_) => Identifier::new_annotation(self.page_index, annot_index),
+            Some(_) => Identifier::new_annotation(ai.page_index, ai.annot_index),
         }
     }
 
@@ -276,6 +308,9 @@ impl<'a> Page<'a> {
     ///
     /// For PDF/UA-1, put the returned identifier in its own [Form](crate::tagging::Tag::Form)
     /// tag group, even when multiple widgets share a field.
+    ///
+    /// Hidden templates share the document field tree but have no structure
+    /// identifiers. Their widgets return a dummy identifier.
     ///
     /// Include the field in this document's field tree before finishing the document.
     /// Use the field that created the widget. A different field or a non-widget
@@ -309,7 +344,12 @@ impl<'a> Page<'a> {
         widget.set_parent(parent_ref);
 
         let annot_index = self.annotations.len();
-        let ai = AnnotationIdentifier::new(self.page_index, annot_index);
+        let id = WidgetId(self.target, annot_index);
+        field.annotations.push(id);
+        let Some(ai) = id.tag() else {
+            self.add_annotation(annotation);
+            return Identifier::dummy();
+        };
         if self.sc.accessibility().is_some() {
             // PDF/UA-1 §7.18 exempts hidden widgets and those outside the
             // effective crop box. Print-only widgets are not hidden.
@@ -339,11 +379,9 @@ impl<'a> Page<'a> {
         annotation.struct_parent = struct_parent;
         self.add_annotation(annotation);
 
-        field.annotations.push(ai);
-
         match struct_parent {
             None => Identifier::dummy(),
-            Some(_) => Identifier::new_annotation(self.page_index, annot_index),
+            Some(_) => Identifier::new_annotation(ai.page_index, ai.annot_index),
         }
     }
 
@@ -358,7 +396,7 @@ impl<'a> Page<'a> {
         });
 
         let page_identifier = if self.sc.serialize_settings().enable_tagging {
-            Some(PageTagIdentifier::new(self.page_index, 0))
+            self.target.index().map(|i| PageTagIdentifier::new(i, 0))
         } else {
             None
         };
@@ -389,8 +427,9 @@ impl Drop for Page<'_> {
         let page_settings = std::mem::take(&mut self.page_settings);
 
         let struct_parent = self
-            .sc
-            .register_page_struct_parent(self.page_index, self.num_mcids);
+            .target
+            .index()
+            .and_then(|i| self.sc.register_page_struct_parent(i, self.num_mcids));
 
         let stream = std::mem::replace(&mut self.page_stream, Stream::empty());
         let page = InternalPage::new(
@@ -399,7 +438,7 @@ impl Drop for Page<'_> {
             annotations,
             struct_parent,
             page_settings,
-            self.page_index,
+            self.target,
         );
         self.sc.register_page(page);
     }
@@ -437,7 +476,7 @@ pub(crate) struct InternalPage {
     pub stream_resources: ResourceDictionary,
     pub stream_chunk: Deferred<Chunk>,
     pub page_settings: PageSettings,
-    pub page_index: usize,
+    pub target: PageTarget,
     pub struct_parent: Option<i32>,
     pub annotations: Vec<Annotation>,
 }
@@ -477,44 +516,32 @@ impl crate::resource::ResourcesExt for pdf_writer::Dict<'_> {
     }
 }
 
-pub(crate) fn write_page_template(
-    sc: &mut SerializeContext,
-    chunks: &mut ChunkContainer,
-    size: Size,
-    draw: impl FnOnce(&mut Surface<'_>),
-) -> Ref {
-    use pdf_writer::Name;
-
-    // Templates live outside the page tree and cannot own page identifiers.
-    let builder = ContentBuilder::new(page_root_transform(size.height()), false, sc);
-    let mut stream = Stream::empty();
-    let mut surface = Surface::new(
-        sc,
-        chunks,
-        builder,
-        Transform::identity(),
-        None,
-        Box::new(|content, _| stream = content),
-    );
-    draw(&mut surface);
-    surface.finish();
-
-    let (contents, resources, stream_chunk) = page_stream(stream, sc);
-    chunks.streams.pages.push(stream_chunk);
-    let id = sc.new_ref();
-    let mut template = chunks.non_stream.pages.indirect(id).dict();
-    template.pair(Name(b"Type"), Name(b"Template"));
-    template.pair(
-        Name(b"MediaBox"),
-        pdf_writer::Rect::new(0.0, 0.0, size.width(), size.height()),
-    );
-    template.pair(Name(b"Contents"), contents);
-    resources.to_pdf_resources(
-        &mut template,
-        sc,
-        &mut chunks.non_stream.resource_dictionaries,
-    );
-    id
+impl PageSettings {
+    fn write_actions(
+        &self,
+        target: PageTarget,
+        dict: &mut pdf_writer::Dict<'_>,
+        sc: &mut SerializeContext,
+        scripts: &mut Chunk,
+    ) -> KrillaResult<()> {
+        if self.open_action.is_none() && self.close_action.is_none() {
+            return Ok(());
+        }
+        sc.register_validation_error(match target {
+            PageTarget::Visible(i) => ValidationError::ContainsPageActions(i),
+            PageTarget::Template(_) => ValidationError::ContainsTemplateActions,
+        });
+        let mut aa = dict
+            .insert(Name(b"AA"))
+            .start::<pdf_writer::writers::AdditionalActions>();
+        if let Some(action) = &self.open_action {
+            action.serialize(sc, scripts, aa.page_open(), sc.location)?;
+        }
+        if let Some(action) = &self.close_action {
+            action.serialize(sc, scripts, aa.page_close(), sc.location)?;
+        }
+        Ok(())
+    }
 }
 
 impl InternalPage {
@@ -524,7 +551,7 @@ impl InternalPage {
         annotations: Vec<Annotation>,
         struct_parent: Option<i32>,
         page_settings: PageSettings,
-        page_index: usize,
+        target: PageTarget,
     ) -> Self {
         let (stream_ref, stream_resources, stream_chunk) = page_stream(stream, sc);
 
@@ -535,7 +562,7 @@ impl InternalPage {
             struct_parent,
             annotations,
             page_settings,
-            page_index,
+            target,
         }
     }
 
@@ -544,14 +571,14 @@ impl InternalPage {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
-        singles: &std::collections::HashMap<AnnotationIdentifier, Ref>,
+        singles: &std::collections::HashMap<WidgetId, Ref>,
     ) -> KrillaResult<()> {
         let mut annotation_refs = vec![];
 
         let has_annotations = !self.annotations.is_empty();
         if has_annotations {
             for (index, annotation) in self.annotations.into_iter().enumerate() {
-                let key = AnnotationIdentifier::new(self.page_index, index);
+                let key = WidgetId(self.target, index);
                 if let Some(&id) = singles.get(&key) {
                     let widget = annotation.into_merged_widget(
                         sc,
@@ -564,7 +591,7 @@ impl InternalPage {
                     continue;
                 }
                 let annot_ref = match annotation.annotation_name() {
-                    Some(name) => sc.named_widget_ref(self.page_index, name)?,
+                    Some(name) => sc.named_widget_ref(self.target, name)?,
                     None => sc.new_ref(),
                 };
 
@@ -580,6 +607,37 @@ impl InternalPage {
         }
 
         let chunk = &mut chunk_container.non_stream.pages;
+        let PageTarget::Visible(page_index) = self.target else {
+            // ISO 32000-1, 12.7.6. A hidden template has no /Parent or /B.
+            let mut template = chunk.indirect(root_ref).dict();
+            template.pair(Name(b"Type"), Name(b"Template"));
+            template.pair(
+                Name(b"MediaBox"),
+                self.page_settings.media_box().to_pdf_rect(),
+            );
+            template.pair(Name(b"Contents"), self.stream_ref);
+            self.stream_resources.to_pdf_resources(
+                &mut template,
+                sc,
+                &mut chunk_container.non_stream.resource_dictionaries,
+            );
+            self.page_settings.write_actions(
+                self.target,
+                &mut template,
+                sc,
+                &mut chunk_container.streams.scripts,
+            )?;
+            if has_annotations {
+                let refs: Vec<_> = annotation_refs.into_iter().map(|(r, _)| r).collect();
+                template
+                    .insert(Name(b"Annots"))
+                    .array()
+                    .items(refs.iter().copied());
+                sc.template_annotations.insert(root_ref, refs);
+            }
+            chunk_container.streams.pages.push(self.stream_chunk);
+            return Ok(());
+        };
         let mut page = chunk.page(root_ref);
         self.stream_resources.to_pdf_resources(
             &mut page,
@@ -661,17 +719,12 @@ impl InternalPage {
         }
 
         // ISO 32000-1, Table 195. Page actions predate the minimum PDF 1.4.
-        if self.page_settings.open_action.is_some() || self.page_settings.close_action.is_some() {
-            sc.register_validation_error(ValidationError::ContainsPageActions(self.page_index));
-            let mut aa = page.additional_actions();
-            let scripts = &mut chunk_container.streams.scripts;
-            if let Some(action) = &self.page_settings.open_action {
-                action.serialize(sc, scripts, aa.page_open(), sc.location)?;
-            }
-            if let Some(action) = &self.page_settings.close_action {
-                action.serialize(sc, scripts, aa.page_close(), sc.location)?;
-            }
-        }
+        self.page_settings.write_actions(
+            self.target,
+            &mut page,
+            sc,
+            &mut chunk_container.streams.scripts,
+        )?;
 
         page.parent(sc.page_tree_ref());
         page.contents(self.stream_ref);
@@ -681,7 +734,7 @@ impl InternalPage {
         }
 
         // Populate the refs for each annotation in page infos.
-        let PageInfo::Krilla { annotations, .. } = &mut sc.page_infos_mut()[self.page_index] else {
+        let PageInfo::Krilla { annotations, .. } = &mut sc.page_infos_mut()[page_index] else {
             unreachable!()
         };
         *annotations = annotation_refs;

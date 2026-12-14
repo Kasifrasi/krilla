@@ -24,7 +24,7 @@ use crate::interchange::embed::EmbeddedFile;
 use crate::interchange::metadata::Metadata;
 use crate::interchange::outline::Outline;
 use crate::interchange::tagging::TagTree;
-use crate::page::{Page, PageSettings};
+use crate::page::{Page, PageSettings, PageTarget};
 #[cfg(feature = "pdf")]
 use crate::pdf::PdfDocument;
 use crate::serialize::{SerializeContext, SerializeSettings};
@@ -47,6 +47,9 @@ pub enum DocumentEvent {
     AfterPrint,
 }
 
+mod extensions;
+pub use extensions::RequirementExtension;
+
 /// Reader capabilities that can be declared with [`Document::set_requirement`].
 /// See ISO 32000-1, section 12.10 and ISO 32000-2, section 12.11.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -62,7 +65,8 @@ pub enum DocumentRequirement {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequirementOptions {
     /// PDF version for this capability (`/V`, name form). This does not
-    /// change the version of the output file.
+    /// change the version of the output file. For the dictionary form, call
+    /// [`Document::set_requirement_extensions`] after setting these options.
     pub version: Option<PdfVersion>,
     /// Penalty when this capability is unavailable, from 0 to 100 (default 100).
     pub penalty: Option<u8>,
@@ -139,7 +143,7 @@ impl Document {
         Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            page_index,
+            PageTarget::Visible(page_index),
             PageSettings::default(),
         )
     }
@@ -150,7 +154,7 @@ impl Document {
         Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            page_index,
+            PageTarget::Visible(page_index),
             page_settings,
         )
     }
@@ -173,6 +177,7 @@ impl Document {
     /// The surface uses ordinary page coordinates. This creates static artwork
     /// without widgets, page actions or structure tags. The template occupies
     /// no page index. Instantiating it is left to the reader.
+    /// See [Self::register_interactive_page_template] for widgets and page events.
     ///
     /// Returns `None` without invoking `draw` for an empty, oversized or
     /// already registered page or template name.
@@ -183,13 +188,35 @@ impl Document {
         size: crate::geom::Size,
         draw: impl FnOnce(&mut crate::surface::Surface<'_>),
     ) -> Option<()> {
+        self.register_interactive_page_template(name, size, |page| draw(&mut page.surface()))
+    }
+
+    /// Register a hidden form page with artwork, widgets and optional page actions.
+    ///
+    /// Add the widgets' fields to the document field tree exactly as for visible
+    /// pages. A field may have placements on both kinds of page. Templates do
+    /// not occupy a page index or participate in the visible structure tree.
+    /// A reader instantiates the template and handles any field renaming.
+    ///
+    /// Returns `None` without invoking `build` for invalid or duplicate names.
+    #[must_use]
+    pub fn register_interactive_page_template(
+        &mut self,
+        name: &str,
+        size: crate::geom::Size,
+        build: impl FnOnce(&mut Page<'_>),
+    ) -> Option<()> {
         let key = self.available_page_name(name)?;
-        let id = crate::page::write_page_template(
+        let settings = PageSettings::from_wh(size.width(), size.height())?;
+        let id = self.serializer_context.new_ref();
+        let mut page = Page::new(
             &mut self.serializer_context,
             &mut self.chunk_container,
-            size,
-            draw,
+            PageTarget::Template(id),
+            settings,
         );
+        build(&mut page);
+        page.finish();
         self.chunk_container.page_templates.insert(key, id);
         Some(())
     }
@@ -289,7 +316,8 @@ impl Document {
         }
     }
 
-    /// Declare a capability and replace its options. Calling
+    /// Declare a capability and replace its options, clearing any previous
+    /// [extension requirements](Self::set_requirement_extensions). Calling
     /// [`Self::set_requirement`] with `true` preserves these options.
     ///
     /// At export, non-default options require PDF 2.0, penalties must be
@@ -301,7 +329,7 @@ impl Document {
     ) {
         self.chunk_container
             .requirements
-            .insert(requirement, options);
+            .insert(requirement, (options, Vec::new()));
     }
 
     /// Set the interactive form's field tree of the document.

@@ -170,6 +170,8 @@ pub enum ValidationError {
     ContainsDocumentActions,
     /// A page includes open or close actions. The page index is zero-based.
     ContainsPageActions(usize),
+    /// A hidden page template includes open or close actions.
+    ContainsTemplateActions,
     /// The PDF contains another embedded PDF.
     ///
     /// This is currently forbidden in validated export because we cannot manually verify
@@ -633,7 +635,9 @@ impl Archival {
             // though it permits some field and widget triggers.
             (
                 _,
-                ValidationError::ContainsDocumentActions | ValidationError::ContainsPageActions(_),
+                ValidationError::ContainsDocumentActions
+                | ValidationError::ContainsPageActions(_)
+                | ValidationError::ContainsTemplateActions,
             ) => true,
             // Forbidden under all PDF/A-1 profiles.
             (
@@ -1361,6 +1365,7 @@ impl Accessibility {
                 | ValidationError::ContainsDocumentActions
                 | ValidationError::ContainsDocumentRequirements
                 | ValidationError::ContainsPageActions(_)
+                | ValidationError::ContainsTemplateActions
                 | ValidationError::MissingDocumentDate
                 | ValidationError::MissingXmpPropertyDescription { .. }
                 | ValidationError::UnsupportedXmpValueType { .. },

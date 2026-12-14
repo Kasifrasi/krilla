@@ -234,3 +234,96 @@ fn named_pages_and_hidden_templates() {
     let stream = object(contents.split_once(" 0 R").unwrap().0);
     assert!(stream.contains("1 0 0 -1 0 80 cm") && stream.contains("5 5 m"));
 }
+
+#[test]
+fn template_widgets_share_the_field_tree_without_consuming_page_indices() {
+    use krilla::{action::HideAction, form::WidgetLayout, page::PageEvent};
+
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_widget_layout(layout);
+        let mut shared = FormField::text("shared".into()).with_value(Some("EUR".into()));
+        let mut local = FormField::text("local".into());
+        let size = krilla::geom::Size::from_wh(180., 100.).unwrap();
+        let rect = Rect::from_xywh(10., 10., 130., 24.).unwrap();
+        let placement = |field: &FormField<krilla::form::kind::Text>| {
+            field
+                .new_widget_auto(rect, text_style())
+                .with_annotation_name("copy".into())
+        };
+        doc.register_interactive_page_template("Sheet", size, |page| {
+            let w = placement(&shared);
+            page.add_widget_annotation(&mut shared, w.into());
+            let w =
+                local.new_widget_auto(Rect::from_xywh(10., 50., 130., 24.).unwrap(), text_style());
+            page.add_widget_annotation(&mut local, w.into());
+            // A forward target on page 0 is distinct from the identically named template widget.
+            page.set_event_action(
+                PageEvent::Open,
+                Some(HideAction::widget(0, "copy".into(), false).into()),
+            );
+            page.set_close_action(Some(JavaScriptAction::new("/* close */").unwrap()));
+        })
+        .unwrap();
+        assert!(doc.register_named_page("Visible", 0).is_none());
+        let mut page = doc.start_page();
+        let w = placement(&shared);
+        page.add_widget_annotation(&mut shared, w.into());
+        page.finish();
+        doc.register_named_page("Visible", 0).unwrap();
+        doc.set_field_tree(FieldTree {
+            fields: vec![shared.into(), local.into()],
+        });
+        let bytes = doc.finish().unwrap();
+        let pdf = String::from_utf8_lossy(&bytes)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let reference = |marker: &str| {
+            let before = pdf.split_once(marker).unwrap().0;
+            let number = before
+                .rsplit_once(" 0 obj ")
+                .unwrap()
+                .0
+                .split_whitespace()
+                .last()
+                .unwrap();
+            format!("{number} 0 R")
+        };
+        let template = reference("/Type /Template ");
+        let visible = reference("/Type /Page ");
+        assert!(pdf.contains(&format!("/Templates << /Names [(Sheet) {template}]")));
+        assert!(pdf.contains(&format!("/Kids [{visible}]")));
+        let widgets = |owner: &str| {
+            let object = pdf
+                .split_once(owner)
+                .unwrap()
+                .1
+                .split_once("endobj")
+                .unwrap()
+                .0;
+            object
+                .split_once("/Annots [")
+                .unwrap()
+                .1
+                .split_once(']')
+                .unwrap()
+                .0
+        };
+        let hidden = widgets("/Type /Template ");
+        let shown = widgets("/Type /Page ");
+        let (first, second) = hidden.split_once(" R ").unwrap();
+        assert!(pdf.contains(&format!("/Kids [{first} R {shown}]")));
+        assert!(pdf.contains(&format!("/T {shown} /H false")));
+        assert_eq!(pdf.matches(&format!("/P {template} ")).count(), 2);
+        assert!(pdf.contains("/Rect [10 66 140 90]"));
+        assert!(pdf.contains("/C << /Type /Action /S /JavaScript /JS (/* close */)"));
+        assert_eq!(
+            second == reference("/T (local)"),
+            layout == WidgetLayout::MergeSingle
+        );
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("template_{layout:?}"), &bytes);
+        }
+    }
+}
