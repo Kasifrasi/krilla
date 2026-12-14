@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 
 """
-A script that rewrites all PDFs in the store with GhostScript and checks
-whether any errors/warnings were emitted.
+Check stored PDFs with Ghostscript, rendering attachment fixtures directly.
 """
 
 import subprocess
@@ -15,11 +14,21 @@ import os
 def process_pdf(pdf_path, gs_bin):
     print(f"Processing: {pdf_path}")
 
+    # pdfwrite warns that it cannot preserve embedded files in these PDF/A-4f
+    # fixtures. Render their pages and leave attachment validation to veraPDF.
+    render = Path(pdf_path).stem in {
+        "validate_pdf_a4f_full_example",
+        "embedded_font_a4f",
+        "combined_A4F",
+        "actions_A4F",
+        "document_scripts_A4F",
+    }
+    device = ["-sDEVICE=png16m", "-r72", "-dPDFSTOPONERROR"] if render else ["-sDEVICE=pdfwrite"]
     try:
         result = subprocess.run(
             [
                 gs_bin,
-                "-sDEVICE=pdfwrite",
+                *device,
                 "-dNOPAUSE",
                 "-dBATCH",
                 "-sOutputFile=/dev/null",
@@ -31,7 +40,7 @@ def process_pdf(pdf_path, gs_bin):
 
         output = result.stdout + result.stderr
 
-        if "error" in output.lower():
+        if result.returncode or "error" in output.lower():
             print(output)
             return (pdf_path, False)
 
@@ -46,15 +55,7 @@ def main():
     pdf_dir = Path("store/")
     gs_bin = os.environ.get("GHOSTSCRIPT_BIN", "gs")
 
-    exception_files = [
-        "validate_pdf_a4f_full_example",
-    ]
-
-    pdf_files = [
-        str(file) for file in list(pdf_dir.rglob("*.pdf"))
-        if not any(exc in str(file) for exc in exception_files)
-    ]
-    
+    pdf_files = [str(file) for file in pdf_dir.rglob("*.pdf")]
 
     if not pdf_files:
         print("No PDF files found")

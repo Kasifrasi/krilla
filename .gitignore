@@ -13,3 +13,10 @@ parley.pdf
 simple_text.pdf
 stream_builder.pdf
 svg.pdf
+/verapdf-reports/
+
+# Local AcroForm captures, review reports and Python bytecode
+/output/pdf/acroform-*/
+/output/pdf/acroform-*.zip
+/output/pdf/AcroForm-Strukturnachweis.html
+/tools/acroform-reference/**/__pycache__/
