@@ -206,31 +206,14 @@ impl AcroForm {
                             }
                         }
                     }
-                    Node::Leaf(FieldKind::Radio(field)) => {
+                    Node::Leaf(FieldKind::Radio(field))
                         if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
-                            && version < PdfVersion::Pdf15
-                        {
-                            return Err(InvalidChoice(format!(
-                                "radio group {:?}: RadiosInUnison requires PDF 1.5",
-                                field.name
-                            )));
-                        }
-                        // A reset must leave a selection when NoToggleToOff is set.
-                        // Resolve the fallback after the last flag change.
-                        if field.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF)
-                            && !field.annotations.is_empty()
-                        {
-                            match field.kind.default_value.as_deref() {
-                                None => field.kind.default_value.clone_from(&field.kind.value),
-                                Some("Off") => {
-                                    return Err(InvalidChoice(format!(
-                                    "radio group {:?}: NoToggleToOff forbids an Off reset state",
-                                    field.name
-                                )))
-                                }
-                                Some(_) => {}
-                            }
-                        }
+                            && version < PdfVersion::Pdf15 =>
+                    {
+                        return Err(InvalidChoice(format!(
+                            "radio group {:?}: RadiosInUnison requires PDF 1.5",
+                            field.name
+                        )));
                     }
                     _ => {}
                 }
@@ -259,5 +242,88 @@ impl AcroForm {
         };
         visit(&mut tree.fields, version, self.strict_appearances)?;
         Ok(names)
+    }
+}
+
+// A group stores export values, whereas the leaf owns /Opt, /I and the
+// display labels. Resolve before sorting so the usual remapping applies.
+fn option_indices<'a>(
+    name: &str,
+    options: &[ChoiceOption],
+    values: &'a [String],
+) -> KrillaResult<HashMap<&'a str, usize>> {
+    // Index only the requested exports. This keeps multi-select resolution
+    // linear in the combined number of selections and options.
+    let requested: HashSet<_> = values.iter().map(String::as_str).collect();
+    let mut indices = HashMap::new();
+    for (index, option) in options.iter().enumerate() {
+        if let Some(&value) = requested.get(option.value.as_str()) {
+            if indices.insert(value, index).is_some() {
+                return Err(KrillaError::InvalidChoice(format!(
+                    "{name:?} needs an explicit index for an ambiguous inherited export"
+                )));
+            }
+        }
+    }
+    Ok(indices)
+}
+
+impl FormField<kind::ListBox> {
+    pub(super) fn inherit_choice(&mut self, values: &[String], reset: bool) -> KrillaResult<()> {
+        let list = &mut self.kind;
+        let (indices, inherited) = if reset {
+            (&mut list.default_value, &mut list.inherit_default_value)
+        } else {
+            (&mut list.value, &mut list.inherit_value)
+        };
+        if !indices.is_empty() {
+            return Ok(());
+        }
+        let options = option_indices(&self.name, &list.options, values)?;
+        for value in values {
+            indices.push(*options.get(value.as_str()).ok_or_else(|| {
+                KrillaError::InvalidChoice(format!("{:?} lacks an inherited option", self.name))
+            })?);
+        }
+        indices.sort_unstable();
+        *inherited = true;
+        Ok(())
+    }
+}
+
+impl FormField<kind::ComboBox> {
+    pub(super) fn inherit_choice(&mut self, values: &[String], reset: bool) -> KrillaResult<()> {
+        let combo = &mut self.kind;
+        let (index, custom, inherited) = if reset {
+            (
+                &mut combo.default_value,
+                &mut combo.custom_default_value,
+                &mut combo.inherit_default_value,
+            )
+        } else {
+            (
+                &mut combo.value,
+                &mut combo.custom_value,
+                &mut combo.inherit_value,
+            )
+        };
+        if index.is_some() || custom.is_some() {
+            return Ok(());
+        }
+        let [value] = values else {
+            return Err(KrillaError::InvalidChoice(format!(
+                "{:?} cannot inherit multiple selections",
+                self.name
+            )));
+        };
+        *index = option_indices(&self.name, &combo.options, values)?
+            .get(value.as_str())
+            .copied();
+        if index.is_none() {
+            // The common validation rejects free text without /Edit.
+            *custom = Some(value.clone());
+        }
+        *inherited = true;
+        Ok(())
     }
 }

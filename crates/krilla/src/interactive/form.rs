@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    action::JavaScriptAction,
+    action::{Action, JavaScriptAction},
     annotation::{
         DualStateAppearanceStream, NamedAppearanceStream, SimpleAppearanceStream, WidgetAnnotation,
         WidgetAnnotationKind,
@@ -130,6 +130,7 @@ impl AcroForm {
                             f.resolve_widgets(layout, pending, singles, false)?
                         }
                         FieldKind::Radio(f) => {
+                            f.prepare_inherited_states(pending)?;
                             f.validate_states(pending)?;
                             f.prepare_exports(pending)?;
                             f.resolve_widgets(layout, pending, singles, false)?;
@@ -240,12 +241,16 @@ impl AcroForm {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
     ) {
-        self.field_tree.visit(&mut VisitContext {
+        let mut context = VisitContext {
             sc,
             chunk_container,
             rd_builder: &mut self.rd_builder,
             has_signature_field: &mut self.has_signature_field,
-        });
+        };
+        self.field_tree.visit(&mut context);
+        for defaults in self.groups.values_mut() {
+            defaults.visit(&mut context);
+        }
     }
 
     pub(crate) fn serialize(
@@ -455,9 +460,10 @@ impl FieldGroup {
         // The AcroForm is not a field's /Parent. Provide an inheritable /DA
         // once at the first typed variable-text group (ISO 32000-1, Table 222).
         let local = defaults.get(&path);
-        let group_appearance = local
+        let fallback = local
             .filter(|defaults| defaults.defines_variable_text())
             .and_then(|_| appearance.take());
+        let group_appearance = local.and_then(FieldGroupDefaults::appearance).or(fallback);
         let children: Vec<_> = self
             .fields
             .iter()
@@ -833,14 +839,25 @@ impl FormField<kind::Checkbox> {
             name,
             kind: Checkbox {
                 checked: checked.then_some(0),
+                explicit_checked: true,
                 ..Default::default()
             },
             ..Default::default()
         }
     }
 
-    /// Set whether the checkbox is checked by default.
+    /// Create a checkbox whose initial state is inherited from the closest
+    /// enclosing group, or unchecked if no group provides a value.
+    pub fn checkbox_inherited(name: String) -> Self {
+        Self {
+            name,
+            ..Default::default()
+        }
+    }
+
+    /// Set whether the checkbox is checked by default. `None` allows inheritance.
     pub fn set_default_checked(&mut self, checked: Option<bool>) {
+        self.kind.explicit_default_checked = checked.is_some();
         self.kind.default_checked = checked.unwrap_or(false).then_some(0);
     }
 
@@ -937,7 +954,8 @@ impl FormField<kind::Radio> {
 
     /// Create a radio group field.
     /// The field name must not contain any period character (`.`).
-    /// If the provided value is [`None`], no option is selected.
+    /// With [`None`], inherit the group value or leave all options unselected.
+    /// Use `Some("Off".into())` to explicitly clear an inherited selection.
     pub fn radio(name: String, value: Option<String>) -> Self {
         Self {
             name,
@@ -951,15 +969,15 @@ impl FormField<kind::Radio> {
     }
 
     /// Set the value restored by a reset. Use a value of one of the widgets.
-    /// With [`None`], the reset clears the selection if allowed. Otherwise it
-    /// restores the initial selection for groups with widgets.
+    /// With [`None`], inherit the group default or clear the selection if
+    /// allowed. Otherwise restore the initial selection for groups with widgets.
     pub fn set_default_value(&mut self, value: Option<String>) {
         self.kind.default_value = value;
     }
 
     /// Set the value restored by a reset. Use a value of one of the widgets.
-    /// With [`None`], the reset clears the selection if allowed. Otherwise it
-    /// restores the initial selection for groups with widgets.
+    /// With [`None`], inherit the group default or clear the selection if
+    /// allowed. Otherwise restore the initial selection for groups with widgets.
     pub fn with_default_value(mut self, value: Option<String>) -> Self {
         self.set_default_value(value);
         self
@@ -1050,12 +1068,25 @@ impl FormField<kind::Radio> {
     }
 }
 
+/// A field event whose first action must be JavaScript (ISO 32000-1, Table 196).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldEvent {
+    /// Text input or a selection change.
+    Keystroke,
+    /// Before committing a value.
+    Validate,
+    /// Before displaying the value.
+    Format,
+    /// Recalculate this field in the document calculation order.
+    Calculate,
+}
+
 #[derive(Debug, Default)]
 struct FieldActions {
-    keystroke: Option<JavaScriptAction>,
-    validate: Option<JavaScriptAction>,
-    format: Option<JavaScriptAction>,
-    calculate: Option<JavaScriptAction>,
+    keystroke: Option<Action>,
+    validate: Option<Action>,
+    format: Option<Action>,
+    calculate: Option<Action>,
 }
 
 impl FieldActions {
@@ -1082,10 +1113,42 @@ impl<T: SupportsFieldActions> FormField<T> {
         Some((&self.name, id))
     }
 
+    /// Replace a field handler with a script followed by one or more actions.
+    ///
+    /// The script is always first. Use [`Action::then`] to chain further actions
+    /// in `next`. The corresponding single-script setter clears the whole chain
+    /// when passed `None`.
+    pub fn set_action_sequence(
+        &mut self,
+        event: FieldEvent,
+        script: JavaScriptAction,
+        next: impl Into<Action>,
+    ) {
+        let actions = self.actions.get_or_insert_with(Default::default);
+        let slot = match event {
+            FieldEvent::Keystroke => &mut actions.keystroke,
+            FieldEvent::Validate => &mut actions.validate,
+            FieldEvent::Format => &mut actions.format,
+            FieldEvent::Calculate => &mut actions.calculate,
+        };
+        *slot = Some(Action::from(script).then(next));
+    }
+
+    /// Set a field script and its follow-up actions. See [`Self::set_action_sequence`].
+    pub fn with_action_sequence(
+        mut self,
+        event: FieldEvent,
+        script: JavaScriptAction,
+        next: impl Into<Action>,
+    ) -> Self {
+        self.set_action_sequence(event, script, next);
+        self
+    }
+
     /// Set the script triggered by text input or a selection change.
     pub fn set_action_keystroke(&mut self, action: Option<JavaScriptAction>) {
         let actions = self.actions.get_or_insert_with(Default::default);
-        actions.keystroke = action;
+        actions.keystroke = action.map(Action::from);
     }
 
     /// Set the script triggered by text input or a selection change.
@@ -1097,7 +1160,7 @@ impl<T: SupportsFieldActions> FormField<T> {
     /// Set the script triggered before committing the value.
     pub fn set_action_validate(&mut self, action: Option<JavaScriptAction>) {
         let actions = self.actions.get_or_insert_with(Default::default);
-        actions.validate = action;
+        actions.validate = action.map(Action::from);
     }
 
     /// Set the script triggered before committing the value.
@@ -1109,7 +1172,7 @@ impl<T: SupportsFieldActions> FormField<T> {
     /// Set the script triggered when formatting the displayed value.
     pub fn set_action_format(&mut self, action: Option<JavaScriptAction>) {
         let actions = self.actions.get_or_insert_with(Default::default);
-        actions.format = action;
+        actions.format = action.map(Action::from);
     }
 
     /// Set the script triggered when formatting the displayed value.
@@ -1121,7 +1184,7 @@ impl<T: SupportsFieldActions> FormField<T> {
     /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
     pub fn set_action_calculate(&mut self, action: Option<JavaScriptAction>) {
         let actions = self.actions.get_or_insert_with(Default::default);
-        actions.calculate = action;
+        actions.calculate = action.map(Action::from);
     }
 
     /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
@@ -1135,9 +1198,18 @@ const HARD_BREAKS: &[char] = &[
     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
+fn check_length(value: &str, limit: i32) -> KrillaResult<()> {
+    use unicode_segmentation::UnicodeSegmentation;
+    if value.graphemes(true).nth(limit as usize).is_some() {
+        return Err(KrillaError::InvalidTextAppearance(
+            "text field value exceeds MaxLen",
+        ));
+    }
+    Ok(())
+}
+
 impl FormField<kind::Text> {
     fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
-        use unicode_segmentation::UnicodeSegmentation;
         use KrillaError::InvalidTextAppearance;
 
         // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
@@ -1185,9 +1257,7 @@ impl FormField<kind::Text> {
                 ));
             }
             if let Some(limit) = self.kind.max_length {
-                if value.graphemes(true).nth(limit as usize).is_some() {
-                    return Err(InvalidTextAppearance("text field value exceeds MaxLen"));
-                }
+                check_length(value, limit)?;
             }
         }
         Ok(())
@@ -1251,6 +1321,20 @@ impl FormField<kind::Text> {
         self
     }
 
+    /// Mark this field as a file selector (PDF 1.4, `FileSelect`). A reader
+    /// may submit the contents of the selected file. Krilla only writes the
+    /// flag and never opens a file from the field value. Incompatible with
+    /// comb fields.
+    pub fn set_file_select(&mut self, file_select: bool) {
+        self.flags.set(FieldFlags::FILE_SELECT, file_select);
+    }
+
+    /// Set whether the field selects a file. See [Self::set_file_select].
+    pub fn with_file_select(mut self, file_select: bool) -> Self {
+        self.set_file_select(file_select);
+        self
+    }
+
     /// Divide the field into cells (PDF 1.5 or later). Requires a positive
     /// [maximum length](Self::set_max_length) and single-line, non-password input.
     /// Default: false
@@ -1267,7 +1351,8 @@ impl FormField<kind::Text> {
     }
 
     /// Set a nonnegative character limit. Comb fields require a positive limit.
-    /// If the provided length is [`None`], the field accepts any number of characters.
+    /// [`None`] inherits the nearest [group limit](FieldGroupDefaults::with_max_length),
+    /// or leaves the length unrestricted when no group sets a limit.
     /// Krilla counts extended grapheme clusters in current and default values
     /// and rejects overflow at export. PDF readers may count differently during editing.
     pub fn set_max_length(&mut self, max_len: Option<i32>) {
@@ -1735,29 +1820,25 @@ impl<T: SerializableField> FormField<T> {
                 sc.register_validation_error(ValidationError::ContainsAdditionalActions(
                     self.location,
                 ));
-                if let Some(script) = &actions.keystroke {
-                    script.serialize(
+                let mut write = |action: &Action, writer: pdf_writer::writers::Action<'_>| {
+                    action.serialize(
                         sc,
                         &mut chunk_container.streams.scripts,
-                        aa.form_calculate_partial(),
-                    )?;
+                        writer,
+                        self.location,
+                    )
+                };
+                if let Some(action) = &actions.keystroke {
+                    write(action, aa.form_calculate_partial())?;
                 }
-                if let Some(script) = &actions.validate {
-                    script.serialize(
-                        sc,
-                        &mut chunk_container.streams.scripts,
-                        aa.form_validate(),
-                    )?;
+                if let Some(action) = &actions.validate {
+                    write(action, aa.form_validate())?;
                 }
-                if let Some(script) = &actions.format {
-                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format())?;
+                if let Some(action) = &actions.format {
+                    write(action, aa.form_format())?;
                 }
-                if let Some(script) = &actions.calculate {
-                    script.serialize(
-                        sc,
-                        &mut chunk_container.streams.scripts,
-                        aa.form_calculate(),
-                    )?;
+                if let Some(action) = &actions.calculate {
+                    write(action, aa.form_calculate())?;
                 }
             }
         }
@@ -1838,6 +1919,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::checkbox`](super::FormField::checkbox).
     #[derive(Debug, Clone, Default)]
     pub struct Checkbox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
+        pub(super) explicit_checked: bool,
+        pub(super) explicit_default_checked: bool,
         pub(super) checked: Option<usize>,
         pub(super) default_checked: Option<usize>,
         pub(super) on_name: Option<String>,
@@ -1853,11 +1938,15 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = self.state_name(self.checked);
-            let default = self.state_name(self.default_checked);
-            field
-                .pair(Name(b"V"), Name(value.as_bytes()))
-                .pair(Name(b"DV"), Name(default.as_bytes()));
+            if !self.inherit_value {
+                field.pair(Name(b"V"), Name(self.state_name(self.checked).as_bytes()));
+            }
+            if !self.inherit_default_value {
+                field.pair(
+                    Name(b"DV"),
+                    Name(self.state_name(self.default_checked).as_bytes()),
+                );
+            }
             if let Some(values) = &self.export_values {
                 field.button_options(values.iter().map(|value| TextStr(value)));
             }
@@ -1868,6 +1957,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::radio`](super::FormField::radio).
     #[derive(Debug, Clone, Default)]
     pub struct Radio {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) export_values: Option<Vec<String>>,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
@@ -1882,20 +1973,14 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = if let Some(value) = &self.value {
-                value.as_bytes()
-            } else {
-                b"Off"
-            };
-            let default_value = if let Some(value) = &self.default_value {
-                value.as_bytes()
-            } else {
-                b"Off"
-            };
-
-            field
-                .radio_value(Name(value))
-                .radio_default_value(Name(default_value));
+            if !self.inherit_value {
+                field.radio_value(Name(self.value.as_deref().unwrap_or("Off").as_bytes()));
+            }
+            if !self.inherit_default_value {
+                field.radio_default_value(Name(
+                    self.default_value.as_deref().unwrap_or("Off").as_bytes(),
+                ));
+            }
             if let Some(values) = &self.export_values {
                 field.button_options(values.iter().map(|value| TextStr(value)));
             }
@@ -1914,6 +1999,7 @@ pub mod kind {
         pub(super) max_length: Option<i32>,
         pub(super) inherit_value: bool,
         pub(super) inherit_default_value: bool,
+        pub(super) inherit_max_length: bool,
     }
 
     impl SerializableField for Text {
@@ -1955,7 +2041,7 @@ pub mod kind {
             {
                 text_stream::write(field, Name(b"DV"), value, data.reset);
             }
-            if let Some(len) = self.max_length {
+            if let Some(len) = self.max_length.filter(|_| !self.inherit_max_length) {
                 field.text_max_len(len);
             }
 
@@ -2012,6 +2098,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::listbox`](super::FormField::listbox).
     #[derive(Debug, Clone, Default)]
     pub struct ListBox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) top_index: usize,
         pub(super) variable_text: VariableText,
         pub(super) value: Vec<usize>,
@@ -2044,17 +2132,22 @@ pub mod kind {
                 field.choice_indices(self.value.iter().map(|i| *i as i32));
             }
 
-            let mut value = self.value.iter().map(|i| self.get_option_value(*i));
-            match self.value.len() {
-                0 | 1 => field.choice_value(value.next()),
-                _ => field.choice_values(value),
-            };
+            if !self.inherit_value {
+                let mut value = self.value.iter().map(|i| self.get_option_value(*i));
+                match self.value.len() {
+                    0 | 1 => field.choice_value(value.next()),
+                    _ => field.choice_values(value),
+                };
+            }
 
-            let mut default_value = self.default_value.iter().map(|i| self.get_option_value(*i));
-            match self.default_value.len() {
-                0 | 1 => field.choice_default_value(default_value.next()),
-                _ => field.choice_default_values(default_value),
-            };
+            if !self.inherit_default_value {
+                let mut default_value =
+                    self.default_value.iter().map(|i| self.get_option_value(*i));
+                match self.default_value.len() {
+                    0 | 1 => field.choice_default_value(default_value.next()),
+                    _ => field.choice_default_values(default_value),
+                };
+            }
 
             let mut options = field.choice_options();
             for opt in &self.options {
@@ -2070,6 +2163,8 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
         pub(super) custom_value: Option<String>,
         pub(super) custom_default_value: Option<String>,
         pub(super) variable_text: VariableText,
@@ -2100,19 +2195,23 @@ pub mod kind {
                 field.choice_indices(self.value.map(|i| i as i32));
             }
 
-            let value = self
-                .custom_value
-                .as_deref()
-                .map(TextStr)
-                .or_else(|| self.value.map(|i| self.get_option_value(i)));
-            field.choice_value(value);
+            if !self.inherit_value {
+                let value = self
+                    .custom_value
+                    .as_deref()
+                    .map(TextStr)
+                    .or_else(|| self.value.map(|i| self.get_option_value(i)));
+                field.choice_value(value);
+            }
 
-            let default_value = self
-                .custom_default_value
-                .as_deref()
-                .map(TextStr)
-                .or_else(|| self.default_value.map(|i| self.get_option_value(i)));
-            field.choice_default_value(default_value);
+            if !self.inherit_default_value {
+                let default_value = self
+                    .custom_default_value
+                    .as_deref()
+                    .map(TextStr)
+                    .or_else(|| self.default_value.map(|i| self.get_option_value(i)));
+                field.choice_default_value(default_value);
+            }
 
             let mut options = field.choice_options();
             for opt in &self.options {
@@ -2306,14 +2405,7 @@ pub mod variable_text {
             let VariableAppearanceData::Value(appearance) = &self.appearance else {
                 return Err(InvalidTextAppearance("editing style already serialized"));
             };
-            if !appearance.font_size.is_finite() || appearance.font_size < 0.0 {
-                return Err(InvalidTextAppearance("invalid editing font size"));
-            }
-            if !matches!(appearance.paint, None | Some(Paint(InnerPaint::Color(_)))) {
-                return Err(InvalidTextAppearance(
-                    "variable text requires a solid color",
-                ));
-            }
+            appearance.validate()?;
             if let (true, FormFont::Embedded(font)) = (strict, &appearance.font) {
                 use skrifa::MetadataProvider;
                 let map = font.font_ref().charmap();
@@ -2354,7 +2446,7 @@ pub mod variable_text {
     }
 
     impl VariableAppearanceData {
-        fn serialized(&self) -> Option<&[u8]> {
+        pub(super) fn serialized(&self) -> Option<&[u8]> {
             match self {
                 VariableAppearanceData::Value(_) => None,
                 VariableAppearanceData::Serialized(buf) => Some(buf),
@@ -2384,6 +2476,18 @@ pub mod variable_text {
     }
 
     impl VariableAppearance {
+        pub(super) fn validate(&self) -> KrillaResult<()> {
+            if !self.font_size.is_finite() || self.font_size < 0.0 {
+                return Err(InvalidTextAppearance("invalid editing font size"));
+            }
+            if !matches!(self.paint, None | Some(Paint(InnerPaint::Color(_)))) {
+                return Err(InvalidTextAppearance(
+                    "variable text requires a solid color",
+                ));
+            }
+            Ok(())
+        }
+
         pub(super) fn serialize(
             &self,
             sc: &mut SerializeContext,
@@ -2534,12 +2638,17 @@ impl Visit for FieldKind {
 
 impl Visit for VariableText {
     fn visit(&mut self, context: &mut VisitContext) {
-        if self.inherit_appearance {
-            return;
+        if !self.inherit_appearance {
+            self.appearance.visit(context);
         }
-        if let VariableAppearanceData::Value(appearance) = &self.appearance {
+    }
+}
+
+impl Visit for VariableAppearanceData {
+    fn visit(&mut self, context: &mut VisitContext) {
+        if let VariableAppearanceData::Value(appearance) = self {
             let buf = appearance.serialize(context.sc, context.chunk_container, context.rd_builder);
-            self.appearance = VariableAppearanceData::Serialized(buf);
+            *self = VariableAppearanceData::Serialized(buf);
         }
     }
 }

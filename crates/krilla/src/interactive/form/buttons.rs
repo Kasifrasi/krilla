@@ -60,6 +60,7 @@ impl FormField<Checkbox> {
     /// are present. Without export texts, index zero checks every copy.
     /// Use `None` to clear the field.
     pub fn set_checked_index(&mut self, index: Option<usize>) {
+        self.kind.explicit_checked = true;
         self.kind.checked = index;
     }
 
@@ -71,6 +72,7 @@ impl FormField<Checkbox> {
 
     /// Set the [widget index](Self::set_checked_index) restored by a reset.
     pub fn set_default_checked_index(&mut self, index: Option<usize>) {
+        self.kind.explicit_default_checked = true;
         self.kind.default_checked = index;
     }
 
@@ -170,6 +172,86 @@ impl FormField<Radio> {
         }
         self.kind.value = current;
         self.kind.default_value = default;
+        Ok(())
+    }
+}
+
+// /Opt changes the PDF state names to canonical decimal widget indices.
+fn state_index(name: &str, count: usize) -> KrillaResult<usize> {
+    name.parse::<usize>()
+        .ok()
+        .filter(|&i| i < count && i.to_string() == name)
+        .ok_or_else(|| KrillaError::InvalidChoice("invalid inherited button index".into()))
+}
+
+impl FormField<Checkbox> {
+    pub(super) fn inherited_index(&self, name: &str) -> KrillaResult<Option<usize>> {
+        if name == "Off" {
+            Ok(None)
+        } else if let Some(exports) = &self.kind.export_values {
+            state_index(name, exports.len()).map(Some)
+        } else if name == self.kind.state_name(Some(0)) {
+            Ok(Some(0))
+        } else {
+            Err(KrillaError::InvalidChoice(format!(
+                "checkbox {:?}: unknown inherited state",
+                self.name
+            )))
+        }
+    }
+}
+
+impl FormField<Radio> {
+    pub(super) fn prepare_inherited_states(
+        &mut self,
+        pending: &mut PendingWidgets<'_>,
+    ) -> KrillaResult<()> {
+        let radio = &mut self.kind;
+        // Restore logical names for the existing validation and /Opt mapping.
+        if radio.export_values.is_some() {
+            for (inherited, state) in [
+                (radio.inherit_value, &mut radio.value),
+                (radio.inherit_default_value, &mut radio.default_value),
+            ] {
+                if let Some(name) = state.as_mut().filter(|name| inherited && *name != "Off") {
+                    let i = state_index(name, self.annotations.len())?;
+                    let Some((_, WidgetAnnotationKind::DualState(widget))) =
+                        pending.get(&self.annotations[i])
+                    else {
+                        return Err(KrillaError::InvalidWidget("missing two-state widget"));
+                    };
+                    *name = widget.on_state().0.to_owned();
+                }
+            }
+        }
+        // Keep a manually selected widget for repeated names. Otherwise
+        // apply the inherited value exactly as new_widget would have done.
+        if radio.inherit_value && !self.annotations.iter().any(|id| {
+            matches!(pending.get(id), Some((_, WidgetAnnotationKind::DualState(w))) if w.on_state().1)
+        }) {
+            for id in &self.annotations {
+                let Some((_, WidgetAnnotationKind::DualState(widget))) = pending.get_mut(id) else {
+                    return Err(KrillaError::InvalidWidget("missing two-state widget"));
+                };
+                let name = widget.on_state().0;
+                if Some(name) == radio.value.as_deref() {
+                    widget.set_on_state(name.to_owned(), true);
+                }
+            }
+        }
+        // A reset must leave a selection when NoToggleToOff is set.
+        if self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) && !self.annotations.is_empty() {
+            match radio.default_value.as_deref() {
+                None => radio.default_value.clone_from(&radio.value),
+                Some("Off") => {
+                    return Err(KrillaError::InvalidChoice(format!(
+                        "radio group {:?}: NoToggleToOff forbids an Off reset state",
+                        self.name
+                    )))
+                }
+                Some(_) => {}
+            }
+        }
         Ok(())
     }
 }
