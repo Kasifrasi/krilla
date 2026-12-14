@@ -8,6 +8,8 @@ mod inheritance;
 mod lifecycle;
 mod preflight;
 mod radio_states;
+mod reset;
+mod sequences;
 mod styles;
 mod targets;
 mod values;

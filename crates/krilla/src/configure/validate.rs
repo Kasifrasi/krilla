@@ -159,6 +159,8 @@ pub enum ValidationError {
     ContainsAdditionalActions(Option<Location>),
     /// The catalog includes a document script or JavaScript opening action.
     ContainsDocumentJavaScript,
+    /// A link annotation runs JavaScript, directly or through `/Next`.
+    ContainsLinkJavaScript(Option<Location>),
     /// The catalog includes additional actions triggered by closing, saving or printing.
     ContainsDocumentActions,
     /// A page includes open or close actions. The page index is zero-based.
@@ -648,6 +650,7 @@ impl Archival {
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
+                | ValidationError::ContainsLinkJavaScript(_)
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
             ) => true,
@@ -699,6 +702,7 @@ impl Archival {
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
+                | ValidationError::ContainsLinkJavaScript(_)
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
             ) => true,
@@ -796,6 +800,7 @@ impl Archival {
                 )
                 | ValidationError::MissingTagging
                 | ValidationError::ContainsDocumentJavaScript
+                | ValidationError::ContainsLinkJavaScript(_)
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::RequiresNewerPdfVersion(
                     VersionedFeature::HeaderFooterArtifactSubtypes
@@ -1325,6 +1330,7 @@ impl Accessibility {
                 | ValidationError::ContainsMutatingAction(_)
                 | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
+                | ValidationError::ContainsLinkJavaScript(_)
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::ContainsDocumentActions
                 | ValidationError::ContainsPageActions(_)

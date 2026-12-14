@@ -10,6 +10,7 @@ pub mod appearance;
 mod choices;
 mod defaults;
 pub use defaults::{FieldGroupDefaults, GroupFieldType};
+pub(crate) mod format;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -295,6 +296,15 @@ pub struct FieldTree {
     pub fields: Vec<Node>,
 }
 
+// Scripts can be serialized after the field tree has been consumed. Keep just
+// the information needed to resolve references and check selection bounds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldTarget {
+    Group,
+    Terminal,
+    Choice { count: usize, multiple: bool },
+}
+
 impl FieldTree {
     /// Create a new field tree.
     pub fn new() -> Self {
@@ -308,22 +318,40 @@ impl FieldTree {
 
     // A group and a terminal field share the same namespace. Keep the
     // qualified names for ResetForm and SubmitForm, including group targets.
-    fn validate_names(&self) -> KrillaResult<HashSet<String>> {
-        fn visit(nodes: &[Node], prefix: &str, names: &mut HashSet<String>) -> KrillaResult<()> {
+    fn validate_names(&self) -> KrillaResult<HashMap<String, FieldTarget>> {
+        fn visit(
+            nodes: &[Node],
+            prefix: &str,
+            names: &mut HashMap<String, FieldTarget>,
+        ) -> KrillaResult<()> {
             for node in nodes {
-                let name = match node {
-                    Node::Group(group) => &group.name,
+                let (name, target) = match node {
+                    Node::Group(group) => (&group.name, FieldTarget::Group),
                     Node::Leaf(field) => match field {
-                        FieldKind::Text(f) => &f.name,
-                        FieldKind::PushButton(f) => &f.name,
-                        FieldKind::Checkbox(f) => &f.name,
-                        FieldKind::Radio(f) => &f.name,
-                        FieldKind::ListBox(f) => &f.name,
-                        FieldKind::ComboBox(f) => &f.name,
-                        FieldKind::Signature(f) => &f.name,
+                        FieldKind::Text(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::PushButton(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::Checkbox(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::Radio(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::ListBox(f) => (
+                            &f.name,
+                            FieldTarget::Choice {
+                                count: f.kind.options.len(),
+                                multiple: f.flags.contains(FieldFlags::MULTI_SELECT),
+                            },
+                        ),
+                        FieldKind::ComboBox(f) => (
+                            &f.name,
+                            FieldTarget::Choice {
+                                count: f.kind.options.len(),
+                                multiple: false,
+                            },
+                        ),
+                        FieldKind::Signature(f) => (&f.name, FieldTarget::Terminal),
                     },
                 };
-                if name.is_empty() || name.contains('.') || !names.insert(format!("{prefix}{name}"))
+                if name.is_empty()
+                    || name.contains('.')
+                    || names.insert(format!("{prefix}{name}"), target).is_some()
                 {
                     return Err(KrillaError::InvalidFieldName(format!("{prefix}{name}")));
                 }
@@ -338,7 +366,7 @@ impl FieldTree {
             }
             Ok(())
         }
-        let mut names = HashSet::new();
+        let mut names = HashMap::new();
         visit(&self.fields, "", &mut names)?;
         Ok(names)
     }
@@ -1573,20 +1601,24 @@ impl<T: SerializableField> FormField<T> {
                         sc,
                         &mut chunk_container.streams.scripts,
                         aa.form_calculate_partial(),
-                    );
+                    )?;
                 }
                 if let Some(script) = &actions.validate {
-                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_validate());
+                    script.serialize(
+                        sc,
+                        &mut chunk_container.streams.scripts,
+                        aa.form_validate(),
+                    )?;
                 }
                 if let Some(script) = &actions.format {
-                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format());
+                    script.serialize(sc, &mut chunk_container.streams.scripts, aa.form_format())?;
                 }
                 if let Some(script) = &actions.calculate {
                     script.serialize(
                         sc,
                         &mut chunk_container.streams.scripts,
                         aa.form_calculate(),
-                    );
+                    )?;
                 }
             }
         }

@@ -148,8 +148,8 @@ See `README.md` for the meaning of each color.
 - Krilla embeds scripts without executing them. Reader execution is outside the writer checks.
 
 ### 6.6.3 Trigger events
-- Field and widget /AA use the supported input, selection, calculation, presentation, mouse and focus events. 🟢
-- Widget /A, catalog /AA and page /AA trigger ContainsWidgetActivation, ContainsDocumentActions and ContainsPageActions respectively. ResetForm remains prohibited under 6.6.1. 🟢
+- Field and widget /AA use the supported input, selection, calculation, presentation, mouse, focus and widget page events (/PO, /PC, /PV and /PI). 🟢
+- Widget /A, catalog /AA and page /AA trigger ContainsWidgetActivation, ContainsDocumentActions and ContainsPageActions respectively. ResetForm and Hide remain prohibited under 6.6.1, including in /Next chains. 🟢
 
 ### 6.6.4 Handling of GoToR, GoToE, URI and SubmitForm actions
 - This section only contains provisions for readers. 🟢

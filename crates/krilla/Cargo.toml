@@ -68,3 +68,7 @@ pretty_assertions = { workspace = true }
 [[example]]
 name = "mixed_choice"
 required-features = ["simple-text"]
+
+[[example]]
+name = "repeated_choice"
+required-features = ["simple-text"]

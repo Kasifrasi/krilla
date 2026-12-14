@@ -584,10 +584,10 @@ impl InternalPage {
             let mut aa = page.additional_actions();
             let scripts = &mut chunk_container.streams.scripts;
             if let Some(action) = &self.page_settings.open_action {
-                action.serialize(sc, scripts, aa.page_open());
+                action.serialize(sc, scripts, aa.page_open())?;
             }
             if let Some(action) = &self.page_settings.close_action {
-                action.serialize(sc, scripts, aa.page_close());
+                action.serialize(sc, scripts, aa.page_close())?;
             }
         }
 

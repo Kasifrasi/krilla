@@ -35,6 +35,8 @@ pub enum KrillaError {
     EmptyFieldGroup(String),
     /// A field group default targets an unknown group or an incompatible field.
     InvalidFieldDefaults(String),
+    /// A typed JavaScript helper received an invalid argument.
+    InvalidScriptArgument(&'static str),
     /// A form action refers to an unknown field or group.
     UnknownActionField(String),
     /// The calculation order is invalid or incomplete.
@@ -100,6 +102,9 @@ impl Display for KrillaError {
                     f,
                     "script stream exceeds the supported length ({len} bytes)"
                 )
+            }
+            KrillaError::InvalidScriptArgument(reason) => {
+                write!(f, "invalid script argument: {reason}")
             }
             KrillaError::InvalidWidget(reason) => write!(f, "invalid widget: {reason}"),
             KrillaError::InvalidChoice(reason) => {
