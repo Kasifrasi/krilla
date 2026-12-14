@@ -1,12 +1,15 @@
 //! Automatic normal appearances for form widgets.
 
 mod comb;
+mod style;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
+pub use style::{FontSize, TextFieldStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
+    Inherit,
     Toggle,
     Button(String, Box<TextWidgetStyle>),
 }
@@ -34,7 +37,7 @@ use crate::text::{shape::naive_shape, Font, Glyph, TextDirection};
 pub struct TextWidgetStyle {
     /// Font used to shape and draw the initial value.
     pub font: Font,
-    /// Fixed font size in points. Must be positive.
+    /// Font size in points. Zero fits the widget automatically.
     pub font_size: f32,
     /// Text fill.
     pub fill: Fill,
@@ -199,7 +202,7 @@ impl TextWidgetStyle {
         } = self;
         let (w, h) = (rect.width(), rect.height());
         if !font_size.is_finite()
-            || font_size <= 0.0
+            || font_size < 0.0
             || !inset.is_finite()
             || inset < 0.0
             || w <= 2.0 * inset
@@ -213,14 +216,26 @@ impl TextWidgetStyle {
             Rect::from_xywh(0.0, 0.0, w, h).ok_or(InvalidTextAppearance("invalid bounds"))?;
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
+        let auto = font_size == 0.0;
+        let font_size = if auto {
+            style::fit(&font, &content, clip)
+        } else {
+            font_size
+        };
         let mut path = PathBuilder::new();
         path.push_rect(clip);
         let path = path
             .finish()
             .ok_or(InvalidTextAppearance("empty clip path"))?;
-        let line_height = (font.ascent() - font.descent()) / font.units_per_em() * font_size;
+        let mut line_height = (font.ascent() - font.descent()) / font.units_per_em() * font_size;
+        if auto && matches!(content, Content::Text(_, true)) {
+            line_height = line_height.max(font.bbox().height() / font.units_per_em() * font_size);
+        }
         let baseline = if multiline {
             inset + font.ascent() / font.units_per_em() * font_size
+        } else if auto {
+            let cap = font.cap_height().unwrap_or(font.ascent());
+            (h + cap / font.units_per_em() * font_size) * 0.5
         } else {
             (h + (font.ascent() + font.descent()) / font.units_per_em() * font_size) * 0.5
         };
@@ -451,6 +466,10 @@ pub(crate) fn prepare_widgets(
             let field = parent
                 .and_then(|id| index.get(&id).copied())
                 .ok_or(InvalidTextAppearance("missing field in field tree"))?;
+            let style = match style {
+                Automatic::Inherit => style::inherit(field)?,
+                style => style,
+            };
             let rect = widget.rect();
             match (widget, style, field) {
                 (
