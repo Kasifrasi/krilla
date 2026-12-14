@@ -47,6 +47,38 @@ fn text_form(settings: SerializeSettings, editing_font: Font) -> Document {
     doc
 }
 
+// Follow references in these pretty, uncompressed dictionaries. A global
+// search could accidentally match the subset used for the initial drawing.
+fn resolve<'a>(pdf: &'a str, dict: &str, key: &str) -> &'a str {
+    let id = dict
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix(key)?
+                .trim_end_matches(']')
+                .strip_suffix(" 0 R")
+        })
+        .unwrap_or_else(|| panic!("missing indirect reference for {key}"));
+    let (_, object) = pdf.split_once(&format!("\n{id} 0 obj\n")).unwrap();
+    object.split_once("\nendobj").unwrap().0
+}
+
+fn editing_dictionary(pdf: &str) -> &str {
+    assert_eq!(pdf.matches("/DA (/ff0 12 Tf)").count(), 2);
+    let form = resolve(pdf, pdf, "/AcroForm ");
+    let resources = resolve(pdf, form, "/DR ");
+    resolve(pdf, resources, "/ff0 ")
+}
+
+fn check_full_font(pdf: &str) {
+    let font = editing_dictionary(pdf);
+    let cid = resolve(pdf, font, "/DescendantFonts [");
+    let descriptor = resolve(pdf, cid, "/FontDescriptor ");
+    let file = resolve(pdf, descriptor, "/FontFile2 ");
+    let length = format!("/Length1 {}", NOTO_SANS.as_ref().len());
+    assert!(file.lines().any(|line| line.trim() == length));
+}
+
 #[test]
 fn shared_editing_font() {
     for (name, settings) in [
@@ -76,18 +108,139 @@ fn shared_editing_font() {
         assert_eq!(appearances.len(), 2);
         assert_ne!(appearances[0], appearances[1]);
         assert_eq!(text.matches("/BaseFont /NotoSans-Regular").count(), 2);
-        assert_eq!(text.matches("/DA (/ff0 12 Tf)").count(), 2);
         assert_eq!(text.matches("/ff0 ").count(), 3);
-        assert!(text.contains(&format!("/Length1 {}", NOTO_SANS.as_ref().len())));
+        check_full_font(&text);
     }
+}
+
+fn assert_rejected(font: Font, reason: &str) {
+    let error = text_form(settings_30(), font.clone()).finish().unwrap_err();
+    assert!(matches!(&error, KrillaError::Font(rejected, _) if rejected == &font));
+    assert!(error.to_string().contains(reason), "{error}");
 }
 
 #[test]
 fn unsupported_editing_fonts() {
     for data in [LIBERTINUS_SERIF.clone(), NOTO_SANS_VAR.clone()] {
-        let font = Font::new(data, 0).unwrap();
-        let result = text_form(settings_30(), font.clone()).finish();
-        assert!(matches!(result, Err(KrillaError::Font(rejected, _)) if rejected == font));
+        assert_rejected(Font::new(data, 0).unwrap(), "standalone, static TrueType");
+    }
+    let bitmap = Font::new(crate::NOTO_COLOR_EMOJI_CBDT.clone(), 0).unwrap();
+    assert_rejected(bitmap, "missing TrueType outlines");
+}
+
+// Patch a private copy only. Neither the source asset nor the permissions
+// in the font data passed to Krilla are changed during export.
+fn with_permissions(data: &[u8], version: u16, flags: u16) -> Font {
+    use skrifa::{raw::TableProvider, FontRef, Tag};
+
+    let source = FontRef::from_index(data, 0).unwrap();
+    let offset = source
+        .table_directory()
+        .table_records()
+        .iter()
+        .find(|record| record.tag() == Tag::new(b"OS/2"))
+        .unwrap()
+        .offset() as usize;
+    let range = source.os2().unwrap().fs_type_byte_range();
+    let mut bytes = data.to_vec();
+    bytes[offset..offset + 2].copy_from_slice(&version.to_be_bytes());
+    bytes[offset + range.start..offset + range.end].copy_from_slice(&flags.to_be_bytes());
+    Font::new(bytes.into(), 0).unwrap()
+}
+
+#[test]
+fn editing_font_respects_embedding_permissions() {
+    // Restricted, preview/print only, bitmap-only and invalid modern combinations.
+    for flags in [0x0002, 0x0004, 0x0208, 0x000c] {
+        assert_rejected(
+            with_permissions(NOTO_SANS.as_ref(), 4, flags),
+            "does not permit editable outline embedding",
+        );
+    }
+
+    // Before version 2, the bitmap restriction bit is ignored. Combinations
+    // of preview and editing permissions are allowed through version 2.
+    for (version, flags) in [(0, 0x0208), (1, 0x0208), (2, 0x000c), (4, 0x0108)] {
+        let font = with_permissions(NOTO_SANS.as_ref(), version, flags);
+        let pdf = text_form(settings_30(), font).finish().unwrap();
+        check_full_font(&String::from_utf8_lossy(&pdf));
+    }
+}
+
+fn drawn_font(settings: SerializeSettings, font: Font) -> Document {
+    use krilla::form::appearance::{FontSize, TextFieldStyle};
+    let mut doc = Document::new_with(settings);
+    doc.set_metadata(metadata_2());
+    let style = TextFieldStyle::new(font, FontSize::Auto).unwrap();
+    let mut field = FormField::text("answer".into())
+        .with_text_style(&style)
+        .with_value(Some("abc".into()));
+    let mut page = doc.start_page();
+    let widget = field.new_widget_styled(Rect::from_xywh(10., 10., 140., 24.).unwrap());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    doc
+}
+
+#[test]
+fn no_subsetting_applies_to_the_drawing_as_well_as_the_editing_font() {
+    use skrifa::{FontRef, MetadataProvider};
+
+    for (version, flags, full) in [(1, 0x0308, false), (2, 0x0108, true), (4, 0x0108, true)] {
+        let font = with_permissions(NOTO_SANS.as_ref(), version, flags);
+        let pdf = drawn_font(settings_26(), font).finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let form = resolve(&text, &text, "/AcroForm ");
+        let resources = resolve(&text, form, "/DR ");
+        let editing = resolve(&text, resources, "/ff0 ");
+        let appearance = resolve(&text, &text, "/N ");
+        let resources = resolve(&text, appearance, "/Resources ");
+        let drawing = resolve(&text, resources, "/f0 ");
+        let font_file = |dict: &str| {
+            let cid = resolve(&text, dict, "/DescendantFonts [");
+            let desc = resolve(&text, cid, "/FontDescriptor ");
+            resolve(&text, desc, "/FontFile2 ")
+        };
+        let original = font_file(editing);
+        assert!(original.contains(&format!("/Length1 {}", NOTO_SANS.as_ref().len())));
+        if full {
+            // Different ToUnicode maps, exactly one complete TrueType program.
+            assert!(std::ptr::eq(original, font_file(drawing)));
+            assert!(drawing.contains("/BaseFont /NotoSans-Regular"));
+            let source = FontRef::from_index(NOTO_SANS.as_ref(), 0).unwrap();
+            let cmap = resolve(&text, drawing, "/ToUnicode ");
+            for ch in "abc".chars() {
+                let gid = source.charmap().map(ch).unwrap().to_u32();
+                assert!(cmap.contains(&format!("<{gid:04X}> <{:04X}>", ch as u32)));
+            }
+        } else {
+            assert_ne!(original, font_file(drawing));
+            assert!(drawing.contains("+NotoSans-Regular"));
+        }
+        if crate::STORE.is_some() && version == 4 {
+            crate::write_snapshot_to_store("full_drawing_A4", &pdf);
+        }
+    }
+}
+
+#[test]
+fn rejects_unsupported_outline_embedding_before_subsetting() {
+    for (data, flags, reason) in [
+        (NOTO_SANS.clone(), 0x0208, "embedding bitmaps"),
+        (NOTO_SANS_VAR.clone(), 0x0108, "standalone, static TrueType"),
+        (
+            LIBERTINUS_SERIF.clone(),
+            0x0108,
+            "standalone, static TrueType",
+        ),
+    ] {
+        let font = with_permissions(data.as_ref(), 4, flags);
+        let error = drawn_font(settings_1(), font).finish().unwrap_err();
+        assert!(matches!(error, KrillaError::Font(_, _)));
+        assert!(error.to_string().contains(reason), "{error}");
     }
 }
 
@@ -167,15 +320,17 @@ fn editing_font_needs_mapped_truetype_outlines() {
         crate::NOTO_COLOR_EMOJI_COLR.clone(),
         crate::NOTO_COLOR_EMOJI_SVG.clone(),
     ] {
-        let font = Font::new(data, 0).unwrap();
-        let result = text_form(settings_30(), font.clone()).finish();
-        assert!(matches!(result, Err(KrillaError::Font(rejected, _)) if rejected == font));
+        assert_rejected(
+            Font::new(data, 0).unwrap(),
+            "no Unicode-mapped TrueType outlines",
+        );
     }
 }
 
 #[test]
 fn editing_font_maps_unused_unicode_glyphs() {
     use skrifa::{FontRef, MetadataProvider};
+
     // The initial appearance only contains digits. Check that the editing
     // font still maps Arabic, Devanagari and a supplementary plane digit.
     for (data, ch, encoded) in [
@@ -192,9 +347,29 @@ fn editing_font_maps_unused_unicode_glyphs() {
         let font = Font::new(data, 0).unwrap();
         let pdf = text_form(settings_30(), font).finish().unwrap();
         let text = String::from_utf8_lossy(&pdf);
+        let editing_font = editing_dictionary(&text);
+        assert!(editing_font.contains("/Encoding /Identity-H"));
+        let cmap = resolve(&text, editing_font, "/ToUnicode ");
         assert!(
-            text.contains(&format!("<{gid:04X}> <{encoded}>")),
+            cmap.contains(&format!("<{gid:04X}> <{encoded}>")),
             "missing {ch} for glyph {gid}"
         );
     }
+}
+
+#[test]
+fn permissions_distinguish_fonts_with_identical_metrics_and_checksum_adjustments() {
+    // All copies have the same head.checksumAdjustment. They must not be
+    // collapsed in the resource cache, regardless of registration order.
+    let editable = with_permissions(NOTO_SANS.as_ref(), 4, 8);
+    for (version, other) in [(4, 0x0108), (4, 0x0208), (4, 4)] {
+        assert_ne!(
+            editable,
+            with_permissions(NOTO_SANS.as_ref(), version, other)
+        );
+    }
+    assert_ne!(
+        with_permissions(NOTO_SANS.as_ref(), 1, 0x0108),
+        with_permissions(NOTO_SANS.as_ref(), 2, 0x0108)
+    );
 }
