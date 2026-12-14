@@ -325,12 +325,91 @@ fn widget_visibility_and_archival_restrictions() {
 
 #[test]
 fn invalid_frame_dimensions() {
-    for width in [0., -1., 14., f32::INFINITY, f32::NAN] {
+    for width in [-1., 14., f32::INFINITY, f32::NAN] {
         let style = framed().with_border(WidgetBorder::solid(width, rgb::Color::black()));
         assert!(matches!(
             visibility_doc(settings_1(), style).finish(),
             Err(KrillaError::InvalidWidget(_))
         ));
+    }
+}
+
+#[test]
+fn explicit_and_implicit_borderless_widgets() {
+    use krilla::form::WidgetLayout;
+    let zero = WidgetBorder::solid(0., rgb::Color::black()).with_style(BorderStyle::Dashed);
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let pdf = |style| {
+            let mut doc = visibility_doc(settings_1(), style);
+            doc.set_widget_layout(layout);
+            doc.finish().unwrap()
+        };
+        let default = pdf(WidgetStyle::new());
+        let explicit = pdf(WidgetStyle::new().with_border(zero));
+        assert_eq!(explicit, default);
+        let text = String::from_utf8_lossy(&default);
+        let widget = text
+            .split_once("/Subtype /Widget")
+            .unwrap()
+            .1
+            .split_once("endobj")
+            .unwrap()
+            .0;
+        assert!(widget.contains("/BS <<"));
+        assert!(widget.contains("/W 0\n"));
+        assert!(!widget.contains("/BC ["));
+        assert!(!text.contains("\n0 w\n"));
+        if crate::STORE.is_some() && layout == WidgetLayout::MergeSingle {
+            crate::write_snapshot_to_store("borderless", &default);
+        }
+    }
+}
+
+#[test]
+fn invalid_editing_styles_without_widgets() {
+    use krilla::form::Node;
+    use krilla::paint::{LinearGradient, SpreadMethod};
+    let gradient = LinearGradient {
+        x1: 0.,
+        y1: 0.,
+        x2: 100.,
+        y2: 0.,
+        transform: Default::default(),
+        spread_method: SpreadMethod::Pad,
+        stops: crate::stops_with_2_solid_1(),
+        anti_alias: false,
+    };
+    let invalid =
+        [-1., f32::INFINITY, f32::NEG_INFINITY, f32::NAN].map(|font_size| VariableAppearance {
+            font_size,
+            ..Default::default()
+        });
+    let non_solid = VariableAppearance {
+        paint: Some(gradient.into()),
+        ..Default::default()
+    };
+    for style in invalid.into_iter().chain([non_solid]) {
+        for field in [
+            Node::from(FormField::text("text".into()).with_appearance(style.clone())),
+            FormField::listbox("list".into())
+                .with_appearance(style.clone())
+                .into(),
+            FormField::combobox("combo".into())
+                .with_appearance(style.clone())
+                .into(),
+        ] {
+            let mut doc = Document::new();
+            doc.start_page().finish();
+            let mut group = FieldGroup::new("nested".into());
+            group.push(field);
+            let mut tree = FieldTree::new();
+            tree.push(group);
+            doc.set_field_tree(tree);
+            assert!(matches!(
+                doc.finish(),
+                Err(KrillaError::InvalidTextAppearance(_))
+            ));
+        }
     }
 }
 

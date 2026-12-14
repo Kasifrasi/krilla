@@ -520,3 +520,130 @@ fn repeated_widgets_preserve_unaffected_profile() {
         }
     }
 }
+
+#[test]
+fn annotation_references_are_unique_and_required() {
+    use krilla::form::WidgetLayout;
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let build = |count| {
+            let mut doc = Document::new_with(settings_1());
+            doc.set_widget_layout(layout);
+            doc.start_page().finish();
+            let mut page = doc.start_page();
+            let mut field = FormField::checkbox("check".into(), true);
+            let widget = field.new_widget_auto(Rect::from_xywh(15., 20., 16., 16.).unwrap());
+            let id = page.add_widget_annotation(&mut field, widget.into());
+            page.finish();
+            let mut fields = FieldTree::new();
+            fields.push(field);
+            doc.set_field_tree(fields);
+            let mut group = TagGroup::new(Tag::Form);
+            for _ in 0..count {
+                group.push(id);
+            }
+            let mut tags = TagTree::new();
+            tags.push(group);
+            doc.set_tag_tree(tags);
+            doc
+        };
+        build(1).finish().unwrap();
+        for (count, reason) in [
+            (0, "missing annotation reference"),
+            (2, "duplicate annotation reference"),
+        ] {
+            let expected = KrillaError::InvalidAnnotationTag {
+                page_index: 1,
+                annotation_index: 0,
+                reason,
+            };
+            assert_eq!(build(count).finish().unwrap_err(), expected);
+            assert_eq!(build(count).finish_relaxed().unwrap_err(), expected);
+        }
+    }
+}
+
+fn widget_descriptions(
+    widgets: &[(f32, krilla::annotation::Visibility, Option<&str>)],
+) -> Document {
+    use krilla::annotation::WidgetStyle;
+    let mut doc = Document::new_with(settings_15());
+    doc.set_metadata(metadata_2());
+    doc.set_outline(Outline::new());
+    let mut field = FormField::checkbox("agree".into(), true).with_location(Some(loc(7)));
+    // An ancestor's /Alt must not count as a direct parent's description.
+    let mut outer = TagGroup::new(Tag::Div.with_alt_text(Some("Conditions".into())));
+    for &(x, visibility, alt) in widgets {
+        let mut page = doc.start_page_with(
+            PageSettings::from_wh(300., 200.)
+                .unwrap()
+                .with_crop_box(Some(Rect::from_xywh(0., 0., 200., 200.).unwrap())),
+        );
+        let widget = field
+            .new_widget_auto(Rect::from_xywh(x, 10., 20., 20.).unwrap())
+            .with_style(WidgetStyle::new().with_visibility(visibility));
+        let mut parent = TagGroup::new(Tag::Form.with_alt_text(alt.map(String::from)));
+        parent.push(page.add_widget_annotation(&mut field, widget.into()));
+        outer.push(parent);
+        page.finish();
+    }
+    let mut tags = TagTree::new();
+    tags.push(outer);
+    doc.set_tag_tree(tags);
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    doc
+}
+
+#[test]
+fn descriptions_on_each_widget_parent() {
+    use krilla::annotation::Visibility::*;
+    let first = (10., Visible, Some("I agree"));
+    let pdf = widget_descriptions(&[first, (10., Visible, Some("I agree"))])
+        .finish()
+        .unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("/TU "));
+    assert_eq!(text.matches("/Alt (I agree)").count(), 2);
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("alt_widgets_UA1", &pdf);
+    }
+
+    for second in [
+        (10., Visible, None),
+        (10., Visible, Some("")),
+        (190., Visible, None),
+        (10., PrintOnly, None),
+        (10., ScreenOnly, None),
+    ] {
+        let doc = || widget_descriptions(&[first, second]);
+        let expected = ValidationError::MissingFieldAltName(Some(loc(7)));
+        assert_eq!(validation_errors(doc().finish()), vec![expected.clone()]);
+        let (pdf, report) = doc().finish_relaxed().unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].0, expected);
+        if crate::STORE.is_some() && second == (10., Visible, None) {
+            crate::write_snapshot_to_store("missing_widget_alt", &pdf);
+        }
+    }
+}
+
+#[test]
+fn hidden_and_cropped_widgets_need_no_description() {
+    use krilla::annotation::Visibility::*;
+    let pdf = widget_descriptions(&[(10., Hidden, None), (220., Visible, None)])
+        .finish()
+        .unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("exempt_widgets_UA1", &pdf);
+    }
+    let mixed = widget_descriptions(&[
+        (10., Hidden, None),
+        (220., Visible, None),
+        (10., Visible, None),
+    ]);
+    assert_eq!(
+        validation_errors(mixed.finish()),
+        vec![ValidationError::MissingFieldAltName(Some(loc(7)))]
+    );
+}

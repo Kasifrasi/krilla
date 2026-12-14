@@ -56,7 +56,8 @@ impl Frame {
             }));
             surface.draw_path(&background.finish().unwrap());
         }
-        if let Some(border) = self.style.border {
+        // A zero-width stroke would draw a device hairline.
+        if let Some(border) = self.style.visible_border() {
             let d = border.width * 0.5;
             let (w, h) = (self.local.width(), self.local.height());
             let mut line = PathBuilder::new();

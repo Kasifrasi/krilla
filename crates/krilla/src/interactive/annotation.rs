@@ -333,6 +333,7 @@ impl LinkAnnotation {
 /// A widget annotation.
 /// It can be created via a [form field][crate::form::FormField].
 pub struct WidgetAnnotation<T> {
+    pub(crate) owner: std::sync::Arc<()>,
     pub(crate) style: WidgetStyle,
     #[cfg(feature = "simple-text")]
     pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
@@ -416,8 +417,9 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
         self.appearance.normal = stream;
     }
 
-    pub(crate) fn simple(rect: Rect, appearance: Stream) -> Self {
+    pub(crate) fn simple(owner: std::sync::Arc<()>, rect: Rect, appearance: Stream) -> Self {
         Self {
+            owner,
             rect,
             appearance: SimpleAppearanceStream {
                 normal: appearance,
@@ -467,8 +469,14 @@ impl WidgetAnnotation<NamedAppearanceStream> {
         self.appearance.appearance.normal = stream;
     }
 
-    pub(crate) fn named(rect: Rect, name: String, appearance: Stream) -> Self {
+    pub(crate) fn named(
+        owner: std::sync::Arc<()>,
+        rect: Rect,
+        name: String,
+        appearance: Stream,
+    ) -> Self {
         Self {
+            owner,
             rect,
             appearance: NamedAppearanceStream {
                 name,
@@ -516,6 +524,11 @@ impl WidgetAnnotation<NamedAppearanceStream> {
 
 /// Applies to widget annotations with a dual state appearance (e.g., on/off).
 impl WidgetAnnotation<DualStateAppearanceStream> {
+    /// The on-state name in /AP and whether /AS points to it.
+    pub(crate) fn on_state(&self) -> (&str, bool) {
+        (&self.appearance.on.name, self.appearance.value)
+    }
+
     #[cfg(feature = "simple-text")]
     pub(crate) fn set_normal_streams(&mut self, off: Stream, on: Stream) {
         self.appearance.off.appearance.normal = off;
@@ -523,6 +536,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
     }
 
     pub(crate) fn dual(
+        owner: std::sync::Arc<()>,
         rect: Rect,
         value: bool,
         off_state: String,
@@ -531,6 +545,7 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
         on_appearance: Stream,
     ) -> Self {
         Self {
+            owner,
             rect,
             appearance: DualStateAppearanceStream {
                 value,

@@ -46,7 +46,8 @@ pub enum BorderStyle {
 /// A border inside the widget rectangle.
 #[derive(Clone, Copy, Debug)]
 pub struct WidgetBorder {
-    /// Line width in points. Must be positive and leave space inside.
+    /// Line width in points. Zero hides the border. A positive width must
+    /// leave space inside the widget.
     pub width: f32,
     /// RGB line color.
     pub color: rgb::Color,
@@ -78,7 +79,8 @@ impl WidgetBorder {
 pub struct WidgetStyle {
     /// Optional fill behind the content.
     pub background: Option<rgb::Color>,
-    /// Optional border.
+    /// Optional border. Omitting it explicitly requests a zero-width
+    /// border when a reader redraws the widget.
     pub border: Option<WidgetBorder>,
     /// Screen and print behavior.
     pub visibility: Visibility,
@@ -124,13 +126,17 @@ impl WidgetStyle {
     pub(crate) fn validate(self, rect: Rect) -> KrillaResult<()> {
         if let Some(border) = self.border {
             if !border.width.is_finite()
-                || border.width <= 0.0
+                || border.width < 0.0
                 || 2.0 * border.width >= rect.width().min(rect.height())
             {
                 return Err(KrillaError::InvalidWidget("invalid border width"));
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn visible_border(self) -> Option<WidgetBorder> {
+        self.border.filter(|b| b.width > 0.0)
     }
 
     pub(super) fn write(
@@ -150,10 +156,8 @@ impl WidgetStyle {
         };
         flags.set(AnnotationFlags::LOCKED, self.locked);
         annotation.flags(flags);
-        if self.rotation != WidgetRotation::None
-            || self.background.is_some()
-            || self.border.is_some()
-        {
+        let border = self.visible_border();
+        if self.rotation != WidgetRotation::None || self.background.is_some() || border.is_some() {
             let mut mk = annotation.appearance_characteristics();
             match self.rotation {
                 WidgetRotation::None => {}
@@ -171,12 +175,12 @@ impl WidgetStyle {
                 let [r, g, b] = color.to_pdf_color();
                 mk.background_color_rgb(r, g, b);
             }
-            if let Some(border) = self.border {
+            if let Some(border) = border {
                 let [r, g, b] = border.color.to_pdf_color();
                 mk.border_color_rgb(r, g, b);
             }
         }
-        if let Some(border) = self.border {
+        if let Some(border) = border {
             let mut bs = annotation.border_style();
             bs.width(border.width).style(match border.style {
                 BorderStyle::Solid => BorderType::Solid,
@@ -186,6 +190,10 @@ impl WidgetStyle {
             if border.style == BorderStyle::Dashed {
                 bs.dashes([3., 3.]);
             }
+        } else {
+            // ISO 32000-1 §12.5.4 defaults to one point if /BS and /Border
+            // are both absent. Match the borderless initial appearance.
+            annotation.border_style().width(0.);
         }
     }
 }

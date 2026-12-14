@@ -80,7 +80,7 @@ macro_rules! styled_field {
                 &self,
                 rect: Rect,
             ) -> WidgetAnnotation<SimpleAppearanceStream> {
-                let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
+                let mut widget = self.new_widget(rect, Stream::empty());
                 widget.auto_style = Some(Automatic::Inherit);
                 widget
             }

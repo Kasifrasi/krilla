@@ -128,7 +128,7 @@ pub enum ValidationError {
     MissingDocumentOutline,
     /// An annotation is missing an alt text.
     MissingAnnotationAltText(Option<Location>),
-    /// A form field is missing an alt name.
+    /// A visible widget lacks both a field alternate name and alternate text on its parent.
     MissingFieldAltName(Option<Location>),
     /// A visible widget is not a direct child of a Form structure element.
     WidgetOutsideForm(Option<Location>),
@@ -1406,10 +1406,17 @@ fn builtin_schema(namespace: XmpNamespace) -> Schema {
         .name(format!("{} schema", namespace.name()))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WidgetValidation {
+    pub(crate) visible: bool,
+    pub(crate) location: Option<Location>,
+    pub(crate) has_alt: bool,
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ValidationStore {
     /// Widget visibility and source location survive page serialization for PDF/UA tagging.
-    pub(crate) widgets: HashMap<AnnotationIdentifier, (bool, Option<Location>)>,
+    pub(crate) widgets: HashMap<AnnotationIdentifier, WidgetValidation>,
     /// Maps from the name of a Separation colorant to a hash of its fallback
     /// color. Used to track that a name is only ever matched with a single
     /// fallback color. Since Krilla manages the `tintTransform` functions,

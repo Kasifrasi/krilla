@@ -39,7 +39,9 @@ impl FormField<Checkbox> {
 
 impl FormField<Radio> {
     /// Create a radio button with a ring and a solid dot for the on state.
-    /// Use a distinct value for each button. The name `Off` is reserved.
+    /// Use a distinct value for each button unless
+    /// [radios in unison](Self::set_radios_in_unison) is enabled.
+    /// The name `Off` is reserved.
     pub fn new_widget_auto(
         &self,
         rect: Rect,

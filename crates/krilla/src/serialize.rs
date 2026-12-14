@@ -261,13 +261,6 @@ impl PageInfo {
             PageInfo::Pdf { .. } => &[],
         }
     }
-
-    pub(crate) fn annotations_mut(&mut self) -> &mut [(Ref, OnceCell<Ref>)] {
-        match self {
-            PageInfo::Krilla { annotations, .. } => annotations,
-            PageInfo::Pdf { .. } => &mut [],
-        }
-    }
 }
 
 enum StructParentElement {
@@ -964,6 +957,11 @@ impl SerializeContext {
         if self.global_objects.forms.field_tree.is_some()
             || !self.global_objects.forms.calculation_order.is_empty()
         {
+            if !self.validation_store.widgets.is_empty() {
+                if let Some(tags) = self.global_objects.tag_tree.as_ref() {
+                    tags.collect_widget_alts(&mut self.validation_store);
+                }
+            }
             let mut acroform = self.global_objects.forms.take();
             let order = acroform.resolve_order(self)?;
             acroform.prepare_for_serialization(self, chunk_container);
@@ -1129,12 +1127,10 @@ impl SerializeContext {
                             // > For an object identified as a content item by means of an object reference
                             // > (see 14.7.5.3, "PDF objects as content items"), the value shall be an
                             // > indirect reference to the parent structure element.
-                            let page_annotations = &self.page_infos[ai.page_index].annotations();
-                            *page_annotations[ai.annot_index].1.get().unwrap_or_else(|| {
-                                panic!(
-                                    "annotation identifier {ai:?} doesn't appear in the tag tree"
-                                )
-                            })
+                            *self.page_infos[ai.page_index].annotations()[ai.annot_index]
+                                .1
+                                .get()
+                                .ok_or_else(|| ai.tag_error("missing annotation reference"))?
                         }
                     };
 
