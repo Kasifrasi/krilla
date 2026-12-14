@@ -18,7 +18,7 @@ use crate::chunk_container::ChunkContainer;
 use crate::configure::ValidationError;
 use crate::error::{KrillaError, KrillaResult};
 use crate::geom::Rect;
-use crate::serialize::SerializeContext;
+use crate::serialize::{Cacheable, SerializeContext};
 use crate::stream::FilterStreamBuilder;
 use crate::surface::Location;
 use crate::text::outline::OutlineBuilder;
@@ -103,6 +103,10 @@ pub(crate) fn write_cmap_entry<G>(
 pub(crate) struct CIDFont {
     /// The _actual_ underlying OTF font of the CID-keyed font.
     font: Font,
+    /// A full font retains its original GIDs. Keep tracking usage through
+    /// the remapper so drawing and editing can have distinct Unicode maps.
+    full: bool,
+    invalid_glyph: bool,
     /// A mapper that maps GIDs from the original font to CIDs, i.e. the corresponding GID in the font
     /// subset. The subsetter will ensure that for CID-keyed CFF fonts, the CID-to-GID mapping
     /// will be the identity mapping, regardless of what the mapping was in the original font. This
@@ -125,6 +129,11 @@ impl CIDFont {
         let widths = vec![font.advance_width(GlyphId::new(0)).unwrap_or(0.0)];
 
         Self {
+            invalid_glyph: false,
+            full: font
+                .font_ref()
+                .os2()
+                .is_ok_and(|os2| Embedding::new(os2.version(), os2.fs_type()).no_subsetting()),
             glyph_remapper: GlyphRemapper::new(),
             cmap_entries: FxHashMap::default(),
             widths,
@@ -149,7 +158,14 @@ impl CIDFont {
 
     #[inline]
     pub(crate) fn get_cid(&self, glyph_id: GlyphId) -> Option<u16> {
-        self.glyph_remapper.get(glyph_id.to_u32() as u16)
+        // Keep the temporary .notdef assigned by add_glyph available to
+        // the content writer until serialization reports the invalid ID.
+        if self.invalid_glyph && glyph_id.to_u32() >= self.font.num_glyphs() {
+            return Some(0);
+        }
+        let gid = u16::try_from(glyph_id.to_u32()).ok()?;
+        let remapped = self.glyph_remapper.get(gid)?;
+        Some(if self.full { gid } else { remapped })
     }
 
     /// Add a new glyph (if it has not already been added) and return its CID.
@@ -157,9 +173,18 @@ impl CIDFont {
     pub(crate) fn add_glyph(&mut self, glyph_id: GlyphId) -> Cid {
         self.is_empty = false;
 
-        let new_id = self
-            .glyph_remapper
-            .remap(u16::try_from(glyph_id.to_u32()).unwrap());
+        // The low-level drawing API accepts arbitrary u32 glyph IDs. A full
+        // font bypasses the subsetter, so check the source range ourselves
+        // and defer the error until document export.
+        if glyph_id.to_u32() >= self.font.num_glyphs() {
+            self.invalid_glyph = true;
+            return 0;
+        }
+        let gid = glyph_id.to_u32() as u16;
+        let new_id = self.glyph_remapper.remap(gid);
+        if self.full {
+            return gid;
+        }
 
         // This means that the glyph ID has been newly assigned, and thus we need to add its width.
         if new_id as usize >= self.widths.len() {
@@ -191,6 +216,12 @@ impl CIDFont {
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
     ) -> KrillaResult<()> {
+        if self.invalid_glyph {
+            return Err(KrillaError::Font(
+                self.font.clone(),
+                "glyph ID outside the font's glyph range".into(),
+            ));
+        }
         let is_glyf = self.font.font_ref().glyf().is_ok();
         let is_cff = self.font.font_ref().cff().is_ok();
         let is_cff2 = self.font.font_ref().cff2().is_ok();
@@ -202,26 +233,22 @@ impl CIDFont {
             ));
         }
 
-        // OS/2 fsType has a few bits that describe which kind of license the font has. Of
-        // particular interest is bit 2 "Restricted License embedding", which places restrictions on
-        // font embedding that are incompatible with some PDF standards.
-        //
-        // The OpenType spec intended for the different bits to be mutually exclusive. However, some
-        // fonts have multiple of the bits sets. The OpenType spec was thus adjusted to require
-        // mutual exclusion, allowing applications to assume the least-restrictive specified
-        // variant. Specifically, it also clarifies that "For Restricted License embedding to take
-        // effect, the Embedding permissions sub-field must have the value 2 (that is, only bit 1 is
-        // set)."
-        //
-        // Hence, we are not checking `fsType & 2 != 0` (as would be usual for bit flags),
-        // but rather `fsType & 0xF == 2`.
-        if self
-            .font
-            .font_ref()
-            .os2()
-            .is_ok_and(|os2| os2.fs_type() & 0xF == 2)
-        {
-            sc.register_validation_error(ValidationError::RestrictedLicense(self.font.clone()));
+        if let Ok(os2) = self.font.font_ref().os2() {
+            let rights = Embedding::new(os2.version(), os2.fs_type());
+            if rights.bitmap_only() {
+                return Err(KrillaError::Font(
+                    self.font.clone(),
+                    "font only permits embedding bitmaps, not outlines".into(),
+                ));
+            }
+            // Keep the existing restricted-license diagnostic for page fonts.
+            if rights.usage() == 2 {
+                sc.register_validation_error(ValidationError::RestrictedLicense(self.font.clone()));
+            }
+        }
+
+        if self.full {
+            return serialize_full_font(&self.font, Some(self), sc, chunk_container, root_ref);
         }
 
         let (program, bbox) = subset_font(self.font.clone(), &self.glyph_remapper)?;
@@ -251,6 +278,19 @@ pub(crate) fn serialize_form_font(
     chunk_container: &mut ChunkContainer,
     root_ref: Ref,
 ) -> KrillaResult<()> {
+    serialize_full_font(font, None, sc, chunk_container, root_ref)
+}
+
+// The same program can be used for page text, initial /AP and editing /DR.
+// Drawn glyphs retain the actual source text, including ligatures, while the
+// editing font uses a deterministic reverse cmap for future input.
+fn serialize_full_font(
+    font: &Font,
+    drawing: Option<&CIDFont>,
+    sc: &mut SerializeContext,
+    chunk_container: &mut ChunkContainer,
+    root_ref: Ref,
+) -> KrillaResult<()> {
     let source = font.font_ref();
     let error = |message: &str| KrillaError::Font(font.clone(), message.to_owned());
     if source.ttc_index().is_some()
@@ -259,7 +299,7 @@ pub(crate) fn serialize_form_font(
         || source.cff2().is_ok()
     {
         return Err(error(
-            "form fonts must be standalone, static TrueType fonts",
+            "full embedding requires a standalone, static TrueType font",
         ));
     }
     let glyf = source
@@ -268,7 +308,7 @@ pub(crate) fn serialize_form_font(
     let os2 = source
         .os2()
         .map_err(|_| error("missing OS/2 embedding permissions"))?;
-    if !allows_editing(os2.fs_type()) {
+    if drawing.is_none() && !Embedding::new(os2.version(), os2.fs_type()).allows_editing() {
         return Err(error("font does not permit editable outline embedding"));
     }
     let name = font
@@ -283,7 +323,7 @@ pub(crate) fn serialize_form_font(
         .ok_or_else(|| error("missing or invalid PostScript name"))?;
     let charmap = source.charmap();
     if charmap.is_symbol() || !charmap.has_map() {
-        return Err(error("form font needs a Unicode character map"));
+        return Err(error("full font needs a Unicode character map"));
     }
 
     // Identity-H maps each CID to its original glyph ID. A glyph can have
@@ -321,12 +361,16 @@ pub(crate) fn serialize_form_font(
                 .is_some_and(|glyph| glyph.number_of_contours() != 0)
     });
     if !has_outline {
-        return Err(error("form font has no Unicode-mapped TrueType outlines"));
+        return Err(error("full font has no Unicode-mapped TrueType outlines"));
     }
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
     let mut widths = Vec::with_capacity(usize::from(count));
     for (gid, ch) in (0..count).zip(unicode) {
-        if let Some(ch) = ch {
+        if let Some(drawn) = drawing {
+            if gid != 0 && drawn.glyph_remapper.get(gid).is_some() {
+                write_cmap_entry(font, drawn.cmap_entries.get(&gid), sc, &mut cmap, gid);
+            }
+        } else if let Some(ch) = ch {
             cmap.pair(gid, ch);
         }
         widths.push(
@@ -347,15 +391,61 @@ pub(crate) fn serialize_form_font(
     .serialize(sc, chunk_container, root_ref)
 }
 
-// OS/2 fsType. No-subsetting is compatible with full embedding. Preview
-// and print permission alone is insufficient for an editable field.
-fn allows_editing(flags: u16) -> bool {
-    const BITMAP_ONLY: u16 = 0x0200;
-    const EDITABLE: u16 = 0x0008;
-    flags & BITMAP_ONLY == 0 && (flags & 0x000f == 0 || flags & EDITABLE != 0)
+// OpenType OS/2 fsType, including the version differences documented at
+// https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype
+struct Embedding {
+    version: u16,
+    flags: u16,
 }
 
-/// Shared Type 0 font writer for page subsets and full TrueType form fonts.
+impl Embedding {
+    fn new(version: u16, flags: u16) -> Self {
+        // Versions 0 and 1 assign only the four usage bits.
+        let flags = if version < 2 { flags & 0x000f } else { flags };
+        Self { version, flags }
+    }
+
+    fn usage(&self) -> u16 {
+        self.flags & 0x000f
+    }
+
+    fn no_subsetting(&self) -> bool {
+        self.flags & 0x0100 != 0
+    }
+
+    fn bitmap_only(&self) -> bool {
+        self.flags & 0x0200 != 0
+    }
+
+    fn allows_editing(&self) -> bool {
+        // Through v2 a combination could grant the least restrictive
+        // permission. Later versions require mutually exclusive usage bits.
+        let usage = self.usage();
+        !self.bitmap_only()
+            && (matches!(usage, 0 | 8) || (self.version <= 2 && usage & 8 != 0 && usage & 1 == 0))
+    }
+}
+
+// Full drawing and editing dictionaries may have different ToUnicode maps.
+// Share only their immutable, byte-for-byte identical TrueType program.
+#[derive(Hash)]
+struct FullProgram(Font, i32);
+
+impl Cacheable for FullProgram {
+    fn serialize(self, sc: &mut SerializeContext, chunks: &mut ChunkContainer, id: Ref) {
+        let data = self.0.font_data();
+        let encoded = FilterStreamBuilder::new_from_binary_data(data.as_ref())
+            .finish(&sc.serialize_settings());
+        let mut chunk = sc.new_chunk();
+        let mut stream = chunk.stream(id, encoded.encoded_data());
+        encoded.write_filters(stream.deref_mut());
+        stream.pair(Name(b"Length1"), self.1);
+        stream.finish();
+        chunks.streams.fonts.push(chunk);
+    }
+}
+
+/// Shared Type 0 font writer for subsets and complete TrueType programs.
 struct CidProgram<'a> {
     font: &'a Font,
     program: Font,
@@ -374,28 +464,24 @@ impl CidProgram<'_> {
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
     ) -> KrillaResult<()> {
-        let chunk = &mut chunk_container.non_stream.fonts;
         let mut stream_chunk = sc.new_chunk();
 
         let cid_ref = sc.new_ref();
         let descriptor_ref = sc.new_ref();
         let cmap_ref = sc.new_ref();
         let cid_set_ref = sc.new_ref();
-        let data_ref = sc.new_ref();
+        let data_ref = if self.full {
+            let length = i32::try_from(self.program.font_data().as_ref().len())
+                .map_err(|_| KrillaError::Font(self.font.clone(), "full font too large".into()))?;
+            sc.register_cacheable(chunk_container, FullProgram(self.program.clone(), length))
+        } else {
+            sc.new_ref()
+        };
+        let chunk = &mut chunk_container.non_stream.fonts;
 
         let is_cff = self.is_cff;
         let global_bbox = self.bbox;
         let num_glyphs = self.program.num_glyphs();
-        let data = self.program.font_data();
-        // A CFF subset stores just its CFF program. A full TrueType font
-        // retains the original sfnt, including the Unicode character map.
-        let bytes = match self.program.font_ref().data_for_tag(Cff::TAG) {
-            Some(cff) if !self.full => cff.as_bytes(),
-            _ => data.as_ref(),
-        };
-        let font_stream =
-            FilterStreamBuilder::new_from_binary_data(bytes).finish(&sc.serialize_settings());
-
         let base_font = self.base_font;
         let base_font_type0 = if is_cff {
             format!("{base_font}-{IDENTITY_H}")
@@ -537,18 +623,22 @@ impl CidProgram<'_> {
         cmap.writing_mode(WMode::Horizontal);
         cmap.finish();
 
-        let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
-        font_stream.write_filters(stream.deref_mut());
-        if self.full {
-            let length = i32::try_from(data.as_ref().len())
-                .map_err(|_| KrillaError::Font(self.font.clone(), "form font too large".into()))?;
-            stream.pair(Name(b"Length1"), length);
+        if !self.full {
+            let data = self.program.font_data();
+            // A CFF subset stores just its CFF program.
+            let bytes = match self.program.font_ref().data_for_tag(Cff::TAG) {
+                Some(cff) => cff.as_bytes(),
+                None => data.as_ref(),
+            };
+            let font_stream =
+                FilterStreamBuilder::new_from_binary_data(bytes).finish(&sc.serialize_settings());
+            let mut stream = stream_chunk.stream(data_ref, font_stream.encoded_data());
+            font_stream.write_filters(stream.deref_mut());
+            if is_cff {
+                stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
+            }
+            stream.finish();
         }
-        if is_cff {
-            stream.pair(Name(b"Subtype"), Name(b"CIDFontType0C"));
-        }
-
-        stream.finish();
         chunk_container.streams.fonts.push(stream_chunk);
 
         Ok(())
@@ -634,15 +724,31 @@ fn compute_bbox(font: &Font, glyph: skrifa::GlyphId) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use super::allows_editing;
+    use super::Embedding;
 
     #[test]
     fn editable_embedding_permissions() {
-        for flags in [0, 0x0008, 0x0100, 0x0108, 0x000c] {
-            assert!(allows_editing(flags), "{flags:#06x}");
-        }
-        for flags in [0x0002, 0x0004, 0x0006, 0x0104, 0x0200, 0x0208] {
-            assert!(!allows_editing(flags), "{flags:#06x}");
+        for version in 0..=5 {
+            for flags in [0, 0x0008, 0x0100, 0x0108] {
+                assert!(Embedding::new(version, flags).allows_editing());
+            }
+            for flags in [0x0001, 0x0002, 0x0004, 0x0006, 0x0104] {
+                assert!(!Embedding::new(version, flags).allows_editing());
+            }
+            for flags in [0x000a, 0x000c, 0x000e] {
+                assert_eq!(
+                    Embedding::new(version, flags).allows_editing(),
+                    version <= 2
+                );
+            }
+            assert_eq!(
+                Embedding::new(version, 0x0108).no_subsetting(),
+                version >= 2
+            );
+            assert_eq!(
+                Embedding::new(version, 0x0208).allows_editing(),
+                version < 2
+            );
         }
     }
 }
