@@ -1,7 +1,16 @@
 //! Selection and presentation options common to list boxes and combo boxes.
-use super::*;
+
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
+
+use pdf_writer::types::FieldFlags;
+
+use super::{kind, FormField};
+use crate::configure::PdfVersion;
+use crate::error::{KrillaError::InvalidChoice, KrillaResult};
+use crate::form::kind::ChoiceOption;
 
 type CompareLabels = dyn Fn(&str, &str) -> Ordering + Send + Sync;
 
@@ -121,9 +130,7 @@ impl FormField<kind::ComboBox> {
 
 fn check_flags(flags: FieldFlags, version: PdfVersion) -> KrillaResult<()> {
     if flags.contains(FieldFlags::COMMIT_ON_SEL_CHANGE) && version < PdfVersion::Pdf15 {
-        return Err(KrillaError::InvalidChoice(
-            "immediate selection requires PDF 1.5".into(),
-        ));
+        return Err(InvalidChoice("immediate selection requires PDF 1.5".into()));
     }
     Ok(())
 }
@@ -142,170 +149,105 @@ fn sort(options: &mut Vec<ChoiceOption>, comparator: Option<&ChoiceComparator>) 
     remap
 }
 
-impl AcroForm {
-    // Check final field settings once, before drawing any widgets. Fields with
-    // custom artwork or no widgets must obey the same rules.
-    pub(crate) fn prepare_fields(
-        &mut self,
-        version: PdfVersion,
-    ) -> KrillaResult<HashMap<String, FieldTarget>> {
-        use KrillaError::InvalidChoice;
+fn check_selection(
+    name: &str,
+    options: usize,
+    multiple: bool,
+    selected: &[usize],
+) -> KrillaResult<()> {
+    if !multiple && selected.len() > 1 {
+        return Err(InvalidChoice(format!(
+            "{name:?} does not allow multiple selections"
+        )));
+    }
+    let mut seen = HashSet::new();
+    for &index in selected {
+        if index >= options {
+            return Err(InvalidChoice(format!(
+                "{name:?} has no option at index {index}"
+            )));
+        }
+        if selected.len() > 1 && !seen.insert(index) {
+            return Err(InvalidChoice(format!(
+                "{name:?} repeats option index {index}"
+            )));
+        }
+    }
+    Ok(())
+}
 
-        fn check(
-            name: &str,
-            options: usize,
-            multiple: bool,
-            selected: &[usize],
-        ) -> KrillaResult<()> {
-            if !multiple && selected.len() > 1 {
-                return Err(InvalidChoice(format!(
-                    "{name:?} does not allow multiple selections"
-                )));
-            }
-            let mut seen = HashSet::new();
-            for &index in selected {
-                if index >= options {
-                    return Err(InvalidChoice(format!(
-                        "{name:?} has no option at index {index}"
-                    )));
-                }
-                if selected.len() > 1 && !seen.insert(index) {
-                    return Err(InvalidChoice(format!(
-                        "{name:?} repeats option index {index}"
-                    )));
-                }
-            }
-            Ok(())
+impl FormField<kind::ListBox> {
+    pub(super) fn prepare(&mut self, version: PdfVersion, strict: bool) -> KrillaResult<()> {
+        let list = &mut self.kind;
+        list.variable_text
+            .validate(strict, list.options.iter().map(ChoiceOption::label))?;
+        check_flags(self.flags, version)?;
+        if list.top_index != 0 && list.top_index >= list.options.len() {
+            return Err(InvalidChoice(format!(
+                "{:?} has an invalid first visible row",
+                self.name
+            )));
         }
+        let multiple = self.flags.contains(FieldFlags::MULTI_SELECT);
+        for selected in [&list.value, &list.default_value] {
+            check_selection(&self.name, list.options.len(), multiple, selected)?;
+        }
+        if self.flags.contains(FieldFlags::SORT) {
+            let remap = sort(&mut list.options, list.comparator.as_ref());
+            for values in [&mut list.value, &mut list.default_value] {
+                for i in values.iter_mut() {
+                    *i = remap[*i];
+                }
+                values.sort_unstable();
+            }
+        }
+        Ok(())
+    }
+}
 
-        fn visit(nodes: &mut [Node], version: PdfVersion, strict: bool) -> KrillaResult<()> {
-            for node in nodes {
-                match node {
-                    Node::Group(group) => visit(&mut group.fields, version, strict)?,
-                    Node::Leaf(FieldKind::Text(field)) => {
-                        field.kind.variable_text.validate(
-                            strict,
-                            field
-                                .kind
-                                .value
-                                .iter()
-                                .chain(&field.kind.default_value)
-                                .map(String::as_str),
-                        )?;
-                        field.validate_limits(version)?;
-                    }
-                    Node::Leaf(FieldKind::ListBox(field)) => {
-                        let list = &mut field.kind;
-                        list.variable_text
-                            .validate(strict, list.options.iter().map(ChoiceOption::label))?;
-                        check_flags(field.flags, version)?;
-                        if list.top_index != 0 && list.top_index >= list.options.len() {
-                            return Err(InvalidChoice(format!(
-                                "{:?} has an invalid first visible row",
-                                field.name
-                            )));
-                        }
-                        let multiple = field.flags.contains(FieldFlags::MULTI_SELECT);
-                        for selected in [&list.value, &list.default_value] {
-                            check(&field.name, list.options.len(), multiple, selected)?;
-                        }
-                        if field.flags.contains(FieldFlags::SORT) {
-                            let remap = sort(&mut list.options, list.comparator.as_ref());
-                            for values in [&mut list.value, &mut list.default_value] {
-                                for i in values.iter_mut() {
-                                    *i = remap[*i];
-                                }
-                                values.sort_unstable();
-                            }
-                        }
-                    }
-                    Node::Leaf(FieldKind::ComboBox(field)) => {
-                        let combo = &mut field.kind;
-                        let custom = combo
-                            .custom_value
-                            .iter()
-                            .chain(&combo.custom_default_value)
-                            .map(String::as_str);
-                        combo.variable_text.validate(
-                            strict,
-                            combo.options.iter().map(ChoiceOption::label).chain(custom),
-                        )?;
-                        check_flags(field.flags, version)?;
-                        // ISO 32000-1, Table 230. Check the final flags, not setter order.
-                        if field.flags.contains(FieldFlags::DO_NOT_SPELL_CHECK)
-                            && !field.flags.contains(FieldFlags::COMBO | FieldFlags::EDIT)
-                        {
-                            return Err(InvalidChoice(format!(
-                                "{:?} requires an editable combo box to disable spell checking",
-                                field.name
-                            )));
-                        }
-                        if (combo.custom_value.is_some() || combo.custom_default_value.is_some())
-                            && !field.flags.contains(FieldFlags::EDIT)
-                        {
-                            return Err(InvalidChoice(format!(
-                                "{:?} requires an editable combo box for custom text",
-                                field.name
-                            )));
-                        }
-                        for selected in [combo.value, combo.default_value] {
-                            check(&field.name, combo.options.len(), false, selected.as_slice())?;
-                        }
-                        if field.flags.contains(FieldFlags::SORT) {
-                            let remap = sort(&mut combo.options, combo.comparator.as_ref());
-                            for index in [&mut combo.value, &mut combo.default_value]
-                                .into_iter()
-                                .flatten()
-                            {
-                                *index = remap[*index];
-                            }
-                        }
-                    }
-                    // ISO 32000-2 §12.7.5.5 limits the entire field across
-                    // all pages, independently of the chosen widget layout.
-                    Node::Leaf(FieldKind::Signature(field))
-                        if version >= PdfVersion::Pdf20 && field.annotations.len() > 1 =>
-                    {
-                        return Err(KrillaError::InvalidWidget(
-                            "PDF 2.0 signature fields allow at most one widget",
-                        ));
-                    }
-                    Node::Leaf(FieldKind::Radio(field))
-                        if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
-                            && version < PdfVersion::Pdf15 =>
-                    {
-                        return Err(InvalidChoice(format!(
-                            "radio group {:?}: RadiosInUnison requires PDF 1.5",
-                            field.name
-                        )));
-                    }
-                    _ => {}
-                }
+impl FormField<kind::ComboBox> {
+    pub(super) fn prepare(&mut self, version: PdfVersion, strict: bool) -> KrillaResult<()> {
+        let combo = &mut self.kind;
+        let custom = combo
+            .custom_value
+            .iter()
+            .chain(&combo.custom_default_value)
+            .map(String::as_str);
+        combo.variable_text.validate(
+            strict,
+            combo.options.iter().map(ChoiceOption::label).chain(custom),
+        )?;
+        check_flags(self.flags, version)?;
+        // PDF 1.7 Table 230 and PDF 2.0 Table 233 apply to the final flags.
+        if self.flags.contains(FieldFlags::DO_NOT_SPELL_CHECK)
+            && !self.flags.contains(FieldFlags::COMBO | FieldFlags::EDIT)
+        {
+            return Err(InvalidChoice(format!(
+                "{:?} requires an editable combo box to disable spell checking",
+                self.name
+            )));
+        }
+        if (combo.custom_value.is_some() || combo.custom_default_value.is_some())
+            && !self.flags.contains(FieldFlags::EDIT)
+        {
+            return Err(InvalidChoice(format!(
+                "{:?} requires an editable combo box for custom text",
+                self.name
+            )));
+        }
+        for selected in [combo.value, combo.default_value] {
+            check_selection(&self.name, combo.options.len(), false, selected.as_slice())?;
+        }
+        if self.flags.contains(FieldFlags::SORT) {
+            let remap = sort(&mut combo.options, combo.comparator.as_ref());
+            for index in [&mut combo.value, &mut combo.default_value]
+                .into_iter()
+                .flatten()
+            {
+                *index = remap[*index];
             }
-            Ok(())
         }
-
-        if let Some(reason) = self.registration_error {
-            return Err(KrillaError::InvalidWidget(reason));
-        }
-        self.resolve_defaults()?;
-        for defaults in self.groups.values() {
-            defaults.check_text(version)?;
-        }
-        let Some(tree) = &mut self.field_tree else {
-            return Ok(HashMap::new());
-        };
-        let names = match tree.validate_names() {
-            Err(KrillaError::InvalidFieldName(path)) if !self.calculation_order.is_empty() => {
-                // Preserve the error reported by calculation order resolution.
-                return Err(KrillaError::InvalidCalculationOrder(format!(
-                    "invalid or ambiguous field name {path:?}"
-                )));
-            }
-            result => result?,
-        };
-        visit(&mut tree.fields, version, self.strict_appearances)?;
-        Ok(names)
+        Ok(())
     }
 }
 
@@ -323,7 +265,7 @@ fn option_indices<'a>(
     for (index, option) in options.iter().enumerate() {
         if let Some(&value) = requested.get(option.value.as_str()) {
             if indices.insert(value, index).is_some() {
-                return Err(KrillaError::InvalidChoice(format!(
+                return Err(InvalidChoice(format!(
                     "{name:?} needs an explicit index for an ambiguous inherited export"
                 )));
             }
@@ -346,7 +288,7 @@ impl FormField<kind::ListBox> {
         let options = option_indices(&self.name, &list.options, values)?;
         for value in values {
             indices.push(*options.get(value.as_str()).ok_or_else(|| {
-                KrillaError::InvalidChoice(format!("{:?} lacks an inherited option", self.name))
+                InvalidChoice(format!("{:?} lacks an inherited option", self.name))
             })?);
         }
         indices.sort_unstable();
@@ -375,7 +317,7 @@ impl FormField<kind::ComboBox> {
             return Ok(());
         }
         let [value] = values else {
-            return Err(KrillaError::InvalidChoice(format!(
+            return Err(InvalidChoice(format!(
                 "{:?} cannot inherit multiple selections",
                 self.name
             )));

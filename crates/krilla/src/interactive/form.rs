@@ -27,10 +27,11 @@ mod buttons;
 mod choices;
 mod defaults;
 pub(crate) mod format;
+mod preflight;
 mod text_stream;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
@@ -370,6 +371,7 @@ pub struct FieldTree {
 pub(crate) enum FieldTarget {
     Group,
     Terminal,
+    Signature,
     Choice { count: usize, multiple: bool },
 }
 
@@ -414,7 +416,7 @@ impl FieldTree {
                                 multiple: false,
                             },
                         ),
-                        FieldKind::Signature(f) => (&f.name, FieldTarget::Terminal),
+                        FieldKind::Signature(f) => (&f.name, FieldTarget::Signature),
                     },
                 };
                 if name.is_empty()
@@ -1733,6 +1735,21 @@ impl FormField<kind::Signature> {
         self
     }
 
+    /// Lock all fields except the other signature fields (PDF 1.5+).
+    /// Use this on an earlier signature to allow subsequent signatures.
+    /// Independent document permissions or other locks may still restrict signing.
+    pub fn with_lock_except_other_signatures(mut self) -> Self {
+        self.kind.lock = kind::SignatureLock::ExceptOtherSignatures;
+        self
+    }
+
+    /// Lock only the other signature fields (PDF 1.5+), leaving data fields
+    /// outside this lock. The targets are resolved from the final field tree.
+    pub fn with_lock_only_other_signatures(mut self) -> Self {
+        self.kind.lock = kind::SignatureLock::OnlyOtherSignatures;
+        self
+    }
+
     /// Omit the optional signature field lock dictionary, including any
     /// document permissions. Use [Self::set_lock_field_filter] to re-enable it.
     pub fn clear_lock(&mut self) {
@@ -2311,6 +2328,8 @@ pub mod kind {
         Automatic,
         Disabled,
         Explicit(SignatureLockFieldFilter),
+        ExceptOtherSignatures,
+        OnlyOtherSignatures,
     }
 
     /// An unsigned signature field.
@@ -2370,6 +2389,9 @@ pub mod kind {
                 }
                 SignatureLock::Automatic => &SignatureLockFieldFilter::All,
                 SignatureLock::Explicit(filter) => filter,
+                SignatureLock::ExceptOtherSignatures | SignatureLock::OnlyOtherSignatures => {
+                    unreachable!("signature locks are resolved before serialization")
+                }
             };
 
             let lock_dict_ref = sc.new_ref();

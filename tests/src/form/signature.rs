@@ -97,6 +97,60 @@ fn detects_nested_unsigned_fields_with_and_without_locks() {
 }
 
 #[test]
+fn automatic_signature_targets_use_the_final_tree() {
+    for settings in [crate::settings_1(), crate::settings_25()] {
+        for (field, action) in [
+            (signature().with_lock_except_other_signatures(), "Exclude"),
+            (signature().with_lock_only_other_signatures(), "Include"),
+        ] {
+            let mut doc = Document::new_with(settings.clone());
+            doc.start_page().finish();
+            let mut fields = FieldTree::new();
+            fields.push(FormField::signature("z".into()).without_lock());
+            let mut group = FieldGroup::new("review".into());
+            group.push(field);
+            group.push(FormField::checkbox("paid".into(), false));
+            group.push(FormField::signature("next".into()).without_lock());
+            fields.push(group);
+            fields.push(signature().without_lock());
+            doc.set_field_tree(fields);
+            let pdf = doc.finish().unwrap();
+            let data = String::from_utf8_lossy(&pdf);
+            assert_eq!(data.matches("/Type /SigFieldLock").count(), 1);
+            let lock = data
+                .split_once("/Type /SigFieldLock")
+                .unwrap()
+                .1
+                .split_once("endobj")
+                .unwrap()
+                .0;
+            assert!(lock.contains(&format!("/Action /{action}")));
+            assert!(lock.contains("/Fields [(approval) (review.next) (z)]"));
+        }
+    }
+}
+
+#[test]
+fn automatic_signature_targets_respect_versions_and_overrides() {
+    for (field, action) in [
+        (signature().with_lock_except_other_signatures(), "Exclude"),
+        (signature().with_lock_only_other_signatures(), "Include"),
+    ] {
+        let pdf = example(crate::settings_1(), WidgetLayout::Separate, field).unwrap();
+        let data = unsigned(&pdf);
+        assert!(data.contains(&format!("/Action /{action}")));
+        assert!(data.contains("/Fields []"));
+    }
+    let export = |field| example(crate::settings_17(), WidgetLayout::Separate, field);
+    assert!(matches!(
+        export(signature().with_lock_except_other_signatures()),
+        Err(KrillaError::InvalidWidget(_))
+    ));
+    let pdf = export(signature().with_lock_only_other_signatures().without_lock()).unwrap();
+    assert!(!unsigned(&pdf).contains("/Lock "));
+}
+
+#[test]
 fn rejects_missing_or_partial_lock_targets() {
     for target in ["paid", "data.Paid", "", "missing"] {
         for filter in [Filter::Include, Filter::Exclude] {
@@ -223,12 +277,12 @@ fn pdf20_limits_each_signature_to_one_widget() {
 #[test]
 fn hidden_signature_requires_a_zero_sized_rectangle() {
     use krilla::annotation::{Visibility, WidgetBorder, WidgetStyle};
-    let hidden = |width, height, border| {
-        let mut doc = Document::new_with(crate::settings_1());
+    let build = |settings, visibility, width, height, border| {
+        let mut doc = Document::new_with(settings);
         let mut field = signature();
         let mut page = doc.start_page();
         let stream = square_stream(page.surface().stream_builder(), blue_fill(1.0));
-        let mut style = WidgetStyle::new().with_visibility(Visibility::Hidden);
+        let mut style = WidgetStyle::new().with_visibility(visibility);
         if let Some(width) = border {
             style = style.with_border(WidgetBorder::solid(
                 width,
@@ -245,16 +299,23 @@ fn hidden_signature_requires_a_zero_sized_rectangle() {
         doc.set_field_tree(tree);
         doc.finish()
     };
-    for (w, h) in [(12., 8.), (0., 8.), (12., 0.)] {
-        assert!(matches!(
-            hidden(w, h, None),
-            Err(KrillaError::InvalidWidget(_))
-        ));
+    for settings in [crate::settings_1(), crate::settings_25()] {
+        let hidden = |w, h, border| build(settings.clone(), Visibility::Hidden, w, h, border);
+        for (w, h) in [(12., 8.), (0., 8.), (12., 0.)] {
+            assert!(matches!(
+                hidden(w, h, None),
+                Err(KrillaError::InvalidWidget(_))
+            ));
+        }
+        assert!(hidden(0., 0., Some(1.)).is_err());
+        assert!(hidden(0., 0., Some(0.)).is_ok());
+        let pdf = hidden(0., 0., None).unwrap();
+        assert!(unsigned(&pdf).contains("/F 2\n"));
+        assert!(unsigned(&pdf).contains("/Rect [0 842 0 842]"));
+        let pdf = build(settings, Visibility::PrintOnly, 12., 8., None).unwrap();
+        assert!(unsigned(&pdf).contains("/F 36\n"));
+        assert!(unsigned(&pdf).contains("/Rect [0 834 12 842]"));
     }
-    assert!(hidden(0., 0., Some(1.)).is_err());
-    assert!(hidden(0., 0., Some(0.)).is_ok());
-    let pdf = hidden(0., 0., None).unwrap();
-    assert!(unsigned(&pdf).contains("/F 2\n"));
 }
 
 #[test]
