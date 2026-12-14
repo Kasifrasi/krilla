@@ -42,15 +42,19 @@ fn password_cannot_be_prefilled_or_masked_by_an_override() {
 }
 
 #[test]
-fn file_select_is_a_text_flag_incompatible_with_comb() {
+fn file_select_is_a_text_flag_incompatible_with_comb_and_rich_text() {
+    use krilla::form::rich_text::RichText;
+
     let file = || FormField::text("attachment".into()).with_file_select(true);
     let pdf = finish(file().with_required(true), false).unwrap();
     assert!(String::from_utf8_lossy(&pdf).contains("/Ff 1048578\n"));
     let comb = || file().with_comb(true).with_max_length(Some(3));
-    assert!(matches!(
-        finish(comb(), false),
-        Err(KrillaError::InvalidTextAppearance(_))
-    ));
+    for field in [comb(), file().with_rich_value(Some(RichText::new()))] {
+        assert!(matches!(
+            finish(field, false),
+            Err(KrillaError::InvalidTextAppearance(_))
+        ));
+    }
     finish(comb().with_file_select(false), false).unwrap();
 }
 

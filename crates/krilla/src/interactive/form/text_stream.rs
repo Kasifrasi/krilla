@@ -63,4 +63,5 @@ pub(super) fn write(field: &mut Field<'_>, key: Name<'_>, value: &str, stream: O
 pub(crate) struct Prepared {
     pub(super) value: Option<Ref>,
     pub(super) reset: Option<Ref>,
+    pub(super) rich: Option<Ref>,
 }

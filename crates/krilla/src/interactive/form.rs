@@ -20,6 +20,10 @@
 //! Krilla generates normal widget appearances for both versions (PDF 1.7
 //! Table 164 and PDF 2.0 Table 166). This also avoids relying on the
 //! `NeedAppearances` flag, deprecated in PDF 2.0.
+//!
+//! Version-specific features include [signature seeds](seed) and
+//! [rich text](rich_text). Rich text uses the formatting syntax referenced
+//! by the selected edition without embedding an XFA form.
 
 #[cfg(feature = "simple-text")]
 pub mod appearance;
@@ -28,6 +32,7 @@ mod choices;
 mod defaults;
 pub mod format;
 mod preflight;
+pub mod rich_text;
 pub mod seed;
 mod selection;
 mod text_stream;
@@ -1315,7 +1320,7 @@ impl FormField<kind::Text> {
     /// Mark this field as a file selector (PDF 1.4, `FileSelect`). A reader
     /// may submit the contents of the selected file. Krilla only writes the
     /// flag and never opens a file from the field value. Incompatible with
-    /// comb fields.
+    /// comb and rich text fields.
     pub fn set_file_select(&mut self, file_select: bool) {
         self.flags.set(FieldFlags::FILE_SELECT, file_select);
     }
@@ -1357,9 +1362,11 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears display overrides. Custom streams must be updated by the caller.
+    /// Clears rich text and display overrides. Custom streams must be updated by the caller.
     /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn set_value(&mut self, value: Option<String>) {
+        self.flags.remove(FieldFlags::RICH_TEXT);
+        self.kind.rich = None;
         #[cfg(feature = "simple-text")]
         {
             self.kind.display_value = None;
@@ -1368,7 +1375,7 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears display overrides. Custom streams must be updated by the caller.
+    /// Clears rich text and display overrides. Custom streams must be updated by the caller.
     /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn with_value(mut self, value: Option<String>) -> Self {
         self.set_value(value);
@@ -1443,6 +1450,7 @@ impl FormField<kind::Text> {
     fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
         use KrillaError::InvalidTextAppearance;
 
+        self.validate_rich_text(version)?;
         // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
         if self.kind.max_length.is_some_and(|n| n < 0) {
             return Err(InvalidTextAppearance("MaxLen cannot be negative"));
@@ -1955,7 +1963,7 @@ pub mod kind {
 
     use super::choices::ChoiceComparator;
     use super::variable_text::VariableText;
-    use super::{text_stream, SerializableField};
+    use super::{rich_text, text_stream, SerializableField};
 
     /// A push button.
     /// Create a field of this type via [`FormField::push_button`](super::FormField::push_button).
@@ -2050,6 +2058,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::text`](super::FormField::text).
     #[derive(Debug, Clone, Default)]
     pub struct Text {
+        pub(super) rich: Option<Box<rich_text::RichValue>>,
         #[cfg(feature = "simple-text")]
         pub(super) display_value: Option<String>,
         pub(super) variable_text: VariableText,
@@ -2082,7 +2091,8 @@ pub mod kind {
                 .as_deref()
                 .filter(|_| !self.inherit_default_value)
                 .and_then(&mut prepare);
-            text_stream::Prepared { value, reset }
+            let rich = self.rich.as_ref().and_then(|rich| prepare(&rich.xml));
+            text_stream::Prepared { value, reset, rich }
         }
 
         fn serialize_field<'a>(
@@ -2099,6 +2109,10 @@ pub mod kind {
                 .filter(|_| !self.inherit_default_value)
             {
                 text_stream::write(field, Name(b"DV"), value, data.reset);
+            }
+            if let Some(rich) = &self.rich {
+                field.vartext_default_style(TextStr(&rich.css));
+                text_stream::write(field, Name(b"RV"), &rich.xml, data.rich);
             }
             if let Some(len) = self.max_length.filter(|_| !self.inherit_max_length) {
                 field.text_max_len(len);

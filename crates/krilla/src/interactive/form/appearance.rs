@@ -101,6 +101,9 @@ impl FormField<Text> {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
+        if self.kind.rich.is_some() {
+            return Err(InvalidTextAppearance("rich text requires manual artwork"));
+        }
         let text = self
             .kind
             .display_value

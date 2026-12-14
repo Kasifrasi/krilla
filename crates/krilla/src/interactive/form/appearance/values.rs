@@ -33,7 +33,7 @@ pub(super) fn check_value(
                     "display override differs from field value",
                 ));
             }
-            if f.flags.contains(FieldFlags::COMB) {
+            if f.flags.intersects(FieldFlags::COMB | FieldFlags::RICH_TEXT) {
                 None
             } else {
                 Some(value)

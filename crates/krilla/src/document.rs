@@ -299,6 +299,7 @@ impl Document {
     /// Text display overrides must equal the resolved text. Combo boxes use
     /// the option label or the custom input. Use automatically drawn widgets
     /// for list boxes, comb fields, checkboxes and radio buttons.
+    /// This check rejects rich text widgets because it cannot verify their styles.
     ///
     /// A custom text or combo appearance may draw a background first. Use
     /// [StreamBuilder::surface_with_bbox](crate::stream::StreamBuilder::surface_with_bbox)

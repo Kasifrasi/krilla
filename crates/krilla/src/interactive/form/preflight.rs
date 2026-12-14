@@ -126,6 +126,14 @@ impl FormField<kind::Text> {
                 .map(String::as_str),
         )?;
         self.validate_limits(version)?;
+        if let Some(rich) = &mut self.kind.rich {
+            rich.prepare(
+                self.kind.value.as_deref().unwrap_or_default(),
+                &self.kind.variable_text,
+                version,
+                self.flags.contains(FieldFlags::MULTILINE),
+            )?;
+        }
         Ok(())
     }
 }
