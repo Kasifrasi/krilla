@@ -1,0 +1,134 @@
+204	227	Unchanged	The same three action families supplement general actions.	Action::write dispatches all three.	page_actions_can_import_fdf_and_chain_a_reset finds /S /ImportData before /Next and /S /ResetForm. submit_flags_distinguish_the_wire_formats requires /S /SubmitForm.
+205	228	Clarified	2.0 assigns transmission of selected names and values to an interactive PDF processor.	SubmitFormAction describes the receiver only.	Gap in viewer testing of transmitted values.
+206	229	Unchanged	Both number flags from the low bit as 1 and reserve undefined bits at zero in a nonnegative integer.	SubmissionFormat::flags constructs defined masks only.	submit_flags_distinguish_the_wire_formats checks 9408 for the embedded current-user FDF case, leaving bit 13 clear.
+207	230	Unchanged	Both require the SubmitForm subtype.	SubmitFormAction::serialize writes the action name.	submit_flags_distinguish_the_wire_formats splits at /S /SubmitForm and requires a match.
+208	231	Unchanged	Both require a URL file specification for the server.	SubmitFormAction::serialize sets /FS /URL and /F.	submit_flags_distinguish_the_wire_formats checks the encoded /F URL. Gap for /FS itself.
+208	232	Changed	Referenced 7.11.5 changes URL syntax and encoding from RFC 1738 (p. 106) to RFC 3986 (p. 140).	SubmitFormAction::serialize rejects fragments and IP literals and escapes tilde before PDF 2.0. Full syntax conformance needs review.	submit_urls_and_options_are_checked_at_export requires https://[::1]/a%5Bb%5D?x%5B%5D=1#%5B%5D in output.
+209	233	Unchanged	Both accept qualified text names in the optional Fields list from PDF 1.3.	ActionFieldFilter writes names including groups.	accepts_qualified_fields_and_groups_in_both_layouts checks /Fields [(rows)].
+210	234	Unchanged	Both permit indirect references and mixtures of references and names.	ActionFieldFilter supports names only.	Gap for reference or mixed target arrays.
+211	235	Unchanged	Omission ignores exclusion mode and selects all eligible fields.	ActionFieldFilter::All skips the array.	keeps_explicit_empty_filters_distinct_from_omission checks /Fields [] only for explicit lists and 2048 for All.
+212	236	Changed	EC3 strikes inheritance from submit Flags. The optional integer still defaults to zero.	SubmitFormAction::serialize writes nonzero flags locally.	submit_flags_distinguish_the_wire_formats checks /Flags 32 within the XFDF action. Gap for omission at zero.
+-	237	Added	2.0 introduces an optional CharSet string. EC3 strikes the inheritance qualifier.	SubmitFormAction::serialize rejects CharSet before PDF 2.0 and writes it locally otherwise.	submit_urls_and_options_are_checked_at_export checks /CharSet (utf-8) for PDF 2.0 and rejects the earlier version.
+213	238	Unchanged	Both include descendants when bit 1 is clear and exclude listed targets when set. EC3 changes only the reset counterpart.	ActionFieldFilter::Exclude sets the low bit. The viewer resolves descendants.	accepts_qualified_fields_and_groups_in_both_layouts checks /Fields [(rows)] with /Flags 2049.
+214	239	Unchanged	Bit 2 still requests fields lacking V.	SubmissionOptions.include_empty controls the bit.	submit_flags_distinguish_the_wire_formats checks XFDF with empty fields and canonical dates equals 546.
+215	240	Unchanged	Bit 3 still selects HTML over FDF when PDF and XFDF are clear.	SubmissionFormat::UrlEncoded sets ExportFormat.	submit_flags_distinguish_the_wire_formats checks HTML POST equals 4 and FDF with all annotations and a reference equals 128.
+216	241	Unchanged	Bit 4 still selects GET only with ExportFormat and otherwise defaults to POST.	UrlEncoded accepts HttpMethod.	submit_flags_distinguish_the_wire_formats checks GET equals 12 and POST equals 4.
+217	242	Unchanged	Bit 5 still requires ExportFormat.	Only UrlEncodedWith exposes submit_coordinates.	submit_flags_distinguish_the_wire_formats checks GET plus coordinates, empty names and canonical dates equals 542.
+218	243	Unchanged	The widget top left remains the coordinate origin.	The viewer computes the click offset.	Gap for coordinate origin in a viewer.
+218	243	Unchanged	TM still overrides the field name for x and y prefixes. A lone ASCII space suppresses the prefix and dot.	Krilla leaves coordinate naming to the submitter.	Gap for prefixed and bare coordinate pairs.
+219	244	Unchanged	Bit 6 still requests XFDF from PDF 1.4 with SubmitPDF clear.	SubmissionFormat::Xfdf selects a distinct format.	submit_flags_distinguish_the_wire_formats checks XFDF equals 32.
+220	245	Unchanged	Bit 7 still requests all incremental saves only in FDF from PDF 1.4.	FdfOptions.include_append_saves sets the request.	submit_flags_distinguish_the_wire_formats checks 9408 including mask 64.
+221	246	Unchanged	Bit 8 still requests markup annotations only in FDF from PDF 1.4.	FdfAnnotations::All sets the bit.	submit_flags_distinguish_the_wire_formats checks 128 for all annotations with a file reference.
+222	247	Unchanged	Bit 9 still requests the whole PDF from PDF 1.4.	SubmissionFormat::Pdf sets SubmitPDF.	submit_flags_distinguish_the_wire_formats checks PDF equals 256.
+223	248	Editorial	RFC 8118 replaces RFC 2045 as the citation for the same application/pdf payload.	Krilla selects the format without creating HTTP headers.	Gap for the outgoing media type.
+223	248	Unchanged	GetMethod remains the sole flag exempt from the ignore rule when submitting PDF.	SubmissionFormat::Pdf offers no GET option.	submit_flags_distinguish_the_wire_formats checks /Flags 256 for PDF with no other bits.
+224	249	Unchanged	Bit 10 still requests standard PDF dates from PDF 1.4. The note now calls the interpreting script ECMAScript.	SubmissionOptions.canonical_dates requests conversion.	submit_flags_distinguish_the_wire_formats checks 546 including mask 512.
+225	250	Unchanged	Bit 11 still requires FDF and IncludeAnnotations from PDF 1.4.	FdfAnnotations::CurrentUser activates both bits.	submit_flags_distinguish_the_wire_formats checks 9408 including masks 128 and 1024.
+226	251	Unchanged	Matching markup T to the server-determined user remains the filter.	Krilla records no user identity in this action.	Gap for server and viewer identity matching.
+227	252	Unchanged	Bit 12 still suppresses the FDF source file entry from PDF 1.4.	SubmissionFormat::Fdf sets ExclFKey.	keeps_explicit_empty_filters_distinct_from_omission checks /Flags 2048 for All.
+228	253	Unchanged	Bit 14 still requests embedding the PDF in the FDF file specification from PDF 1.5.	FdfForm::Embed selects embedding and serialization checks the version.	submit_flags_distinguish_the_wire_formats checks 9408 including 8192 without 2048.
+229	254	Unchanged	Every listed field still has to resolve.	ActionFieldFilter::validate checks qualified targets.	rejects_unqualified_and_unknown_targets_in_both_layouts expects UnknownActionField for rows.last.missing.
+230	255	Unchanged	NoExport still overrides explicit selection.	Krilla serializes field flags and action targets separately.	Gap for viewer suppression of a selected NoExport field.
+231	256	Unchanged	Both allow HTML 4.01, FDF, XFDF and whole PDF.	SubmissionFormat models all four.	submit_flags_distinguish_the_wire_formats checks 4, 128, 32 and 256 for representative actions.
+231	256	Changed	XFDF now refers to ISO 19444-1 instead of the Adobe XFDF 2.0 technical note.	Xfdf sets the same bit. Krilla produces no XML payload.	Gap for XFDF payload conformance.
+232	257	Unchanged	Ordinary submissions still pair the qualified name with V.	The viewer reads Krilla's field hierarchy and values.	Gap for the transmitted qualified name and value.
+233	258	Unchanged	FDF still takes a pushbutton value from widget AP.	Krilla writes PDF appearances only.	Gap for a submitted pushbutton appearance.
+233	258	Unchanged	Absent Fields still suppresses pushbuttons in FDF.	All leaves Fields absent for the reader.	Gap for reader omission of buttons.
+234	259	Unchanged	Both skip absent values by default and send just the name on request.	include_empty requests this reader behavior.	Gap for a name-only payload.
+235	260	Clarified	2.0 identifies the interactive processor as responsible for copying DV to V.	ResetFormAction delegates mutation to the viewer.	Gap for post-reset V matching DV.
+235	260	Unchanged	Absent DV still requires removal of V.	Krilla writes the reset request only.	Gap for removal of V.
+235	260	Unchanged	Controls incapable of holding a value still ignore reset.	Pushbutton appearances are independent of reset.	Gap for unchanged button state.
+236	261	Unchanged	Both require the ResetForm subtype.	ResetFormAction::serialize writes the subtype.	activation_belongs_to_widget checks /S /ResetForm on the widget.
+237	262	Unchanged	Qualified reset names remain available from PDF 1.3.	ActionFieldFilter emits groups and fields as text.	accepts_qualified_fields_and_groups_in_both_layouts checks /Fields [(rows.first) (rows.last.value)].
+237	262	Unchanged	Omitting Fields still resets all regardless of bit 1.	All omits the reset list.	Gap for an assertion that All omits reset Fields.
+238	263	Unchanged	Indirect and mixed reset targets remain permitted.	ActionFieldFilter only emits names.	Gap for reset reference arrays.
+239	264	Changed	EC3 strikes inheritance from reset Flags. Zero remains the default.	ResetFormAction::serialize writes nonzero flags locally.	Gap for reset flag locality and omission at zero.
+239	264	Unchanged	Only the low bit remains defined. Higher bits must stay zero.	The reset mask comes solely from ActionFieldFilter.	Gap for an exact reset mask of 1.
+240	265	Unchanged	Inclusion still resets the selected fields and descendants.	Include leaves bit 1 clear.	Gap for resetting descendants of a selected group.
+240	265	Changed	EC3 explicitly exempts descendants of excluded reset targets. The earlier rule names only listed targets.	Exclude emits bit 1. Readers must handle nested exclusions.	Gap for excluded child values after a group reset.
+241	266	Changed	Import expands from FDF to ISO 19444-1 XFDF and other processor-supported formats.	ImportDataAction records a path without parsing content.	Gap for importing XFDF or another supported format.
+242	267	Unchanged	The required subtype stays ImportData.	Action::write selects ImportData.	page_actions_can_import_fdf_and_chain_a_reset requires /S /ImportData before /F <<.
+243	268	Changed	F remains a required file specification but can now designate non-FDF data.	ImportDataAction::new does not restrict extensions by version. Callers must choose compatible files.	page_actions_can_import_fdf_and_chain_a_reset checks /F (forms/test.fdf) and /UF from PDF 1.7. Gap for XFDF paths.
+244	269	Unchanged	The optional Pages name tree still maps strings to pages from PDF 1.3.	register_named_page records visible pages.	named_pages_and_hidden_templates checks sorted A and Z references.
+245	270	Unchanged	An FDF import can still use a named page as a page or button appearance.	Krilla registers names but does not instantiate imported pages.	Gap for both reader import uses.
+246	271	Editorial	ECMAScript replaces JavaScript in the description of scripted page insertion.	Krilla writes scripts without executing them.	Gap for scripted page creation.
+247	272	Unchanged	A visible named page must still remain in the page tree and have a name-tree reference.	The catalog reuses existing page references.	named_pages_and_hidden_templates checks A and Z reference kids[3] and kids[0] with /Count 2.
+248	273	Unchanged	Hidden pages still belong to Templates instead of the visible tree.	register_interactive_page_template keeps templates separate.	named_pages_and_hidden_templates checks Blank differs from both visible page references.
+249	274	Unchanged	Invisible pages still require type Template.	PageTarget::Template selects the object type.	named_pages_and_hidden_templates requires /Type /Template.
+249	274	Unchanged	Template objects must still omit Parent and B.	The template writer suppresses both links.	named_pages_and_hidden_templates asserts neither /Parent nor /B occurs in the template.
+250	275	Unchanged	FDF still supports server round trips and independent data files from PDF 1.2.	Krilla can request FDF submission or import without producing the file.	Gap for FDF round trips.
+250	275	Unchanged	Separate annotation exchange remains available from PDF 1.3.	FdfAnnotations requests inclusion only.	Gap for standalone annotation exchange.
+251	276	Unchanged	Cross-reference tables remain optional.	No FDF cross-reference writer.	Gap for standalone FDF cross-reference writer.
+251	276	Unchanged	Both forbid incremental changes to FDF itself.	No FDF update path.	Gap for standalone FDF update path.
+251	276	Unchanged	FDF object numbers must still be unique and generations zero.	No FDF object allocator.	Gap for standalone FDF object allocator.
+251	276	Unchanged	Stream lengths still cannot be indirect.	No FDF stream serializer.	Gap for standalone FDF stream serializer.
+252	277	Added	EC3 introduces application/fdf as the primary media type.	No FDF MIME header generator.	Gap for standalone FDF MIME header generator.
+252	277	Deprecated	EC3 retains application/vnd.fdf as a deprecated alias.	SubmissionFormat::Fdf emits a PDF flag without choosing MIME headers.	Gap for standalone FDF processing.
+252	277	Changed	Platform identification becomes mandatory. Windows and UNIX use .fdf and the Mac type is printed as FDF without the former trailing space.	ImportDataAction accepts a path without assigning platform metadata.	Gap for standalone FDF processing.
+253	278	Unchanged	Both require header and body. Both list an optional trailer despite counting three required components and mandating the trailer before EOF in the detailed clause.	No FDF file assembly. Do not infer a new permission to omit the trailer.	Gap for standalone FDF file assembly. Do not infer a new permission to omit the trailer.
+254	279	Unchanged	The first line still uses %FDF-1.2 even with a later catalog version.	No FDF header writer.	Gap for standalone FDF header writer.
+255	280	Unchanged	The body still contains the indirect catalog and its dependencies with direct or indirect object values.	No FDF object graph writer.	Gap for standalone FDF object graph writer.
+256	281	Unchanged	The last line still contains only %%EOF.	No FDF end marker writer.	Gap for standalone FDF end marker writer.
+256	281	Unchanged	Both detailed trailer clauses require a preceding trailer dictionary and permit additional catalog-related entries.	No FDF trailer writer.	Gap for standalone FDF trailer writer.
+257	282	Editorial	Both tables require an indirect Root pointing at the catalog. 2.0 aligns the prose reference with the trailer table.	No FDF root reference generation.	Gap for standalone FDF root reference generation.
+258	283	Unchanged	Version remains an optional name from PDF 1.4 and overrides the header only if later.	No FDF version selection.	Gap for standalone FDF version selection.
+259	284	Editorial	FDF remains the only required catalog entry. The catalog prose now points to the catalog table.	No FDF catalog writer.	Gap for standalone FDF catalog writer.
+260	285	Unchanged	Optional F still identifies the PDF source or destination.	Krilla selects the FDF source policy by action flags only.	Gap for standalone FDF processing.
+260	285	Unchanged	Optional ID still copies two identifier byte strings from that PDF trailer.	Krilla does not copy PDF identifiers into FDF.	Gap for standalone FDF processing.
+261	286	Unchanged	Fields still lists root field dictionaries and excludes Pages.	No FDF root field exporter.	Gap for standalone FDF root field exporter.
+261	286	Unchanged	Status still uses PDFDocEncoding for a displayed result and excludes Pages.	No FDF status message handling.	Gap for standalone FDF status message handling.
+261	286	Unchanged	Pages still describes additions to the PDF and excludes Fields and Status from PDF 1.3.	Krilla registers PDF templates without writing page requests.	Gap for standalone FDF processing.
+262	287	Unchanged	Encoding still defaults to PDFDocEncoding for string field names, values and options without U+FEFF. The alternative encoding list is unchanged.	The PDF submit CharSet option does not write an FDF Encoding name.	Gap for standalone FDF processing.
+263	288	Unchanged	Both permit standard annotation types from the referenced table except Link, Movie, Widget, PrinterMark, Screen and TrapNet.	FdfAnnotations requests a selection without constructing Annots.	Gap for standalone FDF processing.
+264	289	Unchanged	Differences still includes every update since opening, including previously submitted changes, when IncludeAppendSaves is requested.	include_append_saves sets a flag without assembling update bytes.	Gap for standalone FDF processing.
+264	289	Unchanged	Both still require a fresh incremental save immediately before that submission.	Krilla does not perform submission-time saves.	Gap for standalone FDF processing.
+264	289	Unchanged	Fields and Annots may still diverge from Differences. Only field values in signed Differences inherit that signature's trust.	No FDF signature verification or reconciliation.	Gap for standalone FDF signature verification or reconciliation.
+265	290	Unchanged	Target still names the browser frame for the underlying document.	No FDF frame navigation.	Gap for standalone FDF frame navigation.
+266	291	Unchanged	EmbeddedFDFs still contains file specifications for nested FDF files. EC3 limits deprecation to encryption.	No nested FDF writer.	Gap for standalone FDF processing.
+267	292	Editorial	The JavaScript key still supplies document-level scripts, now called ECMAScript.	PDF script registration does not generate FDF JavaScript dictionaries.	Gap for standalone FDF processing.
+268	293	Deprecated	EC3 expressly deprecates FDF encryption and the encrypted stream's EncryptionRevision entry.	Krilla does not encrypt embedded FDF data.	Gap for standalone FDF processing.
+268	293	Clarified	For legacy encrypted FDF the revision remains required. 2.0 unambiguously fixes it at 1 and retains the same key derivation.	No FDF revision or encryption implementation.	Gap for standalone FDF revision or encryption implementation.
+269	294	Editorial	Before still runs just before import under the new ECMAScript terminology.	No FDF pre-import callback.	Gap for standalone FDF pre-import callback.
+269	294	Editorial	After still runs immediately after import under the new ECMAScript terminology.	No FDF post-import callback.	Gap for standalone FDF post-import callback.
+269	294	Unchanged	AfterPermsReady still waits for import and determination of usage rights.	No FDF permissions callback.	Gap for standalone FDF permissions callback.
+269	-	Removed	2.0 drops the separate AfterPermsReady instruction to defer until the entire file is present. The rights condition remains.	No FDF callback scheduling.	Gap for standalone FDF callback scheduling.
+269	294	Editorial	Doc still pairs names with script strings or streams for registration and execution before Before. Only script terminology changes.	The PDF name tree does not execute FDF Doc scripts.	Gap for standalone FDF processing.
+270	295	Unchanged	Field import still replaces corresponding entries by fully qualified name unless a specific rule overrides it.	No FDF field merge.	Gap for standalone FDF field merge.
+270	295	Unchanged	Kids still accepts direct or indirect immediate children in FDF.	Krilla's PDF field references do not implement FDF Kids.	Gap for standalone FDF processing.
+270	295	Unchanged	T remains a required partial name string.	No FDF name writer.	Gap for standalone FDF name writer.
+270	295	Unchanged	Optional V still follows the field type.	No FDF value conversion.	Gap for standalone FDF value conversion.
+271	296	Unchanged	Ff still replaces all field flags and overrides both masks.	No FDF field flag replacement.	Gap for standalone FDF field flag replacement.
+271	296	Unchanged	SetFf still turns on selected field bits absent Ff.	No FDF field set mask.	Gap for standalone FDF field set mask.
+271	296	Unchanged	ClrFf still clears selected bits after SetFf absent Ff.	No FDF field clear mask.	Gap for standalone FDF field clear mask.
+272	297	Unchanged	F still replaces widget flags and overrides both widget masks.	No FDF widget flag replacement.	Gap for standalone FDF widget flag replacement.
+272	297	Unchanged	SetF still turns on selected widget bits absent F.	No FDF widget set mask.	Gap for standalone FDF widget set mask.
+272	297	Unchanged	ClrF still clears widget bits after SetF absent F.	No FDF widget clear mask.	Gap for standalone FDF widget clear mask.
+273	298	Unchanged	AP still supplies pushbutton appearances as streams for N, R and D.	Krilla writes PDF appearances without FDF overrides.	Gap for standalone FDF processing.
+273	298	Unchanged	APRef still supplies named page references for those states only when AP is absent.	No FDF external appearance resolution.	Gap for standalone FDF external appearance resolution.
+273	298	Unchanged	IF remains optional for buttons from PDF 1.3.	ButtonIcons writes the shared fit dictionary for PDF widgets only.	Gap for standalone FDF processing.
+274	299	Unchanged	Choice Opt is still required and accepts text or an option paired with a default appearance string.	Krilla's PDF export and display pairs serve a different purpose.	Gap for standalone FDF processing.
+275	300	Unchanged	A still supplies an optional widget activation action.	No FDF action replacement.	Gap for standalone FDF action replacement.
+275	300	Unchanged	AA still supplies optional event actions.	No FDF trigger replacement.	Gap for standalone FDF trigger replacement.
+275	300	Changed	RV retains text string or stream storage but now refers directly to XFA 3.3 instead of the earlier rich text clause.	Native rich text serialization does not write FDF RV.	Gap for standalone FDF processing.
+276	301	Unchanged	SW still defaults to always and permits scaling only larger, only smaller or never.	ButtonIcons::with_scaling controls the shared fit policy.	push_button_icons_reuse_the_appearance_objects requires /SW /B in the conditional case.
+277	302	Unchanged	S still defaults to proportional fit with the smaller factor and allows anamorphic fill.	ButtonIcons::with_scaling selects the aspect policy.	push_button_icons_reuse_the_appearance_objects requires /S /A for anamorphic scaling.
+278	303	Unchanged	Both already restrict A to proportional fit, with two normalized left and bottom fractions defaulting to the center.	RegisteredIcons::write omits A for anamorphic fit.	push_button_icons_reuse_the_appearance_objects rejects /A [0 1] in the conditional case and requires /A [0.5 0.5] otherwise.
+279	304	Unchanged	FB still defaults to false. True ignores border width from PDF 1.5.	ButtonIcons::with_fit_bounds selects full bounds.	push_button_icons_reuse_the_appearance_objects requires /FB true conditionally and no /FB otherwise.
+280	305	Unchanged	Templates remains a required array describing the named pages to use.	No FDF template array generation.	Gap for standalone FDF template array generation.
+280	305	Unchanged	Info remains an optional page information dictionary.	No FDF page metadata writer.	Gap for standalone FDF page metadata writer.
+281	306	Unchanged	TRef still requires a named page reference locating the template.	Krilla registers PDF templates without writing FDF TRef.	Gap for standalone FDF processing.
+281	306	Unchanged	Fields still optionally references root field dictionaries for import.	No FDF template field selection.	Gap for standalone FDF template field selection.
+281	306	Clarified	Rename still defaults to true. 2.0 spells out uniqueness on conflict and gives an illustrative naming scheme without prescribing an algorithm.	No template instantiation or renaming.	Gap for standalone FDF processing.
+281	306	Changed	With Rename false, 2.0 explicitly requires applying each supplied attribute set to every same-named field.	Krilla's PDF duplicate checks do not perform this FDF merge.	Gap for standalone FDF processing.
+282	307	Unchanged	Name still requires the referenced page's name string.	PDF name registration does not write FDF page references.	Gap for standalone FDF processing.
+282	307	Unchanged	Optional F still defaults to the associated PDF.	No FDF page file lookup.	Gap for standalone FDF page file lookup.
+283	308	Editorial	EC3 shortens the required qualifier. The enclosing FDF annotation rule still mandates integer Page with zero-based numbering.	Krilla links PDF widgets by page references.	Gap for standalone FDF processing.
+284	22	Deprecated	The whole XDP stream and packet-array alternatives move to deprecated Annex K.2, pp. 944–945, via Table 224.	AcroForm omits XFA entirely.	Gap for legacy XDP resources.
+-	23	Added	K.1, p. 944, adds a duty for supporting interactive processors to identify XFA interaction visibly to users.	Krilla has no interactive XFA user interface.	Gap for processor indication.
+-	23	Clarified	K.1, p. 944, leaves XFA support optional and materialization of generated pages implementation dependent.	Krilla uses fixed PDF pages.	Gap for dynamic XFA pages.
+285	24	Unchanged	K.2, pp. 944–945, retains template, datasets and configuration packets.	No XFA packet generation.	Gap for packet content.
+285	24	Unchanged	K.2, p. 945, still pairs names with XML streams and splits the outer element across boundary packets.	No XDP packet array writer.	Gap for boundary packets.
+286	24	Unchanged	K.2, p. 946, retains dictionary consistency and corresponding PDF fields with matching V values.	Native fields have no XFA counterpart.	Gap for hybrid value synchronization.
+286	24	Changed	K.2, p. 946, retains SOM name matching but changes the reference from XFA 2.5 to 3.3.	Krilla does not map PDF names to XFA SOM.	Gap for hybrid name resolution.
+287	25	Editorial	K.2, p. 946, updates annotation references while retaining the prohibition on A and AA where XFA supplies actions.	Native widget actions have no competing XFA source.	Gap for duplicate hybrid events.
+-	309	Clarified	2.0 adds a forms subclause linking non-widget page content to PrintField semantics. The underlying attributes already appear in 1.7, p. 609.	Krilla's widget authoring does not supply PrintField semantics for static content.	Gap for tagged static form content.

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krilla · AcroForm edition comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142e3a;background:#f3f5f6;font:16px/1.53 system-ui,sans-serif}
+main,header,nav{max-width:1180px;padding:20px 4%;margin:auto}
+header{padding-top:42px}h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:8px 0}
+b,summary,a{color:#00685d}a{text-underline-offset:3px}p{margin:8px 0}
+nav{display:flex;flex-wrap:wrap;gap:8px;position:sticky;top:0;background:#f3f5f6;border-bottom:1px solid #cfd9dd;z-index:1}
+input,select,button{padding:9px 12px;border:1px solid #b5c5ca;border-radius:6px;color:inherit;background:white;font:inherit}
+input{flex:1;min-width:170px}button,summary{cursor:pointer}button:hover{background:#e2eeed}
+article{background:white;border:1px solid #dae2e4;border-radius:10px;padding:20px;margin:14px 0;overflow-wrap:anywhere;scroll-margin-top:155px}
+article:target{border-color:#008776}small{font-weight:650;font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:#526979}
+h2{font-size:19px;line-height:1.42;margin:12px 0}section{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+section>div{background:#edf4f5;padding:10px 14px;border-radius:5px}
+code{font:14px/1.6 monospace;white-space:pre-wrap;overflow-wrap:anywhere}summary{font-weight:600}
+details{margin-top:12px}em{font-style:normal;color:#9f4718;font-weight:650}
+@media(max-width:700px){section{display:block}nav{position:static}section>div{margin-top:4px}select{max-width:100%}}
+@media print{nav,button{display:none}article{break-inside:avoid}}
+</style>
+<header>
+<small>Krilla &nbsp; / &nbsp; ISO 32000 &nbsp; / &nbsp; §12.7 + widget AP</small>
+<h1>AcroForm &nbsp;1.7 → 2.0</h1>
+<p>Review of ISO 32000-1:2008 and ISO 32000-2:2020 with EC3 corrections. One row per comparison. Printed page numbers and matrix line numbers refer to different sources.</p>
+<p id="stats"></p>
+<details><summary>Scope, evidence and interpretation</summary>
+<p>Independent engineering analysis. The 286 and 308 source provisions can split or overlap. Counts include notes, cross-references and processor rules. W001 adds one annotation rule outside §12.7.</p>
+<p><b>Linked</b> identifies a relevant passing test or snapshot probe. <b>Partial</b> also records an open assertion. <b>Gap</b> lacks direct automated evidence here. No status certifies conformance. Manual cases are proposed and unexecuted. Use the comparison as the expected outcome and the evidence text to narrow each procedure.</p>
+<p>Added and Removed track provision-level changes, including recommendations. Changed includes changes to the governing reference. Deprecated provisions may still be present. Clarified and Editorial distinguish interpretation from presentation. Unchanged applies to the specific property compared.</p>
+<p>References use printed pages and enclosing ranges. T denotes a table. Prose labels are inventory anchors. Review EC3 annotations alongside the base text. Later errata may differ. The external XFA grammar was not separately audited.</p>
+<p><a href="https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf">PDF 1.7 source</a> · <a href="https://pdfa.org/resource/iso-32000-2/">PDF 2.0 access</a> · <a href="https://pdf-issues.pdfa.org/32000-2-2020/clause12.html">Living errata</a></p>
+</details>
+<p>Review &nbsp; <a href="#S010">SG25</a> · <a href="#C061">Choice indices</a> · <a href="#F013">NeedAppearances</a> · <a href="#W001">Widget AP</a></p>
+</header>
+<nav><input id="q" type="search" aria-label="Search cases" placeholder="ID, key, clause, test …"><select id="category" aria-label="Category"><option value="">All categories</option></select><select id="topic" aria-label="Topic"><option value="">All topics</option></select><select id="status" aria-label="Evidence"><option value="">All evidence</option></select><button id="reset">Reset</button></nav>
+<main><b id="count" aria-live="polite"></b><div id="results"></div></main>
+<script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), filters=['category','topic','status'];
+for(const f of filters)for(const v of [...new Set(data.map(r=>r[f]))].sort()){
+ el(f).add(new Option(v+' ('+data.filter(r=>r[f]===v).length+')',v))
+}
+el('stats').textContent=data.length+' comparisons · '+['Linked','Partial','Gap'].map(s=>data.filter(r=>r.status===s).length+' '+s.toLowerCase()).join(' · ');
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function render(){
+ const q=el('q').value.trim().toLowerCase();
+ const found=data.filter(r=>filters.every(f=>!el(f).value||el(f).value===r[f])&&Object.values(r).join(' ').toLowerCase().includes(q));
+ el('count').textContent=found.length+' / '+data.length+' comparisons';
+ el('results').innerHTML=found.map(row=>{
+ const r=Object.fromEntries(Object.entries(row).map(([k,v])=>[k,esc(v)]));
+ return `<article id="${r.id}"><small><a href="#${r.id}">${r.id}</a> &nbsp; ${r.topic} &nbsp; / &nbsp; ${r.category}</small>
+ <h2>${r.comparison}</h2><section><div><b>PDF 1.7</b><br>${r.pdf17}</div><div><b>PDF 2.0 · EC3</b><br>${r.pdf20}</div></section>
+ <p><b>Krilla</b> &nbsp; ${r.krilla}</p><p><em>${r.status}</em> &nbsp; ${r.evidence}</p>
+ <details><summary>${r.writer} · Trace &amp; manual case</summary>
+ <p><b>${r.manual_case} · Proposed</b> ${r.procedure}</p>
+ <p>Expected result · ${r.comparison}</p>
+ <p>Rust tests<br><code>${r.rust.replaceAll(' ','\n')||'None cited'}</code></p>
+ <p>Writer context · crates/krilla/src<br><code>${r.code.replaceAll(' ','\n')||'No mapped implementation'}</code></p>
+ <p>Inventory lines · 1.7 &nbsp; ${r.line17} &nbsp; / &nbsp; 2.0 &nbsp; ${r.line20}</p></details></article>`
+ }).join('');
+}
+function clearFilters(){for(const f of [...filters,'q'])el(f).value='';render()}
+function jump(){clearFilters();if(location.hash)el(location.hash.slice(1))?.scrollIntoView()}
+for(const f of [...filters,'q'])el(f).oninput=render;
+el('reset').onclick=clearFilters;window.onhashchange=jump;jump();
+</script></html>

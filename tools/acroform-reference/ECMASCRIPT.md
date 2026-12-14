@@ -189,6 +189,7 @@ uses a dictionary and several use an array. A scripted group reset in a chain
 goes through the same resolution as a standalone action. Script payloads can
 still use streams. Check the PDF profile against every member of the sequence.
 Widget page events PO, PC, PV and PI are distinct from page open and close.
+See [review notes](REVIEW.md) for remaining acceptance work.
 
 ## Field, widget and util helpers (J11–J14, J20–J23, J29)
 
