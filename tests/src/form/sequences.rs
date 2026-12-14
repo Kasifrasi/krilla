@@ -164,6 +164,15 @@ fn unknown_hide_targets_fail_inside_sequences() {
             Some(KrillaError::UnknownActionField(name.into()))
         );
     }
+    let script =
+        JavaScriptAction::calculate(krilla::form::format::Calculation::Sum, &["unknown"]).unwrap();
+    let action = Action::from(HideAction::new("form.value".into(), true)).then(script);
+    assert_eq!(
+        example(settings_1(), WidgetLayout::MergeSingle, press(action))
+            .finish()
+            .err(),
+        Some(KrillaError::UnknownActionField("unknown".into()))
+    );
 }
 
 #[test]

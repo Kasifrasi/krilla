@@ -6,6 +6,7 @@ mod editions;
 mod embedded_font;
 mod fallback;
 mod fields;
+mod helpers;
 mod inheritance;
 mod lifecycle;
 mod preflight;

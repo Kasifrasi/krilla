@@ -26,7 +26,7 @@ pub mod appearance;
 mod buttons;
 mod choices;
 mod defaults;
-pub(crate) mod format;
+pub mod format;
 mod preflight;
 mod selection;
 mod text_stream;

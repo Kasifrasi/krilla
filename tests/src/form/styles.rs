@@ -699,6 +699,66 @@ fn reject_invalid_choice_settings() {
 }
 
 #[test]
+fn format_events_preserve_raw_values() {
+    use krilla::action::JavaScriptAction;
+    use krilla::form::format::{DateFormat, Separators};
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    let mut tree = FieldTree::new();
+    let settings = style(FontSize::Fixed(11.));
+    for (i, (name, raw, display, script)) in [
+        (
+            "price",
+            "1234.50",
+            "1.234,50",
+            JavaScriptAction::format_number(2, Separators::DotComma),
+        ),
+        (
+            "rate",
+            "0.25",
+            "25.0%",
+            JavaScriptAction::format_percent(1, Separators::Dot),
+        ),
+        (
+            "date",
+            "12.12.2026",
+            "12.12.2026",
+            JavaScriptAction::format_date(DateFormat::DayMonthYear),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut field = FormField::text(name.into())
+            .with_text_style(&settings)
+            .with_value(Some(raw.into()))
+            .with_action_format(Some(script.unwrap()));
+        field.set_display_value(Some(display.into()));
+        let widget = field
+            .new_widget_styled(Rect::from_xywh(15., 15. + 36. * i as f32, 140., 26.).unwrap())
+            .with_style(framed());
+        page.add_widget_annotation(&mut field, widget.into());
+        tree.push(field);
+    }
+    page.finish();
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    for marker in [
+        "/V (1234.50)",
+        "/V (0.25)",
+        r#"AFNumber_Format(2, 2, 0, 0, "", false);"#,
+        "AFPercent_Format(1, 1);",
+        r#"AFDate_FormatEx("dd.mm.yyyy");"#,
+    ] {
+        assert!(text.contains(marker), "{marker}");
+    }
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("styled_formats", &pdf);
+    }
+}
+
+#[test]
 fn vector_marks_keep_button_values_and_need_no_font() {
     use krilla::form::appearance::ToggleSymbol::*;
     let mut doc = Document::new_with(settings_1());
