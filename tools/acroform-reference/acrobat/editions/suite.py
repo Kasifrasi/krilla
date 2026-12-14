@@ -321,9 +321,14 @@ def main():
     parser.add_argument("--without-adobe", action="store_true", help="explicitly skip Acrobat comparisons")
     parser.add_argument("--jar", type=Path, default=ROOT / "target/acrobat/pdfbox.jar")
     parser.add_argument("--vera", type=Path, default=ROOT / "target/acrobat/vera/verapdf.bat")
+    parser.add_argument("--roundtrip", action="store_true",
+                        help="also edit, save and reopen the complete Acrobat fixture set")
     args = parser.parse_args()
     full = not (args.edition or args.section or args.paired)
-
+    if args.roundtrip and (args.without_adobe or not full):
+        parser.error("--roundtrip requires both editions, all sections and Acrobat")
+    if args.roundtrip and not shutil.which("pwsh"):
+        parser.error("--roundtrip requires PowerShell 7")
     args.jar = args.jar.resolve(strict=True)
     args.vera = args.vera.resolve(strict=True)
     if not args.without_adobe and not shutil.which("cscript.exe"):
@@ -351,6 +356,11 @@ def main():
         run([sys.executable, ACROBAT.parent / "writer-audit/audit.py", out, "--out", out / "writer"],
             ROOT, out / "writer.log")
         print(out / "writer/index.html")
+    if args.roundtrip:
+        run(["pwsh", "-NoProfile", "-File", ACROBAT / "roundtrip/roundtrip.ps1",
+             "-PdfBox", args.jar, "-Snapshots", out / "capture/snapshots"],
+            ROOT, out / "roundtrip.log", timeout=1200)
+        print(out / "roundtrip.log")
 
 
 if __name__ == "__main__":

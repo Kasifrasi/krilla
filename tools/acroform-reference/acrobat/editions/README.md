@@ -14,6 +14,7 @@ python $tool --edition 2.0
 python $tool --edition 2.0 --section signatures
 python $tool --section choices
 python $tool --paired
+python $tool --roundtrip
 python $tool --edition 1.7 --section fields --without-adobe
 ```
 
@@ -41,7 +42,8 @@ cargo test --locked -p tests form::signature::pdf20_limits_each_signature_to_one
 ## Complete and focused runs
 
 Full runs inspect the captured form objects and generate the writer audit under
-`writer/`. The logs are `form-objects.log` and `writer.log`.
+`writer/`. The logs are `form-objects.log` and `writer.log`. Use `--roundtrip`
+for the optional [Acrobat editing and persistence checks](../roundtrip/README.md).
 This requires an unfiltered Acrobat run and PowerShell 7.
 
 [Supplementary tests](regressions.tsv) exercise API errors, fonts, layout,
