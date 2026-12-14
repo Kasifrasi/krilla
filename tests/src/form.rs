@@ -689,3 +689,152 @@ fn multiline_splits_long_words_and_clips_overflow() {
     assert_eq!(text.matches(" Tm").count(), 2);
     assert!(text.contains("/BBox [0 0 20 35]"));
 }
+
+#[snapshot(document)]
+fn auto_toggles(doc: &mut Document) {
+    draw_auto_toggles(doc);
+}
+
+#[cfg(feature = "visreg")]
+#[krilla_macros::visreg(document, pdfium, mupdf)]
+fn auto_toggles(doc: &mut Document) {
+    draw_auto_toggles(doc);
+}
+
+fn draw_auto_toggles(doc: &mut Document) {
+    let mut fields = FieldTree::new();
+    let mut page = doc.start_page_with(PageSettings::from_wh(100.0, 80.0).unwrap());
+    let mut group = FormField::radio("response".into(), Some("second".into()));
+    for (i, name) in ["first", "second"].into_iter().enumerate() {
+        let x = 10.0 + 42.0 * i as f32;
+        let mut field = FormField::checkbox(name.into(), i == 1);
+        let widget = field.new_widget_auto(Rect::from_xywh(x, 10.0, 36.0, 24.0).unwrap());
+        page.add_widget_annotation(&mut field, widget.into());
+        fields.push(field);
+        let widget =
+            group.new_widget_auto(Rect::from_xywh(x, 45.0, 36.0, 24.0).unwrap(), name.into());
+        page.add_widget_annotation(&mut group, widget.into());
+    }
+    fields.push(group);
+    page.finish();
+    doc.set_field_tree(fields);
+}
+
+#[test]
+fn automatic_toggle_states() {
+    let mut doc = Document::new_with(crate::settings_1());
+    draw_auto_toggles(&mut doc);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/AS /Off").count(), 2);
+    assert!(text.contains("/AS /Yes") && text.contains("/AS /second"));
+    assert_eq!(text.matches("/N <<").count(), 4);
+    assert!(!text.contains("/FontFile"));
+}
+
+#[snapshot(document)]
+fn auto_choices(doc: &mut Document) {
+    draw_auto_choices(doc);
+}
+
+#[cfg(feature = "visreg")]
+#[krilla_macros::visreg(document, pdfium, mupdf)]
+fn auto_choices(doc: &mut Document) {
+    draw_auto_choices(doc);
+}
+
+fn draw_auto_choices(doc: &mut Document) {
+    let mut fields = FieldTree::new();
+    let mut page = doc.start_page_with(PageSettings::from_wh(180.0, 116.0).unwrap());
+    let options = vec![
+        ChoiceOption::new("de".into(), Some("Germany".into())),
+        ChoiceOption::new("us".into(), Some("United States".into())),
+        ChoiceOption::new("Canada".into(), None),
+    ];
+    let mut combo = FormField::combobox("country".into()).with_options(options.clone());
+    let mut list = FormField::listbox("countries".into())
+        .with_options(options)
+        .with_multiple_options(true);
+    let widget = combo.new_widget_auto(
+        Rect::from_xywh(10.0, 10.0, 160.0, 24.0).unwrap(),
+        text_style(),
+    );
+    page.add_widget_annotation(&mut combo, widget.into());
+    let widget = list.new_widget_auto(
+        Rect::from_xywh(10.0, 45.0, 160.0, 60.0).unwrap(),
+        text_style(),
+    );
+    page.add_widget_annotation(&mut list, widget.into());
+    combo.set_value(Some(1));
+    list.set_value(vec![2, 0]);
+    fields.push(combo);
+    fields.push(list);
+    page.finish();
+    doc.set_field_tree(fields);
+}
+
+#[test]
+fn automatic_choice_labels() {
+    let mut doc = Document::new_with(crate::settings_1());
+    draw_auto_choices(&mut doc);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/V (us)") && text.contains("/I [0 2]"));
+    assert_eq!(text.matches(" Tm").count(), 4);
+}
+
+#[test]
+fn invalid_automatic_choice() {
+    let mut doc = Document::new();
+    let mut page = doc.start_page();
+    let mut field = FormField::combobox("empty".into()).with_value(Some(0));
+    let widget = field.new_widget_auto(wh_to_rect(100.0, 24.0), text_style());
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    assert!(matches!(
+        doc.finish(),
+        Err(krilla::error::KrillaError::InvalidTextAppearance(_))
+    ));
+}
+
+#[snapshot(document)]
+fn auto_push(doc: &mut Document) {
+    draw_auto_push(doc);
+}
+
+#[cfg(feature = "visreg")]
+#[krilla_macros::visreg(document, pdfium, mupdf)]
+fn auto_push(doc: &mut Document) {
+    draw_auto_push(doc);
+}
+
+fn draw_auto_push(doc: &mut Document) {
+    let mut page = doc.start_page_with(PageSettings::from_wh(130.0, 50.0).unwrap());
+    let mut field = FormField::push_button("reset".into());
+    let widget = field
+        .new_widget_auto(
+            Rect::from_xywh(10.0, 10.0, 110.0, 30.0).unwrap(),
+            "Reset".into(),
+            text_style(),
+        )
+        .with_action_mouse_press(Some(ResetFormAction::new(ActionFieldFilter::All).into()));
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+}
+
+#[test]
+fn automatic_push_button() {
+    let mut doc = Document::new_with(crate::settings_1());
+    draw_auto_push(&mut doc);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/N <<") && text.contains("/S /ResetForm"));
+    assert_eq!(text.matches(" Tm").count(), 1);
+    assert!(!text.contains("/Tx BMC"));
+}

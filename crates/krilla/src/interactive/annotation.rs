@@ -321,7 +321,7 @@ impl LinkAnnotation {
 /// It can be created via a [form field][crate::form::FormField].
 pub struct WidgetAnnotation<T> {
     #[cfg(feature = "simple-text")]
-    pub(crate) auto_style: Option<Box<crate::form::appearance::TextWidgetStyle>>,
+    pub(crate) auto_style: Option<crate::form::appearance::Automatic>,
     rect: Rect,
     appearance: T,
     action: Option<Action>,
@@ -346,11 +346,6 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
-    #[cfg(feature = "simple-text")]
-    pub(crate) fn bounds(&self) -> Rect {
-        self.rect
-    }
-
     #[cfg(feature = "simple-text")]
     pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
         self.appearance.normal = stream;
@@ -400,6 +395,11 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
 
 /// Applies to widget annotations with a single named state appearance.
 impl WidgetAnnotation<NamedAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
+        self.appearance.appearance.normal = stream;
+    }
+
     pub(crate) fn named(rect: Rect, name: String, appearance: Stream) -> Self {
         Self {
             rect,
@@ -447,6 +447,12 @@ impl WidgetAnnotation<NamedAppearanceStream> {
 
 /// Applies to widget annotations with a dual state appearance (e.g., on/off).
 impl WidgetAnnotation<DualStateAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_streams(&mut self, off: Stream, on: Stream) {
+        self.appearance.off.appearance.normal = off;
+        self.appearance.on.appearance.normal = on;
+    }
+
     pub(crate) fn dual(
         rect: Rect,
         value: bool,
