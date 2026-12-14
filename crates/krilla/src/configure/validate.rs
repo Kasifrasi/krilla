@@ -134,8 +134,9 @@ pub enum ValidationError {
     MissingFieldAltName(Option<Location>),
     /// A widget that needs a Form structure element is not its direct child.
     WidgetOutsideForm(Option<Location>),
-    /// A Form structure element contains too many widgets, or in PDF/UA-1
-    /// does not contain exactly one widget and no other children.
+    /// A Form structure element contains too many widgets or its alternate
+    /// text conflicts with the widget description in PDF/UA-2. PDF/UA-1
+    /// requires exactly one widget and no other children.
     InvalidFormTag(Option<Location>),
     /// The date of the document is missing.
     // We need this because for some standards we need to add the
@@ -1290,7 +1291,7 @@ pub enum Accessibility {
     /// PDF/UA-2 (ISO 14289-2:2024, PDF 2.0). Experimental.
     ///
     /// Provide a title, a language, a logical reading order and accessible
-    /// alternatives. Place each widget in its own [Form](crate::tagging::Tag::Form)
+    /// alternatives. Place each non-artifact widget in its own [Form](crate::tagging::Tag::Form)
     /// structure element. Supply a descriptive
     /// [contents entry](crate::annotation::WidgetAnnotation::with_contents)
     /// or a [label](crate::tagging::Tag::Lbl) alongside the widget in that
@@ -1451,12 +1452,12 @@ fn builtin_schema(namespace: XmpNamespace) -> Schema {
         .name(format!("{} schema", namespace.name()))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WidgetValidation {
     pub(crate) visible: bool,
     pub(crate) location: Option<Location>,
     pub(crate) has_alt: bool,
-    pub(crate) has_contents: bool,
+    pub(crate) contents: Option<Box<str>>,
     pub(crate) has_additional_actions: bool,
 }
 

@@ -545,6 +545,74 @@ fn choice_styles_preserve_selected_exports() {
 }
 
 #[test]
+fn choice_label_order_remaps_indices_and_preserves_ties() {
+    // The rank table stands in for a collator. The labels for EG and EG2
+    // deliberately compare equal to test the order of tied options.
+    let labels = ["Zypern", "Ägypten", "Ägypten", "Belgien"];
+    let options = |exports: [&str; 4]| {
+        exports
+            .into_iter()
+            .zip(labels)
+            .map(|(value, label)| ChoiceOption::new(value.into(), Some(label.into())))
+            .collect::<Vec<_>>()
+    };
+    let by_label = |a: &str, b: &str| {
+        let rank = |label: &str| {
+            ["Ägypten", "Belgien", "Zypern"]
+                .iter()
+                .position(|&s| s == label)
+                .unwrap()
+        };
+        rank(a).cmp(&rank(b))
+    };
+    let mut doc = Document::new_with(settings_1());
+    doc.start_page().finish();
+    let mut tree = FieldTree::new();
+    tree.push(
+        FormField::listbox("list".into())
+            .with_sort_by(by_label)
+            .with_options(options(["CY", "EG", "EG2", "BE"]))
+            .with_multiple_options(true)
+            .with_value(vec![0, 1])
+            .with_default_value(vec![2, 3]),
+    );
+    let mut combo = FormField::combobox("combo".into())
+        .with_options(options(["other", "EG", "EG2", "other"]))
+        .with_value(Some(0))
+        .with_default_value(Some(1));
+    combo.set_sort_by(by_label);
+    tree.push(combo);
+    for (name, sort) in [("plain", true), ("original", false)] {
+        tree.push(
+            FormField::combobox(name.into())
+                .with_sort_by(|_, _| panic!("cleared comparator"))
+                .with_sorted(sort)
+                .with_options(vec![
+                    ChoiceOption::new("Z".into(), None),
+                    ChoiceOption::new("A".into(), None),
+                ]),
+        );
+    }
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    for marker in [
+        "/Ff 2621440",
+        "/I [0 3]",
+        "/V [(EG) (CY)]",
+        "/DV [(EG2) (BE)]",
+        "/Ff 655360",
+        "/I [3]",
+        "/V (other)",
+        "/DV (EG)",
+        "/Opt [(A) (Z)]",
+        "/Opt [(Z) (A)]",
+    ] {
+        assert!(text.contains(marker), "{marker}");
+    }
+}
+
+#[test]
 fn choice_custom_reset_is_independent_of_current_selection() {
     for (indexed, current, reset) in [(true, "CAD", "USD"), (false, "USD", "CAD")] {
         let mut doc = Document::new_with(settings_1());

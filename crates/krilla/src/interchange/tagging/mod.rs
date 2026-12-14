@@ -1344,23 +1344,29 @@ fn validate_widget_tags(
     });
 
     let mut count = 0;
+    let mut conflicting_alt = false;
     for child in children {
         if let Reference::ContentIdentifier(IdentifierType::AnnotationIdentifier(id)) = child {
-            if let Some(&widget) = sc.validation_store().widgets.get(id) {
+            if let Some(widget) = sc.validation_store().widgets.get(id) {
                 count += 1;
+                let location = widget.location;
+                let contents = widget.contents.as_deref();
+                // ISO 14289-2 §8.9.4.2 compares the directly enclosing
+                // structure element's /Alt to the annotation's /Contents.
+                conflicting_alt |= contents
+                    .zip(form.and_then(|group| group.tag.alt_text()))
+                    .is_some_and(|(description, alt)| description != alt);
+                let missing = profile == Accessibility::UA2
+                    && contents.is_none_or(|s| s.trim().is_empty())
+                    && (!labeled || widget.has_additional_actions);
                 // The visibility exemption in ISO 14289-1, 7.18.4 does not
                 // apply to tagged PDF/UA-2 widgets (ISO 14289-2, 8.10.1).
                 if (widget.visible || profile == Accessibility::UA2) && form.is_none() {
-                    sc.register_validation_error(ValidationError::WidgetOutsideForm(
-                        widget.location,
-                    ));
+                    sc.register_validation_error(ValidationError::WidgetOutsideForm(location));
                 }
-                if profile == Accessibility::UA2
-                    && !widget.has_contents
-                    && (!labeled || widget.has_additional_actions)
-                {
+                if missing {
                     sc.register_validation_error(ValidationError::MissingAnnotationAltText(
-                        widget.location,
+                        location,
                     ));
                 }
             }
@@ -1371,7 +1377,7 @@ fn validate_widget_tags(
         let invalid = match profile {
             // Krilla does not emit a PrintField Role attribute.
             Accessibility::UA1 => children.len() != 1 || count != 1,
-            Accessibility::UA2 => count > 1,
+            Accessibility::UA2 => count > 1 || conflicting_alt,
         };
         if invalid {
             sc.register_validation_error(ValidationError::InvalidFormTag(group.tag.location()));

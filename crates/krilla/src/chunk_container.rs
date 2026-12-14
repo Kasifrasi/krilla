@@ -1,6 +1,6 @@
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use xmp_writer::{RenditionClass, Settings, XmpWriter};
 
 use crate::action::JavaScriptAction;
@@ -35,6 +35,7 @@ pub(crate) struct ChunkContainer {
 }
 
 pub(crate) struct StreamChunks {
+    field_scripts: HashMap<Arc<JavaScriptAction>, Ref>,
     pub(crate) scripts: Chunk,
     pub(crate) field_values: Chunk,
     pub(crate) fonts: Vec<Chunk>,
@@ -84,6 +85,7 @@ impl ChunkContainer {
             requirements: BTreeMap::new(),
             document_actions: BTreeMap::new(),
             streams: StreamChunks {
+                field_scripts: HashMap::new(),
                 scripts: sc.new_chunk(),
                 field_values: sc.new_chunk(),
                 fonts: vec![],
@@ -614,6 +616,30 @@ impl Visit for ChunkContainer {
         self.mixed.visit(sc, f)?;
         self.streams.visit(sc, f)?;
         Ok(())
+    }
+}
+
+impl StreamChunks {
+    // Only emit a group default if a terminal field uses it. References are
+    // local to one export, even when callers reuse cloned group settings.
+    pub(crate) fn field_script(
+        &mut self,
+        sc: &mut SerializeContext,
+        script: &Arc<JavaScriptAction>,
+    ) -> KrillaResult<Ref> {
+        if let Some(&id) = self.field_scripts.get(script) {
+            return Ok(id);
+        }
+        let resolved = script.resolve(sc)?;
+        let payload = resolved.as_ref().unwrap_or(script).prepare(
+            &sc.serialize_settings(),
+            &mut self.scripts,
+            || sc.new_ref(),
+        );
+        let id = sc.new_ref();
+        payload.serialize(self.scripts.indirect(id).start());
+        self.field_scripts.insert(script.clone(), id);
+        Ok(id)
     }
 }
 

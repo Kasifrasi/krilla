@@ -79,6 +79,21 @@ impl Annotation {
     }
 }
 
+impl WidgetAnnotationKind {
+    // ISO 14289-2 §§8.9.2.2 and 8.9.2.4.13. Hidden is distinct from
+    // NoView, which our writer sets on print-only annotations.
+    pub(crate) fn requires_ua2_artifact(&self) -> bool {
+        let rect = self.rect();
+        let toggle = match self {
+            Self::Simple(w) => w.options.toggle_no_view,
+            Self::Named(w) => w.options.toggle_no_view,
+            Self::DualState(w) => w.options.toggle_no_view,
+        };
+        (rect.width() == 0. && rect.height() == 0.)
+            || (self.style().visibility == Visibility::PrintOnly && !toggle)
+    }
+}
+
 impl WidgetOptions {
     pub(super) fn write(
         &self,
@@ -227,7 +242,8 @@ impl<T> WidgetAnnotation<T> {
     /// tooltip (`/TU`) separately with [FormField::with_alt_name](crate::form::FormField::with_alt_name).
     /// For PDF/UA-2 this description is required when the widget has no
     /// label or has additional actions. Merged widgets share their field's
-    /// action dictionary.
+    /// action dictionary. If the enclosing Form tag has alternate text,
+    /// its value must match the description.
     pub fn with_contents(mut self, contents: String) -> Self {
         self.options.contents = Some(contents);
         self

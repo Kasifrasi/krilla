@@ -43,6 +43,7 @@ enum GroupValue {
 /// still provide common flags without specifying a type.
 #[derive(Clone, Debug, Default)]
 pub struct FieldGroupDefaults {
+    actions: FieldActions,
     alt_name: Option<String>,
     mapping_name: Option<String>,
     appearance: Option<VariableAppearanceData>,
@@ -59,6 +60,24 @@ impl FieldGroupDefaults {
     /// Start with no local defaults.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set a default script for one event on descendant text fields, combo
+    /// boxes and list boxes. Buttons and signatures are unaffected.
+    ///
+    /// The nearest setting wins per event. Passing `None` here or on a field
+    /// disables just that event. Krilla writes the effective handlers to each
+    /// terminal field, sharing identical default scripts by reference. No
+    /// group event is emitted and readers need not inherit `/AA`.
+    ///
+    /// Include each field with an effective [FieldEvent::Calculate] handler
+    /// exactly once in [Document::set_calculation_order].
+    pub fn with_action(mut self, event: FieldEvent, script: Option<JavaScriptAction>) -> Self {
+        self.actions.insert(
+            event,
+            script.map(|script| FieldHandler::Shared(Arc::new(script))),
+        );
+        self
     }
 
     /// Set the group's own alternative name (`/TU`). This does not supply
@@ -204,6 +223,7 @@ impl Document {
 
 #[derive(Clone, Copy, Default)]
 struct Inherited<'a> {
+    actions: Option<&'a FieldActions>,
     field_type: Option<GroupFieldType>,
     appearance: Option<&'a VariableAppearance>,
     alignment: Option<TextAlignment>,
@@ -276,6 +296,10 @@ impl FieldGroupDefaults {
         if let Some(VariableAppearanceData::Value(appearance)) = &self.appearance {
             appearance.validate()?;
             parent.appearance = Some(appearance);
+        }
+        if !self.actions.is_empty() {
+            inherit_actions(&mut self.actions, parent.actions);
+            parent.actions = Some(&self.actions);
         }
         parent.alignment = self.alignment.or(parent.alignment);
         if !self.mask.is_empty() {
@@ -356,6 +380,14 @@ impl FieldGroupDefaults {
                 },
                 None => {}
             }
+        }
+    }
+}
+
+fn inherit_actions(actions: &mut FieldActions, parent: Option<&FieldActions>) {
+    if let Some(parent) = parent {
+        for (&event, handler) in parent {
+            actions.entry(event).or_insert_with(|| handler.clone());
         }
     }
 }
@@ -449,6 +481,7 @@ impl AcroForm {
                     Node::Leaf(field) => match field {
                         FieldKind::Text(f) => {
                             f.inherit(parent, prefix)?;
+                            inherit_actions(&mut f.actions, parent.actions);
                             let text = &mut f.kind;
                             if text.max_length.is_none() {
                                 text.max_length = parent.max_length;
@@ -471,6 +504,7 @@ impl AcroForm {
                         }
                         FieldKind::ListBox(f) => {
                             f.inherit(parent, prefix)?;
+                            inherit_actions(&mut f.actions, parent.actions);
                             f.kind.variable_text.inherit(parent);
                             if let Some(GroupValue::Choice(values)) = parent.value {
                                 f.inherit_choice(values, false)?;
@@ -481,6 +515,7 @@ impl AcroForm {
                         }
                         FieldKind::ComboBox(f) => {
                             f.inherit(parent, prefix)?;
+                            inherit_actions(&mut f.actions, parent.actions);
                             f.kind.variable_text.inherit(parent);
                             if let Some(GroupValue::Choice(values)) = parent.value {
                                 f.inherit_choice(values, false)?;

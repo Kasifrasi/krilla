@@ -657,7 +657,7 @@ pub struct FormField<T> {
     pub(crate) identifier: Option<Ref>,
     pub(crate) annotations: Vec<WidgetId>,
     kind: T,
-    actions: Option<Box<FieldActions>>,
+    actions: FieldActions,
     location: Option<Location>,
 }
 
@@ -1066,7 +1066,7 @@ impl FormField<kind::Radio> {
 }
 
 /// A field event whose first action must be JavaScript (ISO 32000-1, Table 196).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum FieldEvent {
     /// Text input or a selection change.
     Keystroke,
@@ -1078,22 +1078,26 @@ pub enum FieldEvent {
     Calculate,
 }
 
-#[derive(Debug, Default)]
-struct FieldActions {
-    keystroke: Option<Action>,
-    validate: Option<Action>,
-    format: Option<Action>,
-    calculate: Option<Action>,
-}
-
-impl FieldActions {
-    fn is_empty(&self) -> bool {
-        self.keystroke.is_none()
-            && self.validate.is_none()
-            && self.format.is_none()
-            && self.calculate.is_none()
+impl FieldEvent {
+    fn key(self) -> pdf_writer::Name<'static> {
+        pdf_writer::Name(match self {
+            Self::Keystroke => b"K",
+            Self::Validate => b"V",
+            Self::Format => b"F",
+            Self::Calculate => b"C",
+        })
     }
 }
+
+// Absence means inherit. Keep explicit opt-outs through nested groups until
+// the effective set of handlers is known at the terminal field.
+#[derive(Clone, Debug)]
+enum FieldHandler {
+    Local(Box<Action>),
+    Shared(Arc<JavaScriptAction>),
+}
+
+type FieldActions = BTreeMap<FieldEvent, Option<FieldHandler>>;
 
 // ISO 32000-1 §12.6.3, Table 196 and Note 2. A button can have widget
 // events, but cannot own any of these four field events.
@@ -1105,7 +1109,7 @@ impl SupportsFieldActions for kind::ListBox {}
 #[allow(private_bounds)]
 impl<T: SupportsFieldActions> FormField<T> {
     fn calculation_target(&mut self, sc: &mut SerializeContext) -> Option<(&str, Ref)> {
-        self.actions.as_ref()?.calculate.as_ref()?;
+        self.actions.get(&FieldEvent::Calculate)?.as_ref()?;
         let id = *self.identifier.get_or_insert_with(|| sc.new_ref());
         Some((&self.name, id))
     }
@@ -1121,14 +1125,14 @@ impl<T: SupportsFieldActions> FormField<T> {
         script: JavaScriptAction,
         next: impl Into<Action>,
     ) {
-        let actions = self.actions.get_or_insert_with(Default::default);
-        let slot = match event {
-            FieldEvent::Keystroke => &mut actions.keystroke,
-            FieldEvent::Validate => &mut actions.validate,
-            FieldEvent::Format => &mut actions.format,
-            FieldEvent::Calculate => &mut actions.calculate,
-        };
-        *slot = Some(Action::from(script).then(next));
+        self.set_handler(event, Some(Action::from(script).then(next)));
+    }
+
+    fn set_handler(&mut self, event: FieldEvent, action: Option<Action>) {
+        self.actions.insert(
+            event,
+            action.map(|action| FieldHandler::Local(Box::new(action))),
+        );
     }
 
     /// Set a field script and its follow-up actions. See [`Self::set_action_sequence`].
@@ -1143,48 +1147,52 @@ impl<T: SupportsFieldActions> FormField<T> {
     }
 
     /// Set the script triggered by text input or a selection change.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn set_action_keystroke(&mut self, action: Option<JavaScriptAction>) {
-        let actions = self.actions.get_or_insert_with(Default::default);
-        actions.keystroke = action.map(Action::from);
+        self.set_handler(FieldEvent::Keystroke, action.map(Action::from));
     }
 
     /// Set the script triggered by text input or a selection change.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn with_action_keystroke(mut self, action: Option<JavaScriptAction>) -> Self {
         self.set_action_keystroke(action);
         self
     }
 
     /// Set the script triggered before committing the value.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn set_action_validate(&mut self, action: Option<JavaScriptAction>) {
-        let actions = self.actions.get_or_insert_with(Default::default);
-        actions.validate = action.map(Action::from);
+        self.set_handler(FieldEvent::Validate, action.map(Action::from));
     }
 
     /// Set the script triggered before committing the value.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn with_action_validate(mut self, action: Option<JavaScriptAction>) -> Self {
         self.set_action_validate(action);
         self
     }
 
     /// Set the script triggered when formatting the displayed value.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn set_action_format(&mut self, action: Option<JavaScriptAction>) {
-        let actions = self.actions.get_or_insert_with(Default::default);
-        actions.format = action.map(Action::from);
+        self.set_handler(FieldEvent::Format, action.map(Action::from));
     }
 
     /// Set the script triggered when formatting the displayed value.
+    /// Passing `None` also suppresses the group default for this event.
     pub fn with_action_format(mut self, action: Option<JavaScriptAction>) -> Self {
         self.set_action_format(action);
         self
     }
 
     /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
+    /// Passing `None` also suppresses the group default for this event.
     pub fn set_action_calculate(&mut self, action: Option<JavaScriptAction>) {
-        let actions = self.actions.get_or_insert_with(Default::default);
-        actions.calculate = action.map(Action::from);
+        self.set_handler(FieldEvent::Calculate, action.map(Action::from));
     }
 
     /// Set the script triggered when recalculating the value. Include this field in [`Document::set_calculation_order`](crate::Document::set_calculation_order).
+    /// Passing `None` also suppresses the group default for this event.
     pub fn with_action_calculate(mut self, action: Option<JavaScriptAction>) -> Self {
         self.set_action_calculate(action);
         self
@@ -1792,11 +1800,16 @@ impl<T: SerializableField> FormField<T> {
 
         let widget = sc.merged_widgets.remove(&root_ref);
         let widget_actions = widget.as_ref().and_then(|w| w.actions.as_deref());
-        let field_actions = self.actions.as_ref().filter(|a| !a.is_empty());
+        let mut field_actions = self
+            .actions
+            .iter()
+            .filter_map(|(event, handler)| Some((event, handler.as_ref()?)))
+            .peekable();
+        let has_field_actions = field_actions.peek().is_some();
         // In the merged layout even field events are in the annotation's
         // /AA dictionary. PDF/UA-2 requires /Contents on that widget.
         if widget.is_some()
-            && field_actions.is_some()
+            && has_field_actions
             && sc.accessibility() == Some(crate::configure::Accessibility::UA2)
         {
             if let Some(info) = self.annotations[0]
@@ -1807,7 +1820,7 @@ impl<T: SerializableField> FormField<T> {
             }
         }
         // A merged field and annotation can only have one /AA dictionary.
-        if field_actions.is_some() || widget_actions.is_some() {
+        if has_field_actions || widget_actions.is_some() {
             let mut aa = field.additional_actions();
             if let Some(actions) = widget_actions {
                 actions.write(
@@ -1817,29 +1830,25 @@ impl<T: SerializableField> FormField<T> {
                     widget.as_ref().and_then(|w| w.location),
                 )?;
             }
-            if let Some(actions) = field_actions {
+            if has_field_actions {
                 sc.register_validation_error(ValidationError::ContainsAdditionalActions(
                     self.location,
                 ));
-                let mut write = |action: &Action, writer: pdf_writer::writers::Action<'_>| {
-                    action.serialize(
-                        sc,
-                        &mut chunk_container.streams.scripts,
-                        writer,
-                        self.location,
-                    )
-                };
-                if let Some(action) = &actions.keystroke {
-                    write(action, aa.form_calculate_partial())?;
-                }
-                if let Some(action) = &actions.validate {
-                    write(action, aa.form_validate())?;
-                }
-                if let Some(action) = &actions.format {
-                    write(action, aa.form_format())?;
-                }
-                if let Some(action) = &actions.calculate {
-                    write(action, aa.form_calculate())?;
+                for (event, handler) in field_actions {
+                    match handler {
+                        FieldHandler::Local(action) => {
+                            action.serialize(
+                                sc,
+                                &mut chunk_container.streams.scripts,
+                                aa.insert(event.key()).start(),
+                                self.location,
+                            )?;
+                        }
+                        FieldHandler::Shared(script) => {
+                            let id = chunk_container.streams.field_script(sc, script)?;
+                            aa.pair(event.key(), id);
+                        }
+                    }
                 }
             }
         }
@@ -1896,6 +1905,7 @@ pub mod kind {
     use crate::configure::PdfVersion;
     use crate::serialize::SerializeContext;
 
+    use super::choices::ChoiceComparator;
     use super::variable_text::VariableText;
     use super::{text_stream, SerializableField};
 
@@ -2099,6 +2109,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::listbox`](super::FormField::listbox).
     #[derive(Debug, Clone, Default)]
     pub struct ListBox {
+        pub(super) comparator: Option<ChoiceComparator>,
         pub(super) inherit_value: bool,
         pub(super) inherit_default_value: bool,
         pub(super) top_index: usize,
@@ -2164,6 +2175,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::combobox`](super::FormField::combobox).
     #[derive(Debug, Clone, Default)]
     pub struct ComboBox {
+        pub(super) comparator: Option<ChoiceComparator>,
         pub(super) inherit_value: bool,
         pub(super) inherit_default_value: bool,
         pub(super) custom_value: Option<String>,
