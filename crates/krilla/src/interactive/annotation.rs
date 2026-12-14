@@ -320,6 +320,8 @@ impl LinkAnnotation {
 /// A widget annotation.
 /// It can be created via a [form field][crate::form::FormField].
 pub struct WidgetAnnotation<T> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) auto_style: Option<Box<crate::form::appearance::TextWidgetStyle>>,
     rect: Rect,
     appearance: T,
     action: Option<Action>,
@@ -344,6 +346,16 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn bounds(&self) -> Rect {
+        self.rect
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
+        self.appearance.normal = stream;
+    }
+
     pub(crate) fn simple(rect: Rect, appearance: Stream) -> Self {
         Self {
             rect,
@@ -352,6 +364,8 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
                 rollover: None,
                 down: None,
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
@@ -397,6 +411,8 @@ impl WidgetAnnotation<NamedAppearanceStream> {
                     down: None,
                 },
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
@@ -460,6 +476,8 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
                     },
                 },
             },
+            #[cfg(feature = "simple-text")]
+            auto_style: None,
             action: None,
             parent: None,
         }
