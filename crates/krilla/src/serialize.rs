@@ -538,7 +538,9 @@ impl SerializeContext {
         self.serialize_destination_profiles(&mut chunk_container);
         self.serialize_page_label_tree(&mut chunk_container);
         self.serialize_outline(&mut chunk_container);
-        self.global_objects.forms.validate_choices()?;
+        self.global_objects
+            .forms
+            .prepare_choices(self.serialize_settings.pdf_version())?;
         self.serialize_pages(&mut chunk_container)?;
         self.serialize_page_tree(&mut chunk_container);
         self.serialize_forms(&mut chunk_container);

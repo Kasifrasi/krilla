@@ -177,7 +177,7 @@ pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
             let widest = list
                 .options
                 .iter()
-                .map(|o| advance(font, label(o)))
+                .map(|o| advance(font, o.label()))
                 .fold(0.0, f32::max);
             return 12.0f32
                 .min(clip.height() * em / (font.ascent() - font.descent()))
