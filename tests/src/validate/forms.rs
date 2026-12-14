@@ -1,0 +1,239 @@
+use super::*;
+use krilla::form::appearance::TextWidgetStyle;
+use krilla::page::PageSettings;
+use krilla::text::StandardFont;
+
+fn archival_settings(profile: Archival) -> SerializeSettings {
+    SerializeSettings {
+        configuration: ConfigurationBuilder::new()
+            .with_archival_validator(profile)
+            .finish()
+            .unwrap(),
+        ..settings_1()
+    }
+}
+
+fn text_document(
+    settings: SerializeSettings,
+    parent: TagKind,
+    count: usize,
+    outside: bool,
+) -> Document {
+    let mut doc = Document::new_with(settings);
+    doc.set_metadata(metadata_2());
+    doc.set_outline(Outline::new());
+    let mut field = FormField::text("amount".into())
+        .with_alt_name(Some("Amount".into()))
+        .with_value(Some("5".into()));
+    field.set_display_value(Some("[5]".into()));
+    let mut group = TagGroup::new(parent);
+    let mut page = doc.start_page_with(
+        PageSettings::from_wh(300.0, 200.0)
+            .unwrap()
+            .with_crop_box(Some(Rect::from_xywh(0.0, 0.0, 200.0, 200.0).unwrap())),
+    );
+    for i in 0..count {
+        let rect = Rect::from_xywh(
+            if outside { 220.0 } else { 10.0 },
+            10.0 + 40.0 * i as f32,
+            70.0,
+            24.0,
+        )
+        .unwrap();
+        let style = TextWidgetStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), 12.0);
+        let widget =
+            Annotation::from(field.new_widget_auto(rect, style)).with_location(Some(loc(1)));
+        group.push(page.add_widget_annotation(&mut field, widget));
+    }
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    let mut tags = TagTree::new();
+    tags.push(group);
+    doc.set_tag_tree(tags);
+    doc
+}
+
+#[test]
+fn automatic_appearances() {
+    use Archival::*;
+    for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U] {
+        let doc = text_document(archival_settings(profile), Tag::Form.into(), 1, false);
+        let pdf = doc.finish().unwrap();
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("automatic_{profile:?}"), &pdf);
+        }
+    }
+    let pdf = text_document(settings_15(), Tag::Form.into(), 1, false)
+        .finish()
+        .unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("automatic_UA1", &pdf);
+    }
+}
+
+#[test]
+fn pdf_a4_requires_pdf20_editing_font() {
+    for profile in [Archival::A4, Archival::A4F, Archival::A4E] {
+        let doc = || text_document(archival_settings(profile), Tag::Form.into(), 1, false);
+        let expected = KrillaError::StandardFont(StandardFont::Helvetica);
+        assert_eq!(doc().finish().unwrap_err(), expected);
+        assert_eq!(doc().finish_relaxed().unwrap_err(), expected);
+    }
+}
+
+// ISO 14289-1, 7.18.4. The location of an incorrectly placed widget
+// belongs to the annotation, while a malformed Form belongs to the tag.
+#[test]
+fn widget_structure() {
+    for (name, parent, count, expected) in [
+        (
+            "wrong_parent",
+            TagKind::from(Tag::P),
+            1,
+            ValidationError::WidgetOutsideForm(Some(loc(1))),
+        ),
+        (
+            "shared_parent",
+            Tag::Form.with_location(Some(loc(2))).into(),
+            2,
+            ValidationError::InvalidFormTag(Some(loc(2))),
+        ),
+    ] {
+        let doc = || text_document(settings_15(), parent.clone(), count, false);
+        assert_eq!(validation_errors(doc().finish()), vec![expected.clone()]);
+        let (pdf, report) = doc().finish_relaxed().unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].0, expected);
+        assert_eq!(report[0].1.accessibility(), Some(Accessibility::UA1));
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+    }
+}
+
+#[test]
+fn form_requires_a_widget_reference() {
+    for nested in [false, true] {
+        let mut doc = Document::new_with(settings_15());
+        doc.set_metadata(metadata_2());
+        doc.set_outline(Outline::new());
+        doc.start_page().finish();
+        let mut group = TagGroup::new(Tag::Form.with_location(Some(loc(2))));
+        if nested {
+            group.push(TagGroup::new(Tag::P));
+        }
+        let mut tags = TagTree::new();
+        tags.push(group);
+        doc.set_tag_tree(tags);
+        assert_eq!(
+            validation_errors(doc.finish()),
+            vec![ValidationError::InvalidFormTag(Some(loc(2)))]
+        );
+    }
+}
+
+#[test]
+fn widget_outside_crop_box() {
+    let doc = text_document(settings_15(), Tag::P.into(), 1, true);
+    let pdf = doc.finish().unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("automatic_outside_UA1", &pdf);
+    }
+}
+
+#[test]
+fn invalid_widget_parent_preserves_archival_conformance() {
+    let settings = SerializeSettings {
+        configuration: ConfigurationBuilder::new()
+            .with_archival_validator(Archival::A3_B)
+            .with_accessibility_validator(Accessibility::UA1)
+            .finish()
+            .unwrap(),
+        ..settings_1()
+    };
+    let (pdf, report) = text_document(settings, Tag::P.into(), 1, false)
+        .finish_relaxed()
+        .unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(
+        report[0].0,
+        ValidationError::WidgetOutsideForm(Some(loc(1)))
+    );
+    assert_eq!(report[0].1.archival(), None);
+    assert_eq!(report[0].1.accessibility(), Some(Accessibility::UA1));
+    let output = String::from_utf8_lossy(&pdf);
+    assert!(output.contains("pdfaid:part"));
+    assert!(!output.contains("pdfuaid:part"));
+}
+
+// ISO 19005-1 6.6, 19005-2/3 6.5 and 19005-4 6.6.
+// ResetForm is prohibited in every archival profile. The widget /AA
+// dictionary is a separate violation only in the first three parts.
+#[test]
+fn widget_action_profiles() {
+    use Archival::*;
+    for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U, A4, A4F, A4E] {
+        let doc = || {
+            let mut d = Document::new_with(archival_settings(profile));
+            d.set_metadata(metadata_2());
+            reset_form_action_document_impl(&mut d);
+            d
+        };
+        let mut expected = Vec::new();
+        if !matches!(profile, A4 | A4F | A4E) {
+            expected.push(ValidationError::ContainsAdditionalActions(Some(loc(2))));
+        }
+        expected.push(ValidationError::ContainsMutatingAction(Some(loc(2))));
+        assert_eq!(validation_errors(doc().finish()), expected, "{profile:?}");
+        let (_, report) = doc().finish_relaxed().unwrap();
+        let actual = report
+            .into_iter()
+            .map(|(error, validators)| {
+                assert_eq!(validators.archival(), Some(profile));
+                error
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn widget_as_direct_document_child() {
+    let mut doc = Document::new_with(settings_15());
+    doc.set_metadata(metadata_2());
+    doc.set_outline(Outline::new());
+    let mut page = doc.start_page();
+    let mut field =
+        FormField::checkbox("agree".into(), false).with_alt_name(Some("I agree".into()));
+    let mut surface = page.surface();
+    let on = square_stream(surface.stream_builder(), green_fill(1.0));
+    let off = square_stream(surface.stream_builder(), red_fill(1.0));
+    surface.finish();
+    let widget = field.new_widget(Rect::from_xywh(10.0, 10.0, 16.0, 16.0).unwrap(), off, on);
+    let id = page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    let mut tags = TagTree::new();
+    tags.push(id);
+    doc.set_tag_tree(tags);
+    assert_eq!(
+        validation_errors(doc.finish()),
+        vec![ValidationError::WidgetOutsideForm(None)]
+    );
+}
+
+#[test]
+fn pdf_ua_widget_action() {
+    let mut doc = Document::new_with(settings_15());
+    doc.set_metadata(metadata_2());
+    doc.set_outline(Outline::new());
+    reset_form_action_document_impl(&mut doc);
+    let pdf = doc.finish().unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("automatic_button_UA1", &pdf);
+    }
+}

@@ -601,6 +601,14 @@ pub enum WidgetAnnotationKind {
 }
 
 impl WidgetAnnotationKind {
+    pub(crate) fn rect(&self) -> Rect {
+        match self {
+            Self::Simple(a) => a.rect,
+            Self::Named(a) => a.rect,
+            Self::DualState(a) => a.rect,
+        }
+    }
+
     pub(crate) fn set_parent(&mut self, parent_ref: Ref) {
         match self {
             WidgetAnnotationKind::Simple(a) => a.parent = Some(parent_ref),
