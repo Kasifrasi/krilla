@@ -21,7 +21,9 @@ use std::collections::HashMap;
 
 use pdf_writer::{types::FieldFlags, Ref};
 
-use super::{kind::Text, variable_text::TextAlignment, FieldKind, FieldTree, FormField, Node};
+use super::{
+    kind::Text, variable_text::TextAlignment, FieldKind, FieldTree, FormField, Node, HARD_BREAKS,
+};
 use crate::annotation::{
     AnnotationType, SimpleAppearanceStream, WidgetAnnotation, WidgetAnnotationKind,
 };
@@ -81,7 +83,7 @@ impl FormField<Text> {
         rect: Rect,
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        text_widget(rect, style)
+        text_widget(self.new_widget(rect, Stream::empty()), style)
     }
 
     fn draw_appearance(
@@ -100,22 +102,9 @@ impl FormField<Text> {
             .unwrap_or_default();
         let multiline = self.flags.contains(FieldFlags::MULTILINE);
         let content = if self.flags.contains(FieldFlags::COMB) {
-            let cells = comb::validate(self)?;
-            Content::Comb(text, cells)
+            // The common field check already verified the cell count and content.
+            Content::Comb(text, self.kind.max_length.unwrap() as usize)
         } else {
-            // Masking /AP alone would leave the password in /V or /DV.
-            // Some readers also interpret appearance text as the initial value.
-            if self.flags.contains(FieldFlags::PASSWORD)
-                && (!text.is_empty()
-                    || self.kind.value.as_ref().is_some_and(|s| !s.is_empty())
-                    || self
-                        .kind
-                        .default_value
-                        .as_ref()
-                        .is_some_and(|s| !s.is_empty()))
-            {
-                return Err(InvalidTextAppearance("password widgets must start empty"));
-            }
             Content::Text(text, multiline)
         };
         style.draw(
@@ -151,7 +140,7 @@ impl FormField<ComboBox> {
         rect: Rect,
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        text_widget(rect, style)
+        text_widget(self.new_widget(rect, Stream::empty()), style)
     }
 }
 
@@ -162,12 +151,14 @@ impl FormField<ListBox> {
         rect: Rect,
         style: TextWidgetStyle,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
-        text_widget(rect, style)
+        text_widget(self.new_widget(rect, Stream::empty()), style)
     }
 }
 
-fn text_widget(rect: Rect, style: TextWidgetStyle) -> WidgetAnnotation<SimpleAppearanceStream> {
-    let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
+fn text_widget(
+    mut widget: WidgetAnnotation<SimpleAppearanceStream>,
+    style: TextWidgetStyle,
+) -> WidgetAnnotation<SimpleAppearanceStream> {
     widget.auto_style = Some(Automatic::Text(Box::new(style)));
     widget
 }
@@ -356,10 +347,6 @@ impl TextWidgetStyle {
         Ok(stream)
     }
 }
-
-const HARD_BREAKS: &[char] = &[
-    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-];
 
 // Measure the paragraph once in logical order, then reshape each visible
 // line so the new line boundaries participate in shaping.

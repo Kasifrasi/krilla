@@ -119,7 +119,9 @@ See `README.md` for the meaning of each color.
 - The fact that annotations should reflect the reading order is documented. 🟣
 - The fact that for visual formatting, annotations should 
   be tagged according to their semantic function is not documented. 🟠
-- krilla ensures that annotations have an alternate text. 🟢
+- Widgets require a nonempty field alternate name (/TU) or nonempty /Alt
+  text on each enclosing structure element. Hidden widgets and those outside
+  the effective crop box are exempt. Print-only widgets are not hidden. 🟢
 
 7.18.2:
 - krilla only supports the default annotation types. 🟢
@@ -129,7 +131,6 @@ See `README.md` for the meaning of each color.
 - krilla always writes the `TabOrder` property for pages that have a struct parent. 🟢
 
 7.18.4
-- Krilla requires a nonempty field alternate name (/TU). 🟢
 - Visible widgets must be direct children of Form elements. Widgets outside
   the effective crop box are exempt from the parent check. 🟢
 - Krilla emits no PrintField Role attribute. Each Form element must contain

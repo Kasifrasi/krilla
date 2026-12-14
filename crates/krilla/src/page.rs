@@ -260,15 +260,25 @@ impl<'a> Page<'a> {
     /// tag group, even when multiple widgets share a field.
     ///
     /// Include the field in this document's field tree before finishing the document.
-    /// The given field must be the same where annotation was created from.
-    /// Passing a different field is a logic error and may result in an invalid PDF.
-    ///
-    /// Passing a non-widget annotation will cause a panic.
+    /// Use the field that created the widget. A different field or a non-widget
+    /// annotation returns a dummy identifier and causes
+    /// [document export](crate::Document::finish) to fail with
+    /// [InvalidWidget](crate::error::KrillaError::InvalidWidget).
     pub fn add_widget_annotation<FT>(
         &mut self,
         field: &mut FormField<FT>,
         mut annotation: Annotation,
     ) -> Identifier {
+        let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
+            self.sc.global_objects.forms.registration_error = Some("expected a widget annotation");
+            return Identifier::dummy();
+        };
+        if !field.owns(widget) {
+            self.sc.global_objects.forms.registration_error =
+                Some("register the widget with the field that created it");
+            return Identifier::dummy();
+        }
+
         let parent_ref = match field.identifier {
             Some(ref_) => ref_,
             None => {
@@ -278,16 +288,13 @@ impl<'a> Page<'a> {
             }
         };
 
-        let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
-            panic!("Called add_widget_annotation with a non-widget annotation");
-        };
         widget.set_parent(parent_ref);
 
         let annot_index = self.annotations.len();
         let ai = AnnotationIdentifier::new(self.page_index, annot_index);
         if self.sc.validates_accessibility() {
-            // Widgets are always printed and never hidden. The crop box is
-            // limited by the media box, in the same coordinates as the widget.
+            // PDF/UA-1 §7.18 exempts hidden widgets and those outside the
+            // effective crop box. Print-only widgets are not hidden.
             let media = self.page_settings.media_box();
             let crop = self.page_settings.crop_box().unwrap_or(media);
             let visible = widget.style().visibility != crate::annotation::Visibility::Hidden
@@ -296,10 +303,14 @@ impl<'a> Page<'a> {
                     .intersect(&crop.to_tsp())
                     .and_then(|area| area.intersect(&widget.rect().to_tsp()))
                     .is_some();
-            self.sc
-                .validation_store()
-                .widgets
-                .insert(ai, (visible, annotation.location));
+            self.sc.validation_store().widgets.insert(
+                ai,
+                crate::configure::validate::WidgetValidation {
+                    visible,
+                    location: annotation.location,
+                    has_alt: false,
+                },
+            );
         }
         let struct_parent = self.sc.register_annotation_parent(ai);
         annotation.struct_parent = struct_parent;
