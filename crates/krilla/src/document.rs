@@ -14,6 +14,8 @@
 //!
 //! [`Page`]: Page
 
+mod extensions;
+
 use crate::action::JavaScriptAction;
 use crate::chunk_container::ChunkContainer;
 use crate::configure::{PdfVersion, ValidationReport};
@@ -29,6 +31,8 @@ use crate::page::{Page, PageSettings, PageTarget};
 use crate::pdf::PdfDocument;
 use crate::serialize::{SerializeContext, SerializeSettings};
 use crate::surface::Location;
+
+pub use extensions::RequirementExtension;
 
 /// A document-level additional action (PDF 1.4, ISO 32000-1, Table 197).
 ///
@@ -46,9 +50,6 @@ pub enum DocumentEvent {
     /// After printing the document.
     AfterPrint,
 }
-
-mod extensions;
-pub use extensions::RequirementExtension;
 
 /// Reader capabilities that can be declared with [`Document::set_requirement`].
 /// See ISO 32000-1, section 12.10 and ISO 32000-2, section 12.11.
@@ -219,16 +220,6 @@ impl Document {
         page.finish();
         self.chunk_container.page_templates.insert(key, id);
         Some(())
-    }
-
-    fn available_page_name(&self, name: &str) -> Option<Vec<u8>> {
-        let key = name_tree_key(name)?;
-        if self.chunk_container.named_pages.contains_key(&key)
-            || self.chunk_container.page_templates.contains_key(&key)
-        {
-            return None;
-        }
-        Some(key)
     }
 
     /// Embed the pages (0-indexed) from the given
@@ -453,5 +444,15 @@ impl Document {
 
         let (pdf, validation_errors) = serializer_context.finish(chunk_container, relaxed)?;
         Ok((pdf.finish(), validation_errors))
+    }
+
+    fn available_page_name(&self, name: &str) -> Option<Vec<u8>> {
+        let key = name_tree_key(name)?;
+        if self.chunk_container.named_pages.contains_key(&key)
+            || self.chunk_container.page_templates.contains_key(&key)
+        {
+            return None;
+        }
+        Some(key)
     }
 }

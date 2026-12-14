@@ -8,16 +8,9 @@
 
 mod events;
 mod icons;
-pub use icons::{ButtonIcons, ButtonTextPosition, IconScale, IconScaleType};
 mod layers;
-pub(crate) use layers::WidgetLayers;
-pub use layers::{LayerPolicy, WidgetLayer};
 mod options;
 mod style;
-pub use events::{WidgetAction, WidgetActions};
-pub use options::WidgetHighlight;
-use options::WidgetOptions;
-pub use style::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
 
 use pdf_writer::types::{AnnotationFlags, HighlightEffect};
 use pdf_writer::{Finish, Name, Ref, TextStr};
@@ -34,6 +27,14 @@ use crate::serialize::{Cacheable, SerializeContext};
 use crate::stream::Stream;
 use crate::surface::Location;
 use crate::xobject::XObject;
+use options::WidgetOptions;
+
+pub use events::{WidgetAction, WidgetActions};
+pub use icons::{ButtonIcons, ButtonTextPosition, IconScale, IconScaleType};
+pub(crate) use layers::WidgetLayers;
+pub use layers::{LayerPolicy, WidgetLayer};
+pub use options::WidgetHighlight;
+pub use style::{BorderStyle, Visibility, WidgetBorder, WidgetRotation, WidgetStyle};
 
 /// An annotation.
 pub struct Annotation {
@@ -437,15 +438,6 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
-    pub(crate) fn text_without_variable_section(&self) -> bool {
-        self.appearance.normal.text_without_variable_section
-    }
-
-    #[cfg(feature = "simple-text")]
-    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
-        self.appearance.normal = stream;
-    }
-
     pub(crate) fn simple(owner: std::sync::Arc<()>, rect: Rect, appearance: Stream) -> Self {
         Self {
             owner,
@@ -494,11 +486,6 @@ impl WidgetAnnotation<SimpleAppearanceStream> {
 
 /// Applies to widget annotations with a single named state appearance.
 impl WidgetAnnotation<NamedAppearanceStream> {
-    #[cfg(feature = "simple-text")]
-    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
-        self.appearance.appearance.normal = stream;
-    }
-
     pub(crate) fn named(
         owner: std::sync::Arc<()>,
         rect: Rect,
@@ -555,23 +542,6 @@ impl WidgetAnnotation<NamedAppearanceStream> {
 
 /// Applies to widget annotations with a dual state appearance (e.g., on/off).
 impl WidgetAnnotation<DualStateAppearanceStream> {
-    /// The on-state name in /AP and whether /AS points to it.
-    pub(crate) fn on_state(&self) -> (&str, bool) {
-        (&self.appearance.on.name, self.appearance.value)
-    }
-
-    /// Resolve /AP and /AS together after the field's /Kids order is known.
-    pub(crate) fn set_on_state(&mut self, name: String, active: bool) {
-        self.appearance.on.name = name;
-        self.appearance.value = active;
-    }
-
-    #[cfg(feature = "simple-text")]
-    pub(crate) fn set_normal_streams(&mut self, off: Stream, on: Stream) {
-        self.appearance.off.appearance.normal = off;
-        self.appearance.on.appearance.normal = on;
-    }
-
     pub(crate) fn dual(
         owner: std::sync::Arc<()>,
         rect: Rect,
@@ -671,6 +641,43 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
     pub fn with_on_down_appearance(mut self, appearance: Option<Stream>) -> Self {
         self.set_on_down_appearance(appearance);
         self
+    }
+}
+
+impl WidgetAnnotation<SimpleAppearanceStream> {
+    pub(crate) fn text_without_variable_section(&self) -> bool {
+        self.appearance.normal.text_without_variable_section
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
+        self.appearance.normal = stream;
+    }
+}
+
+impl WidgetAnnotation<NamedAppearanceStream> {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
+        self.appearance.appearance.normal = stream;
+    }
+}
+
+impl WidgetAnnotation<DualStateAppearanceStream> {
+    /// The on-state name in /AP and whether /AS points to it.
+    pub(crate) fn on_state(&self) -> (&str, bool) {
+        (&self.appearance.on.name, self.appearance.value)
+    }
+
+    /// Resolve /AP and /AS together after the field's /Kids order is known.
+    pub(crate) fn set_on_state(&mut self, name: String, active: bool) {
+        self.appearance.on.name = name;
+        self.appearance.value = active;
+    }
+
+    #[cfg(feature = "simple-text")]
+    pub(crate) fn set_normal_streams(&mut self, off: Stream, on: Stream) {
+        self.appearance.off.appearance.normal = off;
+        self.appearance.on.appearance.normal = on;
     }
 }
 

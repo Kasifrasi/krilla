@@ -3,20 +3,38 @@
 //!
 //! There is only a single form in the entire document, but it can have
 //! multiple fields. These fields are organized in a tree structure.
-//! Each field can be displayed on the page via one or more annotations.
+//! Widgets place fields on pages. PDF 2.0 limits signature fields to one widget.
+//!
+//! # PDF versions
+//!
+//! The output version selects the rules for the entire form. In ISO 32000-1
+//! (PDF 1.7) and ISO 32000-2 (PDF 2.0), the corresponding clauses are:
+//!
+//! | Subject | PDF 1.7 | PDF 2.0 |
+//! | --- | --- | --- |
+//! | Form dictionary | 12.7.2 | 12.7.3 |
+//! | Fields and inheritance | 12.7.3 | 12.7.4 |
+//! | Buttons, text, choices and signatures | 12.7.4 | 12.7.5 |
+//! | Form actions | 12.7.5 | 12.7.6 |
+//!
+//! Krilla generates normal widget appearances for both versions (PDF 1.7
+//! Table 164 and PDF 2.0 Table 166). This also avoids relying on the
+//! `NeedAppearances` flag, deprecated in PDF 2.0.
 
 #[cfg(feature = "simple-text")]
 pub mod appearance;
 mod buttons;
 mod choices;
 mod defaults;
-pub use defaults::{FieldGroupDefaults, GroupFieldType};
 pub(crate) mod format;
 mod text_stream;
 
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
+
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
 
 use crate::{
     action::{Action, JavaScriptAction},
@@ -39,14 +57,17 @@ use crate::{
     surface::Location,
 };
 
+pub use defaults::{FieldGroupDefaults, GroupFieldType};
+
 /// How terminal fields and their widget annotations are stored in the PDF.
 ///
 /// ISO 32000-1 §12.7.3.1 permits merging a terminal field with its only
 /// widget. This setting changes the object structure, not the field value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WidgetLayout {
-    /// Share a dictionary for a single widget. This improves interoperability
-    /// with readers that dispatch calculation events on the annotation.
+    /// Share a dictionary for a single widget. This is the default for viewer
+    /// compatibility. In a manual test with Microsoft Edge's built-in PDF viewer,
+    /// merging the field and its widget restored automatic form calculations.
     #[default]
     MergeSingle,
     /// Always write separate annotations linked through `/Kids` and `/Parent`.
@@ -674,48 +695,6 @@ impl<T> FormField<T> {
         self
     }
 
-    pub(crate) fn owns(&self, widget: &WidgetAnnotationKind) -> bool {
-        let owner = match widget {
-            WidgetAnnotationKind::Simple(w) => &w.owner,
-            WidgetAnnotationKind::Named(w) => &w.owner,
-            WidgetAnnotationKind::DualState(w) => &w.owner,
-        };
-        Arc::ptr_eq(&self.owner, owner)
-    }
-
-    fn resolve_widgets(
-        &self,
-        default: WidgetLayout,
-        pending: &mut PendingWidgets<'_>,
-        singles: &mut HashMap<WidgetId, Ref>,
-        check_variable_text: bool,
-    ) -> KrillaResult<()> {
-        for id in &self.annotations {
-            let (parent, widget) = pending.remove(id).ok_or(KrillaError::InvalidWidget(
-                "field references a missing or previously claimed widget",
-            ))?;
-            // Separate documents can allocate the same page index and PDF ref.
-            if self.identifier != Some(parent) || !self.owns(widget) {
-                return Err(KrillaError::InvalidWidget(
-                    "widget parent does not match field",
-                ));
-            }
-            if check_variable_text
-                && matches!(widget, WidgetAnnotationKind::Simple(w) if w.text_without_variable_section())
-            {
-                return Err(KrillaError::InvalidTextAppearance(
-                    "text in a variable field appearance needs a /Tx section",
-                ));
-            }
-            if self.annotations.len() == 1
-                && self.widget_layout.unwrap_or(default) == WidgetLayout::MergeSingle
-            {
-                singles.insert(*id, parent);
-            }
-        }
-        Ok(())
-    }
-
     /// The field's alternative name (/TU), if supplied. A producer can reuse
     /// this text for /Contents when it describes the individual widget.
     pub fn alt_name(&self) -> Option<&str> {
@@ -801,6 +780,48 @@ impl<T> FormField<T> {
     pub fn with_location(mut self, location: Option<Location>) -> Self {
         self.set_location(location);
         self
+    }
+
+    pub(crate) fn owns(&self, widget: &WidgetAnnotationKind) -> bool {
+        let owner = match widget {
+            WidgetAnnotationKind::Simple(w) => &w.owner,
+            WidgetAnnotationKind::Named(w) => &w.owner,
+            WidgetAnnotationKind::DualState(w) => &w.owner,
+        };
+        Arc::ptr_eq(&self.owner, owner)
+    }
+
+    fn resolve_widgets(
+        &self,
+        default: WidgetLayout,
+        pending: &mut PendingWidgets<'_>,
+        singles: &mut HashMap<WidgetId, Ref>,
+        check_variable_text: bool,
+    ) -> KrillaResult<()> {
+        for id in &self.annotations {
+            let (parent, widget) = pending.remove(id).ok_or(KrillaError::InvalidWidget(
+                "field references a missing or previously claimed widget",
+            ))?;
+            // Separate documents can allocate the same page index and PDF ref.
+            if self.identifier != Some(parent) || !self.owns(widget) {
+                return Err(KrillaError::InvalidWidget(
+                    "widget parent does not match field",
+                ));
+            }
+            if check_variable_text
+                && matches!(widget, WidgetAnnotationKind::Simple(w) if w.text_without_variable_section())
+            {
+                return Err(KrillaError::InvalidTextAppearance(
+                    "text in a variable field appearance needs a /Tx section",
+                ));
+            }
+            if self.annotations.len() == 1
+                && self.widget_layout.unwrap_or(default) == WidgetLayout::MergeSingle
+            {
+                singles.insert(*id, parent);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -888,72 +909,6 @@ impl FormField<kind::Checkbox> {
 }
 
 impl FormField<kind::Radio> {
-    // ISO 32000-1, Table 226 and §12.7.4.2.4. The field stores one
-    // value. Its widgets may repeat that name, even on different pages.
-    fn validate_states(&self, pending: &PendingWidgets<'_>) -> KrillaResult<()> {
-        let invalid = |reason: &str| {
-            KrillaError::InvalidChoice(format!("radio group {:?}: {reason}", self.name))
-        };
-        let value = self.kind.value.as_deref().unwrap_or("Off");
-        let default = self.kind.default_value.as_deref().unwrap_or("Off");
-        // ISO 32000-1 §7.3.5 excludes NUL even when escaped. With /Opt
-        // only numeric indices become PDF names, not the logical values.
-        let check_name = |name: &str| {
-            if self.kind.export_values.is_none() && name.contains('\0') {
-                return Err(invalid("radio state names cannot contain NUL"));
-            }
-            Ok(())
-        };
-        check_name(value)?;
-        check_name(default)?;
-        if self.annotations.is_empty() {
-            // Tables 226 (PDF 1.7) and 229 (PDF 2.0) require an actual
-            // selected button, even if a field value was supplied.
-            if self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
-                return Err(invalid("NoToggleToOff requires a selectable widget"));
-            }
-            return Ok(());
-        }
-        let unison = self.flags.contains(FieldFlags::RADIOS_IN_UNISON);
-        if value == "Off" && self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
-            return Err(invalid("NoToggleToOff requires a selection"));
-        }
-
-        let mut selected = false;
-        let mut has_default = default == "Off";
-        for id in &self.annotations {
-            let Some((_, WidgetAnnotationKind::DualState(widget))) = pending.get(id) else {
-                return Err(invalid("missing two-state widget"));
-            };
-            let (name, active) = widget.on_state();
-            check_name(name)?;
-            if name == "Off" {
-                return Err(invalid("Off is reserved for the unselected state"));
-            }
-            has_default |= name == default;
-            if active {
-                if name != value {
-                    return Err(invalid("active widget does not match the field value"));
-                }
-                if selected && !unison {
-                    return Err(invalid("multiple active widgets require RadiosInUnison"));
-                }
-                selected = true;
-            } else if unison && name == value {
-                return Err(invalid(
-                    "RadiosInUnison requires all matching widgets to be active",
-                ));
-            }
-        }
-        if !selected && value != "Off" {
-            return Err(invalid("no active widget for the field value"));
-        }
-        if !has_default {
-            return Err(invalid("no widget for the default value"));
-        }
-        Ok(())
-    }
-
     /// Create a radio group field.
     /// The field name must not contain any period character (`.`).
     /// With [`None`], inherit the group value or leave all options unselected.
@@ -1068,6 +1023,72 @@ impl FormField<kind::Radio> {
             on_appearance,
         )
     }
+
+    // ISO 32000-1, Table 226 and §12.7.4.2.4. The field stores one
+    // value. Its widgets may repeat that name, even on different pages.
+    fn validate_states(&self, pending: &PendingWidgets<'_>) -> KrillaResult<()> {
+        let invalid = |reason: &str| {
+            KrillaError::InvalidChoice(format!("radio group {:?}: {reason}", self.name))
+        };
+        let value = self.kind.value.as_deref().unwrap_or("Off");
+        let default = self.kind.default_value.as_deref().unwrap_or("Off");
+        // ISO 32000-1 §7.3.5 excludes NUL even when escaped. With /Opt
+        // only numeric indices become PDF names, not the logical values.
+        let check_name = |name: &str| {
+            if self.kind.export_values.is_none() && name.contains('\0') {
+                return Err(invalid("radio state names cannot contain NUL"));
+            }
+            Ok(())
+        };
+        check_name(value)?;
+        check_name(default)?;
+        if self.annotations.is_empty() {
+            // Tables 226 (PDF 1.7) and 229 (PDF 2.0) require an actual
+            // selected button, even if a field value was supplied.
+            if self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
+                return Err(invalid("NoToggleToOff requires a selectable widget"));
+            }
+            return Ok(());
+        }
+        let unison = self.flags.contains(FieldFlags::RADIOS_IN_UNISON);
+        if value == "Off" && self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
+            return Err(invalid("NoToggleToOff requires a selection"));
+        }
+
+        let mut selected = false;
+        let mut has_default = default == "Off";
+        for id in &self.annotations {
+            let Some((_, WidgetAnnotationKind::DualState(widget))) = pending.get(id) else {
+                return Err(invalid("missing two-state widget"));
+            };
+            let (name, active) = widget.on_state();
+            check_name(name)?;
+            if name == "Off" {
+                return Err(invalid("Off is reserved for the unselected state"));
+            }
+            has_default |= name == default;
+            if active {
+                if name != value {
+                    return Err(invalid("active widget does not match the field value"));
+                }
+                if selected && !unison {
+                    return Err(invalid("multiple active widgets require RadiosInUnison"));
+                }
+                selected = true;
+            } else if unison && name == value {
+                return Err(invalid(
+                    "RadiosInUnison requires all matching widgets to be active",
+                ));
+            }
+        }
+        if !selected && value != "Off" {
+            return Err(invalid("no active widget for the field value"));
+        }
+        if !has_default {
+            return Err(invalid("no widget for the default value"));
+        }
+        Ok(())
+    }
 }
 
 /// A field event whose first action must be JavaScript (ISO 32000-1, Table 196).
@@ -1113,12 +1134,6 @@ impl SupportsFieldActions for kind::ListBox {}
 
 #[allow(private_bounds)]
 impl<T: SupportsFieldActions> FormField<T> {
-    fn calculation_target(&mut self, sc: &mut SerializeContext) -> Option<(&str, Ref)> {
-        self.actions.get(&FieldEvent::Calculate)?.as_ref()?;
-        let id = *self.identifier.get_or_insert_with(|| sc.new_ref());
-        Some((&self.name, id))
-    }
-
     /// Replace a field handler with a script followed by one or more actions.
     ///
     /// The script is always first. Use [`Action::then`] to chain further actions
@@ -1131,13 +1146,6 @@ impl<T: SupportsFieldActions> FormField<T> {
         next: impl Into<Action>,
     ) {
         self.set_handler(event, Some(Action::from(script).then(next)));
-    }
-
-    fn set_handler(&mut self, event: FieldEvent, action: Option<Action>) {
-        self.actions.insert(
-            event,
-            action.map(|action| FieldHandler::Local(Box::new(action))),
-        );
     }
 
     /// Set a field script and its follow-up actions. See [`Self::set_action_sequence`].
@@ -1202,6 +1210,19 @@ impl<T: SupportsFieldActions> FormField<T> {
         self.set_action_calculate(action);
         self
     }
+
+    fn calculation_target(&mut self, sc: &mut SerializeContext) -> Option<(&str, Ref)> {
+        self.actions.get(&FieldEvent::Calculate)?.as_ref()?;
+        let id = *self.identifier.get_or_insert_with(|| sc.new_ref());
+        Some((&self.name, id))
+    }
+
+    fn set_handler(&mut self, event: FieldEvent, action: Option<Action>) {
+        self.actions.insert(
+            event,
+            action.map(|action| FieldHandler::Local(Box::new(action))),
+        );
+    }
 }
 
 const HARD_BREAKS: &[char] = &[
@@ -1219,60 +1240,6 @@ fn check_length(value: &str, limit: i32) -> KrillaResult<()> {
 }
 
 impl FormField<kind::Text> {
-    fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
-        use KrillaError::InvalidTextAppearance;
-
-        // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
-        if self.kind.max_length.is_some_and(|n| n < 0) {
-            return Err(InvalidTextAppearance("MaxLen cannot be negative"));
-        }
-        let comb = self.flags.contains(FieldFlags::COMB);
-        if comb {
-            // ISO 32000-1, Table 228. These constraints apply even without an /AP.
-            if version < PdfVersion::Pdf15 {
-                return Err(InvalidTextAppearance(
-                    "comb fields require PDF 1.5 or later",
-                ));
-            }
-            if self
-                .flags
-                .intersects(FieldFlags::MULTILINE | FieldFlags::PASSWORD | FieldFlags::FILE_SELECT)
-            {
-                return Err(InvalidTextAppearance("incompatible comb field flags"));
-            }
-            if self.kind.max_length.unwrap_or(0) == 0 {
-                return Err(InvalidTextAppearance(
-                    "comb fields require a positive MaxLen",
-                ));
-            }
-        }
-
-        // Validate the final values once, even for custom or absent widgets.
-        // A formatted label can exceed MaxLen, but must fit a comb and must
-        // never prefill a password. Do not copy sensitive text into errors.
-        let password = self.flags.contains(FieldFlags::PASSWORD);
-        let values = self.kind.value.iter().chain(&self.kind.default_value);
-        for value in values.clone() {
-            text_stream::check(version, value)?;
-        }
-        #[cfg(feature = "simple-text")]
-        let values = values.chain(self.kind.display_value.iter().filter(|_| comb || password));
-        for value in values {
-            if password && !value.is_empty() {
-                return Err(InvalidTextAppearance("password fields must start empty"));
-            }
-            if !self.flags.contains(FieldFlags::MULTILINE) && value.contains(HARD_BREAKS) {
-                return Err(InvalidTextAppearance(
-                    "single-line field values cannot contain line breaks",
-                ));
-            }
-            if let Some(limit) = self.kind.max_length {
-                check_length(value, limit)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Create a text field.
     /// The field name must not contain any period character (`.`).
     pub fn text(name: String) -> Self {
@@ -1459,6 +1426,60 @@ impl FormField<kind::Text> {
         appearance: Stream,
     ) -> WidgetAnnotation<SimpleAppearanceStream> {
         WidgetAnnotation::simple(self.owner.clone(), rect, appearance)
+    }
+
+    fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
+        use KrillaError::InvalidTextAppearance;
+
+        // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
+        if self.kind.max_length.is_some_and(|n| n < 0) {
+            return Err(InvalidTextAppearance("MaxLen cannot be negative"));
+        }
+        let comb = self.flags.contains(FieldFlags::COMB);
+        if comb {
+            // ISO 32000-1, Table 228. These constraints apply even without an /AP.
+            if version < PdfVersion::Pdf15 {
+                return Err(InvalidTextAppearance(
+                    "comb fields require PDF 1.5 or later",
+                ));
+            }
+            if self
+                .flags
+                .intersects(FieldFlags::MULTILINE | FieldFlags::PASSWORD | FieldFlags::FILE_SELECT)
+            {
+                return Err(InvalidTextAppearance("incompatible comb field flags"));
+            }
+            if self.kind.max_length.unwrap_or(0) == 0 {
+                return Err(InvalidTextAppearance(
+                    "comb fields require a positive MaxLen",
+                ));
+            }
+        }
+
+        // Validate the final values once, even for custom or absent widgets.
+        // A formatted label can exceed MaxLen, but must fit a comb and must
+        // never prefill a password. Do not copy sensitive text into errors.
+        let password = self.flags.contains(FieldFlags::PASSWORD);
+        let values = self.kind.value.iter().chain(&self.kind.default_value);
+        for value in values.clone() {
+            text_stream::check(version, value)?;
+        }
+        #[cfg(feature = "simple-text")]
+        let values = values.chain(self.kind.display_value.iter().filter(|_| comb || password));
+        for value in values {
+            if password && !value.is_empty() {
+                return Err(InvalidTextAppearance("password fields must start empty"));
+            }
+            if !self.flags.contains(FieldFlags::MULTILINE) && value.contains(HARD_BREAKS) {
+                return Err(InvalidTextAppearance(
+                    "single-line field values cannot contain line breaks",
+                ));
+            }
+            if let Some(limit) = self.kind.max_length {
+                check_length(value, limit)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2033,7 +2054,7 @@ pub mod kind {
                 .default_value
                 .as_deref()
                 .filter(|_| !self.inherit_default_value)
-                .and_then(prepare);
+                .and_then(&mut prepare);
             text_stream::Prepared { value, reset }
         }
 
@@ -2089,10 +2110,10 @@ pub mod kind {
             }
         }
 
-        // ISO 32000-1 Table 231 and ISO 32000-2 Table 234 (errata).
-        // Different labels with a shared export value require /I even
-        // for single-select fields. Do not retain a redundant index that
-        // can become stale when an editor changes only /V.
+        // PDF 1.7 Table 231 discourages /I for single selection, but /V
+        // alone cannot distinguish different labels with the same export.
+        // Follow corrected PDF 2.0 Table 234 for this ambiguity in both
+        // versions. Avoid redundant indices that can go stale on editing.
         fn ambiguous(options: &[Self]) -> bool {
             let mut labels = std::collections::HashMap::new();
             options.iter().any(|option| {
@@ -2145,6 +2166,8 @@ pub mod kind {
             if self.top_index != 0 {
                 field.choice_top_index(self.top_index as i32);
             }
+            // PDF 1.7 Table 231 also requires /I for an array-valued /V.
+            // PDF 2.0 Table 234 still permits it for multiple selections.
             if self.value.len() > 1 || ChoiceOption::ambiguous(&self.options) {
                 field.choice_indices(self.value.iter().map(|i| *i as i32));
             }
@@ -2314,6 +2337,8 @@ pub mod kind {
                     }
                 }
             }
+            // PDF 2.0 Table 236 adds /P to the lock dictionary defined
+            // in PDF 1.7 Table 233. The lock itself dates back to PDF 1.5.
             if self.permissions.is_some() {
                 if version < PdfVersion::Pdf20 {
                     return Err(InvalidWidget("signature lock permissions require PDF 2.0"));

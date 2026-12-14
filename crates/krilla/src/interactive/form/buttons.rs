@@ -1,6 +1,14 @@
 //! Button state names and export text (ISO 32000-1, §12.7.4.2, Table 227).
-use super::*;
+
 use std::borrow::Cow;
+use std::collections::HashSet;
+
+use pdf_writer::types::FieldFlags;
+
+use super::{FormField, PendingWidgets, WidgetLayout};
+use crate::annotation::WidgetAnnotationKind;
+use crate::error::{KrillaError, KrillaResult};
+use crate::form::kind::{Checkbox, Radio};
 
 impl<T> FormField<T> {
     fn check_exports(&mut self, count: usize) -> KrillaResult<()> {

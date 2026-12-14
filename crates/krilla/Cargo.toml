@@ -67,9 +67,21 @@ parley = { workspace = true }
 pretty_assertions = { workspace = true }
 
 [[example]]
+name = "basic"
+required-features = ["simple-text"]
+
+[[example]]
+name = "forms"
+required-features = ["simple-text"]
+
+[[example]]
 name = "mixed_choice"
 required-features = ["simple-text"]
 
 [[example]]
 name = "repeated_choice"
+required-features = ["simple-text"]
+
+[[example]]
+name = "simple_text"
 required-features = ["simple-text"]

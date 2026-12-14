@@ -1,5 +1,5 @@
 //! Produce a complete standalone OpenType program with stable glyph IDs.
-use super::{stable_hash128, subset_program, Font};
+
 use skrifa::raw::{
     ps::cff::{dict, CffFontRef},
     tables::cff::Cff,
@@ -9,6 +9,8 @@ use skrifa::raw::{
 use skrifa::{FontRef, MetadataProvider, Tag};
 use subsetter::GlyphRemapper;
 use write_fonts::{from_obj::ToOwnedTable, tables::name::Name, FontBuilder};
+
+use super::{stable_hash128, subset_program, Font};
 
 pub(super) fn prepare(font: &Font, no_subsetting: bool) -> Result<Font, &'static str> {
     let source = font.font_ref();

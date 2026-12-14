@@ -1,5 +1,12 @@
 //! Actions attached to one widget rather than to its entire field.
-use super::*;
+
+use pdf_writer::Name;
+
+use crate::action::{Action, JavaScriptAction};
+use crate::configure::{PdfVersion, ValidationError};
+use crate::error::KrillaResult;
+use crate::serialize::SerializeContext;
+use crate::surface::Location;
 
 /// A widget can invoke an existing PDF action or an embedded script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +82,7 @@ pub struct WidgetActions {
     /// Mouse button is pressed.
     pub mouse_press: Option<WidgetAction>,
     /// Mouse button is released. Cannot be combined with a primary
-    /// [activation action](WidgetAnnotation::set_action_activate).
+    /// [activation action](super::WidgetAnnotation::set_action_activate).
     pub mouse_release: Option<WidgetAction>,
     /// Widget receives keyboard focus.
     pub focus: Option<WidgetAction>,

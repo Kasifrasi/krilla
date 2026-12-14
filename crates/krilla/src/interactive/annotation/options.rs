@@ -1,8 +1,19 @@
 //! Widget-specific interaction options and descriptions.
-use super::*;
+
+use pdf_writer::types::AnnotationFlags;
+use pdf_writer::{Name, TextStr};
+
+use super::{
+    icons, style, Annotation, AnnotationType, ButtonIcons, DualStateAppearanceStream,
+    HighlightEffect, LayerPolicy, NamedAppearanceStream, Visibility, WidgetAnnotation,
+    WidgetAnnotationKind, WidgetLayer, WidgetStyle,
+};
 use crate::blend::BlendMode;
-use crate::error::KrillaError;
+use crate::configure::{PdfVersion, ValidationError};
+use crate::error::{KrillaError, KrillaResult};
 use crate::metadata::{pdf_date, DateTime};
+use crate::serialize::SerializeContext;
+use crate::surface::Location;
 
 /// How a widget reacts visually to a press (ISO 32000-1, Table 188).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +122,8 @@ impl WidgetOptions {
                 "ToggleNoView requires PDF 1.5 or later",
             ));
         }
+        // LockedContents is a PDF 1.7 annotation flag (Table 165).
+        // The /BM and /Lang entries below were added in PDF 2.0 Table 166.
         if self.locked_contents && version < PdfVersion::Pdf17 {
             return Err(KrillaError::InvalidWidget(
                 "LockedContents requires PDF 1.7 or later",

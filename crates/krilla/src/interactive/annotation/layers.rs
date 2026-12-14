@@ -1,8 +1,14 @@
 //! Optional content membership for widgets (ISO 32000-1, 8.11).
-use super::*;
-use crate::error::KrillaError;
-use pdf_writer::writers::Catalog;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+use pdf_writer::writers::Catalog;
+use pdf_writer::{Name, Ref, TextStr};
+
+use super::WidgetAnnotation;
+use crate::configure::PdfVersion;
+use crate::error::{KrillaError, KrillaResult};
+use crate::serialize::SerializeContext;
 
 /// A document-wide optional content group, identified by its display name.
 ///

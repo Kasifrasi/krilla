@@ -1,18 +1,8 @@
+use super::ua2_profile::settings;
 use super::*;
 use krilla::action::JavaScriptAction;
 use krilla::form::appearance::{FontSize, TextFieldStyle};
 use krilla::form::WidgetLayout;
-
-fn settings(archival: bool) -> SerializeSettings {
-    let mut config = ConfigurationBuilder::new().with_accessibility_validator(Accessibility::UA2);
-    if archival {
-        config = config.with_archival_validator(Archival::A4);
-    }
-    SerializeSettings {
-        configuration: config.finish().unwrap(),
-        ..settings_1()
-    }
-}
 
 #[derive(Default)]
 struct Example {
@@ -124,18 +114,7 @@ impl Example {
 }
 
 #[test]
-fn version_and_language() {
-    assert_eq!(settings(false).configuration.version(), PdfVersion::Pdf20);
-    assert!(ConfigurationBuilder::new()
-        .with_version(PdfVersion::Pdf17)
-        .with_accessibility_validator(Accessibility::UA2)
-        .finish()
-        .is_err());
-    assert!(ConfigurationBuilder::new()
-        .with_archival_validator(Archival::A3_A)
-        .with_accessibility_validator(Accessibility::UA2)
-        .finish()
-        .is_err());
+fn widget_document_requires_language() {
     let mut doc = Example {
         contents: Some("Amount"),
         ..Default::default()

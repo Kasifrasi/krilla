@@ -2,7 +2,6 @@ use super::*;
 use crate::{loc, metadata_2, settings_1, settings_26, settings_7, validation_errors, NOTO_SANS};
 use krilla::action::JavaScriptAction;
 use krilla::configure::ValidationError;
-use krilla::error::KrillaError;
 use krilla::form::appearance::{FontSize, TextFieldStyle};
 use krilla::form::WidgetLayout;
 use krilla::SerializeSettings;
@@ -171,8 +170,6 @@ fn choice_order_checks_without_widgets() {
         vec!["list", "list"],
         vec!["list", "combo", "other"],
     ] {
-        let mut doc = Document::new_with(settings_1());
-        doc.start_page().finish();
         let mut fields = FieldTree::new();
         fields.push(
             FormField::listbox("list".into()).with_action_calculate(js("event.value = 'a';")),
@@ -182,12 +179,7 @@ fn choice_order_checks_without_widgets() {
         );
         fields
             .push(FormField::combobox("other".into()).with_action_validate(js("event.rc = true;")));
-        doc.set_field_tree(fields);
-        doc.set_calculation_order(names.into_iter().map(String::from).collect());
-        assert!(matches!(
-            doc.finish(),
-            Err(KrillaError::InvalidCalculationOrder(_))
-        ));
+        super::actions::assert_invalid_order(fields, names);
     }
 }
 

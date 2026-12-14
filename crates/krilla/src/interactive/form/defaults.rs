@@ -1,7 +1,23 @@
 //! Resolve interactive form defaults before validation and widget generation.
-use super::*;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use pdf_writer::types::{FieldFlags, FieldType};
+use pdf_writer::{Name, TextStr};
+
+use super::{
+    text_stream, AcroForm, FieldActions, FieldEvent, FieldGroup, FieldHandler, FieldKind,
+    FormField, Node, SerializableField, Visit, VisitContext,
+};
+use crate::action::JavaScriptAction;
+use crate::configure::PdfVersion;
+use crate::error::{KrillaError, KrillaResult};
+use crate::form::variable_text::{
+    TextAlignment, VariableAppearance, VariableAppearanceData, VariableText,
+};
+use crate::serialize::SerializeContext;
 use crate::Document;
-use pdf_writer::{types::FieldType, Name};
 
 /// The field type inherited by the descendants of a field group.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

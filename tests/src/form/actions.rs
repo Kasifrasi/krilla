@@ -179,6 +179,16 @@ fn document() -> Document {
     doc
 }
 
+pub(super) fn assert_invalid_order(fields: FieldTree, names: Vec<&str>) {
+    let mut doc = document();
+    doc.set_field_tree(fields);
+    doc.set_calculation_order(names.iter().map(|name| (*name).to_owned()).collect());
+    assert!(
+        matches!(doc.finish(), Err(KrillaError::InvalidCalculationOrder(_))),
+        "expected invalid calculation order for {names:?}"
+    );
+}
+
 #[test]
 fn invalid_orders() {
     for names in [
@@ -190,19 +200,13 @@ fn invalid_orders() {
         vec!["total", "quantity"],
         vec!["total", "unknown"],
     ] {
-        let mut doc = document();
         let mut fields = FieldTree::new();
         fields.push(calculated("total", "a()"));
         fields.push(FormField::text("quantity".into()));
         let mut group = FieldGroup::new("costs".into());
         group.push(calculated("sum", "b()"));
         fields.push(group);
-        doc.set_field_tree(fields);
-        doc.set_calculation_order(names.into_iter().map(String::from).collect());
-        assert!(matches!(
-            doc.finish(),
-            Err(KrillaError::InvalidCalculationOrder(_))
-        ));
+        assert_invalid_order(fields, names);
     }
     let mut doc = document();
     doc.set_calculation_order(vec!["missing".into()]);

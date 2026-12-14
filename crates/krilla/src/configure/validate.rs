@@ -1298,9 +1298,9 @@ pub enum Accessibility {
     /// element. Additional actions on the widget require contents even with
     /// a label. A field tooltip alone does not meet these requirements.
     ///
-    /// Selecting this profile enables PDF/UA-2 identification in the XMP.
-    /// The checks cover native forms and common accessibility requirements,
-    /// not the full ISO 32005 containment rules or the semantics of content.
+    /// Selecting this profile enables PDF/UA-2 identification
+    /// in the XMP. These checks cover common accessibility requirements.
+    /// They cannot verify all ISO 32005 containment rules or content semantics.
     /// Validate the resulting file independently and review it with assistive
     /// technology before distributing it.
     UA2,

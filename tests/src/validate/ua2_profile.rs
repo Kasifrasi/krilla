@@ -2,7 +2,7 @@
 use super::*;
 use crate::tagging::SurfaceTaggingExt;
 
-fn settings(archival: bool) -> SerializeSettings {
+pub(super) fn settings(archival: bool) -> SerializeSettings {
     let mut config = ConfigurationBuilder::new().with_accessibility_validator(Accessibility::UA2);
     if archival {
         config = config.with_archival_validator(Archival::A4);

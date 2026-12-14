@@ -1,12 +1,16 @@
 //! Large variable-text values (ISO 32000-1 §§7.9.3, 12.7.4.3).
-use super::*;
+
+use pdf_writer::{writers::Field, Chunk, Name, Ref, Str, TextStr};
+
+use crate::configure::PdfVersion;
+use crate::error::{KrillaError, KrillaResult};
+use crate::serialize::SerializeContext;
 use crate::stream::FilterStreamBuilder;
-use pdf_writer::{writers::Field, Chunk, Name, Str};
 
 const MAX_INLINE_BYTES: usize = 32767;
 
 // Match pdf_writer::TextStr, including the two-byte BOM for UTF-16BE.
-fn inline(text: &str) -> bool {
+pub(super) fn inline(text: &str) -> bool {
     if text.bytes().all(|b| matches!(b, 32..=126)) {
         text.len() <= MAX_INLINE_BYTES
     } else {

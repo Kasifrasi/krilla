@@ -1,8 +1,13 @@
 //! Properties shared by all widget annotations.
-use super::*;
-use crate::color::{rgb, RegularColor};
-use crate::error::KrillaError;
+
 use pdf_writer::types::BorderType;
+use pdf_writer::{Name, TextStr};
+
+use super::{WidgetAnnotation, WidgetOptions};
+use crate::color::{rgb, Color, RegularColor};
+use crate::error::{KrillaError, KrillaResult};
+use crate::geom::Rect;
+use crate::serialize::SerializeContext;
 
 /// Where a widget appears. PDF/A requires [Self::Visible].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -71,17 +76,17 @@ impl WidgetBorder {
         }
     }
 
+    /// Set the line style.
+    pub fn with_style(mut self, style: BorderStyle) -> Self {
+        self.style = style;
+        self
+    }
+
     pub(crate) fn inset(self) -> f32 {
         match self.style {
             BorderStyle::Beveled | BorderStyle::Inset => 2. * self.width,
             _ => self.width,
         }
-    }
-
-    /// Set the line style.
-    pub fn with_style(mut self, style: BorderStyle) -> Self {
-        self.style = style;
-        self
     }
 }
 
@@ -284,6 +289,14 @@ impl<T> WidgetAnnotation<T> {
         self
     }
 
+    /// Override the dash and gap lengths in points for a [`BorderStyle::Dashed`]
+    /// border. The pattern repeats from phase zero. Lengths must be finite,
+    /// nonnegative, and include at least one positive entry.
+    pub fn with_border_dashes(mut self, pattern: impl Into<Box<[f32]>>) -> Self {
+        self.options.dashes = Some(pattern.into());
+        self
+    }
+
     #[cfg(feature = "simple-text")]
     pub(crate) fn frame_background(&self) -> Option<Option<RegularColor>> {
         self.options.colors.resolve(self.style).background
@@ -292,14 +305,6 @@ impl<T> WidgetAnnotation<T> {
     #[cfg(feature = "simple-text")]
     pub(crate) fn frame_border_color(&self) -> Option<RegularColor> {
         self.options.colors.resolve(self.style).border.flatten()
-    }
-
-    /// Override the dash and gap lengths in points for a [`BorderStyle::Dashed`]
-    /// border. The pattern repeats from phase zero. Lengths must be finite,
-    /// nonnegative, and include at least one positive entry.
-    pub fn with_border_dashes(mut self, pattern: impl Into<Box<[f32]>>) -> Self {
-        self.options.dashes = Some(pattern.into());
-        self
     }
 
     #[cfg(feature = "simple-text")]

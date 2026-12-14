@@ -1,5 +1,7 @@
 //! Typed helpers for named fields and form calculations.
-use super::{JavaScriptAction, KrillaError, KrillaResult, OperandKind};
+
+use super::{JavaScriptAction, OperandKind};
+use crate::error::{KrillaError, KrillaResult};
 use crate::form::{format::literal, FieldTarget};
 
 impl OperandKind {

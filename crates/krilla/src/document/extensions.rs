@@ -1,9 +1,13 @@
 //! Developer extensions as PDF 2.0 requirement versions.
-use super::{Document, DocumentRequirement, PdfVersion};
-use crate::action::encode_url;
-use crate::error::{KrillaError::InvalidRequirement, KrillaResult};
-use pdf_writer::{Dict, Name, Str, TextStr};
+
 use std::collections::HashSet;
+
+use pdf_writer::{Dict, Name, Str, TextStr};
+
+use super::{Document, DocumentRequirement};
+use crate::action::encode_url;
+use crate::configure::PdfVersion;
+use crate::error::{KrillaError::InvalidRequirement, KrillaResult};
 
 /// A developer extension required for a reader capability.
 ///

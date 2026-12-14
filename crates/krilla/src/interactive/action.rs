@@ -5,7 +5,6 @@
 mod document;
 mod fields;
 
-use crate::stream::FilterStreamBuilder;
 use pdf_writer::types::{ActionType, FormActionFlags};
 use pdf_writer::{Chunk, Finish, Name, Ref, Str, TextStr};
 
@@ -13,6 +12,7 @@ use crate::configure::ValidationError;
 use crate::error::{KrillaError, KrillaResult};
 use crate::interactive::destination::Destination;
 use crate::serialize::SerializeContext;
+use crate::stream::FilterStreamBuilder;
 use crate::surface::Location;
 use crate::util::NameExt;
 
@@ -231,6 +231,7 @@ impl Action {
                 sc.register_validation_error(ValidationError::ContainsMutatingAction(location));
             }
             Self::ImportData(import) => {
+                // PDF 1.7 Table 44 adds /UF to file specifications.
                 let unicode =
                     sc.serialize_settings().pdf_version() >= crate::configure::PdfVersion::Pdf17;
                 if !unicode && !import.path.is_ascii() {
