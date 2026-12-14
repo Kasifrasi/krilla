@@ -168,3 +168,69 @@ fn choice_indices_disambiguate_export_values_and_multiple_selection() {
         }
     }
 }
+
+#[test]
+fn named_pages_and_hidden_templates() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let size = krilla::geom::Size::from_wh(120., 80.).unwrap();
+    doc.start_page().finish();
+    doc.register_named_page("Z", 0).unwrap();
+    doc.register_page_template("Blank", size, |surface| {
+        surface.set_fill(Some(red_fill(1.)));
+        surface.draw_path(&rect_to_path(5., 5., 20., 20.));
+    })
+    .unwrap();
+    assert!(doc.register_named_page("A", 1).is_none());
+    doc.start_page().finish();
+    doc.register_named_page("A", 1).unwrap();
+    assert!(doc.register_named_page("Z", 1).is_none());
+    assert!(doc.register_named_page("Blank", 0).is_none());
+    assert!(doc
+        .register_page_template("A", size, |_| panic!())
+        .is_none());
+
+    let bytes = doc.finish().unwrap();
+    let pdf = String::from_utf8_lossy(&bytes)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let object = |id: &str| {
+        pdf.split_once(&format!(" {id} 0 obj "))
+            .unwrap()
+            .1
+            .split_once("endobj")
+            .unwrap()
+            .0
+    };
+    let kids = pdf
+        .split_once("/Kids [")
+        .unwrap()
+        .1
+        .split_once(']')
+        .unwrap()
+        .0;
+    let kids = kids.split_whitespace().collect::<Vec<_>>();
+    assert_eq!(kids.len(), 6);
+    assert!(pdf.contains("/Count 2 "));
+    assert!(pdf.contains(&format!(
+        "/Pages << /Names [(A) {} 0 R (Z) {} 0 R]",
+        kids[3], kids[0]
+    )));
+    let id = pdf
+        .split_once("/Templates << /Names [(Blank) ")
+        .unwrap()
+        .1
+        .split_once(" 0 R]")
+        .unwrap()
+        .0;
+    assert_ne!(id, kids[0]);
+    assert_ne!(id, kids[3]);
+    let template = object(id);
+    assert!(template.contains("/Type /Template "));
+    assert!(template.contains("/MediaBox [0 0 120 80]"));
+    assert!(template.contains("/Resources "));
+    assert!(!template.contains("/Parent ") && !template.contains("/B "));
+    let contents = template.split_once("/Contents ").unwrap().1;
+    let stream = object(contents.split_once(" 0 R").unwrap().0);
+    assert!(stream.contains("1 0 0 -1 0 80 cm") && stream.contains("5 5 m"));
+}

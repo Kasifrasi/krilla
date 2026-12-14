@@ -296,3 +296,87 @@ fn reader_requirements_are_explicit_and_versioned() {
         assert!(!text.contains("/JS "));
     }
 }
+
+#[test]
+fn requirement_options_and_handlers() {
+    use krilla::{
+        error::KrillaError, DocumentRequirement::*, RequirementHandler::*, RequirementOptions,
+    };
+
+    let build = |version, options| {
+        let mut doc = Document::new_with(SerializeSettings {
+            configuration: ConfigurationBuilder::new()
+                .with_version(version)
+                .finish()
+                .unwrap(),
+            ..settings_1()
+        });
+        doc.start_page().finish();
+        doc.set_requirement_options(EnableJavaScripts, options);
+        doc.set_requirement(EnableJavaScripts, true);
+        doc
+    };
+    let options = RequirementOptions {
+        version: Some(PdfVersion::Pdf17),
+        penalty: Some(0),
+        handlers: vec![NoOp],
+    };
+    assert!(matches!(
+        build(PdfVersion::Pdf17, options.clone()).finish(),
+        Err(KrillaError::InvalidRequirement(_))
+    ));
+    assert!(matches!(
+        build(
+            PdfVersion::Pdf20,
+            RequirementOptions {
+                penalty: Some(101),
+                ..Default::default()
+            }
+        )
+        .finish(),
+        Err(KrillaError::InvalidRequirement(_))
+    ));
+    let with_handler = || {
+        let mut doc = build(PdfVersion::Pdf20, options.clone());
+        doc.set_requirement_options(
+            AcroFormInteract,
+            RequirementOptions {
+                version: Some(PdfVersion::Pdf20),
+                penalty: Some(100),
+                handlers: vec![JavaScript("check.forms".into()), NoOp],
+            },
+        );
+        doc
+    };
+    assert!(matches!(
+        with_handler().finish(),
+        Err(KrillaError::InvalidRequirement(_))
+    ));
+    let mut doc = with_handler();
+    doc.register_document_javascript("check.forms", js("/* fallback */").unwrap())
+        .unwrap();
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/Type /ReqHandler").count(), 3);
+    assert_eq!(text.matches("/Script ").count(), 1);
+    let mut rest = text.as_ref();
+    for key in [
+        "/S /EnableJavaScripts",
+        "/V /1.7",
+        "/Penalty 0",
+        "/RH [",
+        "/S /NoOp",
+        "/S /AcroFormInteract",
+        "/V /2.0",
+        "/Penalty 100",
+        "/RH [",
+        "/S /JS",
+        "/Script (check.forms)",
+        "/S /NoOp",
+    ] {
+        rest = rest
+            .split_once(key)
+            .unwrap_or_else(|| panic!("missing {key} in {text}"))
+            .1;
+    }
+}

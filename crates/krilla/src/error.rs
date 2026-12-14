@@ -29,6 +29,8 @@ pub enum KrillaError {
     InvalidWidget(&'static str),
     /// The selected PDF version cannot declare this reader capability.
     UnsupportedRequirement(crate::DocumentRequirement),
+    /// Invalid reader capability options or unresolved handler reference.
+    InvalidRequirement(&'static str),
     /// An import-data action has an unusable FDF file specification.
     InvalidImportData(&'static str),
     /// A choice field or radio group has an invalid selection, default or flag.
@@ -119,6 +121,9 @@ impl Display for KrillaError {
                 f,
                 "document requirement {requirement:?} is unavailable in this PDF version"
             ),
+            KrillaError::InvalidRequirement(reason) => {
+                write!(f, "invalid document requirement: {reason}")
+            }
             KrillaError::InvalidImportData(reason) => {
                 write!(f, "invalid import-data action: {reason}")
             }

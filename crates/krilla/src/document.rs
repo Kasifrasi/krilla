@@ -16,7 +16,7 @@
 
 use crate::action::JavaScriptAction;
 use crate::chunk_container::ChunkContainer;
-use crate::configure::ValidationReport;
+use crate::configure::{PdfVersion, ValidationReport};
 use crate::destination::NamedDestination;
 use crate::error::KrillaResult;
 use crate::form::FieldTree;
@@ -48,13 +48,54 @@ pub enum DocumentEvent {
 }
 
 /// Reader capabilities that can be declared with [`Document::set_requirement`].
-/// See ISO 32000, section 12.10.
+/// See ISO 32000-1, section 12.10 and ISO 32000-2, section 12.11.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum DocumentRequirement {
     /// The document relies on JavaScript execution (PDF 1.7+).
     EnableJavaScripts,
     /// The document relies on interactive form support (PDF 2.0).
     AcroFormInteract,
+}
+
+/// Optional entries for a PDF 2.0 requirement (ISO 32000-2, Table 273).
+/// The default omits all entries and is also valid for PDF 1.7.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequirementOptions {
+    /// PDF version for this capability (`/V`, name form). This does not
+    /// change the version of the output file.
+    pub version: Option<PdfVersion>,
+    /// Penalty when this capability is unavailable, from 0 to 100 (default 100).
+    pub penalty: Option<u8>,
+    /// Fallback handlers in declaration order. An empty list omits `/RH`.
+    pub handlers: Vec<RequirementHandler>,
+}
+
+/// A PDF 2.0 requirement handler (ISO 32000-2, Table 276).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequirementHandler {
+    /// Allow a reader to ignore an unrecognized requirement.
+    NoOp,
+    /// Name of a script registered with [`Document::register_document_javascript`].
+    /// A reader that can verify the requirement itself can suppress this
+    /// script. It cannot be relied on to detect disabled JavaScript.
+    JavaScript(String),
+}
+
+// Use identical bytes in name trees and in references to their entries.
+pub(crate) fn name_tree_key(name: &str) -> Option<Vec<u8>> {
+    if name.is_empty() {
+        return None;
+    }
+    // PDF text strings outside printable ASCII need a UTF-16BE BOM.
+    let key = if name.bytes().all(|b| matches!(b, 32..=126)) {
+        name.as_bytes().to_vec()
+    } else {
+        std::iter::once(0xfeff)
+            .chain(name.encode_utf16())
+            .flat_map(u16::to_be_bytes)
+            .collect()
+    };
+    (key.len() <= 32767).then_some(key)
 }
 
 /// A PDF document.
@@ -112,6 +153,55 @@ impl Document {
             page_index,
             page_settings,
         )
+    }
+
+    /// Name a visible page for use by interactive forms (ISO 32000-1, 12.7.6).
+    ///
+    /// The zero-based index must refer to an already finished page. Returns
+    /// `None` for an invalid index or an empty, oversized or already registered
+    /// page or template name. Named destinations have a separate namespace.
+    #[must_use]
+    pub fn register_named_page(&mut self, name: &str, page_index: usize) -> Option<()> {
+        let key = self.available_page_name(name)?;
+        let page = self.serializer_context.page_infos().get(page_index)?;
+        self.chunk_container.named_pages.insert(key, page.ref_());
+        Some(())
+    }
+
+    /// Draw an invisible page template for use by interactive forms.
+    ///
+    /// The surface uses ordinary page coordinates. This creates static artwork
+    /// without widgets, page actions or structure tags. The template occupies
+    /// no page index. Instantiating it is left to the reader.
+    ///
+    /// Returns `None` without invoking `draw` for an empty, oversized or
+    /// already registered page or template name.
+    #[must_use]
+    pub fn register_page_template(
+        &mut self,
+        name: &str,
+        size: crate::geom::Size,
+        draw: impl FnOnce(&mut crate::surface::Surface<'_>),
+    ) -> Option<()> {
+        let key = self.available_page_name(name)?;
+        let id = crate::page::write_page_template(
+            &mut self.serializer_context,
+            &mut self.chunk_container,
+            size,
+            draw,
+        );
+        self.chunk_container.page_templates.insert(key, id);
+        Some(())
+    }
+
+    fn available_page_name(&self, name: &str) -> Option<Vec<u8>> {
+        let key = name_tree_key(name)?;
+        if self.chunk_container.named_pages.contains_key(&key)
+            || self.chunk_container.page_templates.contains_key(&key)
+        {
+            return None;
+        }
+        Some(key)
     }
 
     /// Embed the pages (0-indexed) from the given
@@ -190,10 +280,28 @@ impl Document {
     /// form behavior. No supported PDF/A profile permits these declarations.
     pub fn set_requirement(&mut self, requirement: DocumentRequirement, required: bool) {
         if required {
-            self.chunk_container.requirements.insert(requirement);
+            self.chunk_container
+                .requirements
+                .entry(requirement)
+                .or_default();
         } else {
             self.chunk_container.requirements.remove(&requirement);
         }
+    }
+
+    /// Declare a capability and replace its options. Calling
+    /// [`Self::set_requirement`] with `true` preserves these options.
+    ///
+    /// At export, non-default options require PDF 2.0, penalties must be
+    /// at most 100, and each referenced script must have been registered.
+    pub fn set_requirement_options(
+        &mut self,
+        requirement: DocumentRequirement,
+        options: RequirementOptions,
+    ) {
+        self.chunk_container
+            .requirements
+            .insert(requirement, options);
     }
 
     /// Set the interactive form's field tree of the document.
@@ -240,21 +348,7 @@ impl Document {
         action: JavaScriptAction,
     ) -> Option<()> {
         use std::collections::btree_map::Entry;
-        if name.is_empty() {
-            return None;
-        }
-        // PDF text strings outside printable ASCII need a UTF-16BE BOM.
-        let key = if name.bytes().all(|b| matches!(b, 32..=126)) {
-            name.as_bytes().to_vec()
-        } else {
-            std::iter::once(0xfeff)
-                .chain(name.encode_utf16())
-                .flat_map(u16::to_be_bytes)
-                .collect()
-        };
-        if key.len() > 32767 {
-            return None;
-        }
+        let key = name_tree_key(name)?;
         match self.chunk_container.document_scripts.entry(key) {
             Entry::Vacant(slot) => {
                 slot.insert(action);
