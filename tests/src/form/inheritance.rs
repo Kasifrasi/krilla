@@ -263,7 +263,9 @@ fn shared_button_and_signature_types() {
     );
     doc.set_field_group_defaults(
         "signatures".into(),
-        FieldGroupDefaults::new().with_field_type(GroupFieldType::Signature),
+        FieldGroupDefaults::new()
+            .with_field_type(GroupFieldType::Signature)
+            .with_required(true),
     );
     doc.set_field_tree(FieldTree {
         fields: vec![buttons.into(), signatures.into()],
@@ -274,6 +276,8 @@ fn shared_button_and_signature_types() {
     assert_eq!(text.matches("/FT /Sig").count(), 1);
     assert!(object(&text, "buttons").contains("/FT /Btn"));
     assert!(object(&text, "signatures").contains("/FT /Sig"));
+    assert!(object(&text, "signatures").contains("/Ff 2\n"));
+    assert!(!object(&text, "signature").contains("/Ff "));
     assert!(object(&text, "response").contains("/Ff 32770"));
     assert!(object(&text, "go").contains("/Ff 65538"));
     assert!(object(&text, "ok").contains("/V /Yes"));

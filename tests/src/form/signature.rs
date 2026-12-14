@@ -188,6 +188,31 @@ fn signature_hint_depends_on_fields_even_without_widgets() {
 }
 
 #[test]
+fn hidden_signature_requires_a_zero_sized_rectangle() {
+    use krilla::annotation::{Visibility, WidgetStyle};
+    let hidden = |width, height| {
+        let mut doc = Document::new_with(crate::settings_1());
+        let mut field = signature();
+        let mut page = doc.start_page();
+        let stream = square_stream(page.surface().stream_builder(), blue_fill(1.0));
+        let widget = field
+            .new_widget(wh_to_rect(width, height), stream)
+            .with_style(WidgetStyle::new().with_visibility(Visibility::Hidden));
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        doc.finish()
+    };
+    for (w, h) in [(12., 8.), (0., 8.), (12., 0.)] {
+        assert!(matches!(hidden(w, h), Err(KrillaError::InvalidWidget(_))));
+    }
+    let pdf = hidden(0., 0.).unwrap();
+    assert!(unsigned(&pdf).contains("/F 2\n"));
+}
+
+#[test]
 fn visible_empty_signature_with_lock() {
     use krilla::form::appearance::TextWidgetStyle;
     let mut doc = Document::new_with(crate::settings_26());

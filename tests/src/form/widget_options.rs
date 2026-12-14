@@ -6,6 +6,7 @@ use krilla::annotation::{
     NamedAppearanceStream, Visibility, WidgetAnnotation, WidgetHighlight, WidgetRotation,
     WidgetStyle,
 };
+use krilla::blend::BlendMode;
 use krilla::configure::{ConfigurationBuilder, PdfVersion, ValidationError};
 use krilla::error::KrillaError;
 use krilla::form::WidgetLayout;
@@ -160,6 +161,57 @@ fn each_widget_can_describe_itself_without_changing_the_field_tooltip() {
 }
 
 #[test]
+fn button_metadata_and_names_are_scoped_to_the_page() {
+    for layout in LAYOUTS {
+        for same_page in [true, false] {
+            let mut doc = Document::new_with(settings_1());
+            doc.set_widget_layout(layout);
+            let mut page = doc.start_page();
+            let mut check = FormField::checkbox("check".into(), true);
+            let widget = check
+                .new_widget_auto(wh_to_rect(20., 20.))
+                .with_annotation_name("mark".into())
+                .with_modification_date(crate::metadata::datetime())
+                .with_normal_caption("X".into());
+            page.add_widget_annotation(&mut check, widget.into());
+            if !same_page {
+                page.finish();
+                page = doc.start_page();
+            }
+            let mut radio = FormField::radio("radio".into(), Some("item".into()));
+            let widget = radio
+                .new_widget_auto(Rect::from_xywh(30., 0., 20., 20.).unwrap(), "item".into())
+                .with_annotation_name("mark".into())
+                .with_normal_caption("O".into());
+            page.add_widget_annotation(&mut radio, widget.into());
+            page.finish();
+            let mut tree = FieldTree::new();
+            tree.push(check);
+            tree.push(radio);
+            doc.set_field_tree(tree);
+            let result = doc.finish();
+            if same_page {
+                assert!(matches!(result, Err(KrillaError::InvalidWidget(reason))
+                    if reason.contains("duplicate annotation name")));
+                continue;
+            }
+            let pdf = result.unwrap();
+            let text = String::from_utf8_lossy(&pdf);
+            assert_eq!(text.matches("/NM (mark)").count(), 2);
+            assert_eq!(text.matches("/M (D:20241108222318+01'12)").count(), 1);
+            for (caption, state) in [("X", "Yes"), ("O", "item")] {
+                let widget = text
+                    .split("endobj")
+                    .find(|obj| obj.contains(&format!("/CA ({caption})")))
+                    .unwrap();
+                assert!(widget.contains("/MK <<") && widget.contains("/NM (mark)"));
+                assert!(widget.contains(&format!("/AS /{state}")));
+            }
+        }
+    }
+}
+
+#[test]
 fn additional_flags_compose_with_style_and_enforce_pdf_version() {
     for layout in LAYOUTS {
         let configure = |w: Button| {
@@ -180,10 +232,17 @@ fn additional_flags_compose_with_style_and_enforce_pdf_version() {
                 .unwrap(),
             ..settings_1()
         };
-        let pdf = button(settings, layout, configure).finish().unwrap();
+        let pdf = button(settings.clone(), layout, configure)
+            .finish()
+            .unwrap();
         let text = String::from_utf8_lossy(&pdf);
         // Print + NoZoom + NoRotate + NoView + Locked + ToggleNoView.
         assert!(text.contains("/F 444\n") && text.contains("/R 90\n"));
+        let locked = |w| configure(w).with_locked_contents(true);
+        assert!(matches!(button(settings, layout, locked).finish(),
+            Err(KrillaError::InvalidWidget(reason)) if reason.contains("1.7")));
+        let pdf = button(settings_1(), layout, locked).finish().unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("/F 956\n"));
         assert!(matches!(button(settings_17(), layout, configure).finish(),
             Err(KrillaError::InvalidWidget(reason)) if reason.contains("1.5")));
         assert!(
@@ -191,6 +250,45 @@ fn additional_flags_compose_with_style_and_enforce_pdf_version() {
             Err(KrillaError::InvalidWidget(reason)) if reason.contains("2.0"))
         );
     }
+}
+
+#[test]
+fn widget_associations_reuse_registered_file_specs() {
+    let associate = |w: Button| w.with_associated_files(vec!["emojis.txt".into()]);
+    for (profile, settings, layout) in [
+        ("3b", crate::settings_10(), WidgetLayout::MergeSingle),
+        ("4f", crate::settings_27(), WidgetLayout::Separate),
+    ] {
+        let mut doc = button(settings, layout, associate);
+        doc.embed_file(crate::embed::file_1()).unwrap();
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let (file, _) = text.split_once("/Type /Filespec").unwrap();
+        let id = file
+            .rsplit_once(" 0 obj")
+            .unwrap()
+            .0
+            .lines()
+            .last()
+            .unwrap();
+        let widget = text
+            .split("endobj")
+            .find(|s| s.contains("/Subtype /Widget"))
+            .unwrap();
+        assert!(widget.contains(&format!("/AF [{id} 0 R]")));
+        assert_eq!(text.matches("/Type /Filespec").count(), 1);
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(&format!("validate_widget_files_A{profile}"), &pdf);
+        }
+    }
+    assert!(
+        matches!(button(settings_1(), WidgetLayout::Separate, associate).finish(),
+        Err(KrillaError::InvalidWidget(reason)) if reason.contains("PDF/A-3"))
+    );
+    assert!(
+        matches!(button(settings_25(), WidgetLayout::MergeSingle, associate).finish(),
+        Err(KrillaError::InvalidWidget(reason)) if reason.contains("not embedded"))
+    );
 }
 
 #[test]
@@ -208,7 +306,9 @@ fn archival_widgets_allow_fixed_orientation_but_never_toggle_visibility() {
                     .with_no_zoom(true)
                     .with_no_rotate(true);
                 if profile == "4" {
-                    widget.with_lang("en-US".into())
+                    widget
+                        .with_lang("en-US".into())
+                        .with_blend_mode(BlendMode::Multiply)
                 } else {
                     widget
                 }
@@ -226,6 +326,7 @@ fn archival_widgets_allow_fixed_orientation_but_never_toggle_visibility() {
                 assert!(text.contains(entry), "{profile} {entry}");
             }
             assert_eq!(text.contains("/Lang (en-US)"), profile == "4");
+            assert_eq!(text.contains("/BM /Multiply"), profile == "4");
             if crate::STORE.is_some() {
                 let layout = if layout == WidgetLayout::Separate {
                     "separate"
@@ -247,6 +348,12 @@ fn archival_widgets_allow_fixed_orientation_but_never_toggle_visibility() {
             }
         }
     }
+    let legacy = button(settings_1(), WidgetLayout::Separate, |w| {
+        w.with_blend_mode(BlendMode::Multiply)
+    });
+    assert!(
+        matches!(legacy.finish(), Err(KrillaError::InvalidWidget(reason)) if reason.contains("2.0"))
+    );
 }
 
 fn icons(settings: SerializeSettings, layout: WidgetLayout, conditional: bool) -> Document {
@@ -326,10 +433,12 @@ fn push_button_icons_reuse_the_appearance_objects() {
                     .contains("/Subtype /Form"));
             }
             if conditional {
-                for key in ["/CA (Blue)", "/SW /B", "/S /A", "/A [0 1]", "/FB true"] {
+                assert!(!text.contains("/A [0 1]"));
+                for key in ["/CA (Blue)", "/SW /B", "/S /A", "/FB true"] {
                     assert!(text.contains(key), "{key}");
                 }
             } else {
+                assert!(text.contains("/A [0.5 0.5]"));
                 for key in ["/RI ", "/IX ", "/FB "] {
                     assert!(!text.contains(key));
                 }

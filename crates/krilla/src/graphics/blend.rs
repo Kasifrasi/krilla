@@ -23,6 +23,30 @@ pub enum BlendMode {
 }
 
 impl BlendMode {
+    // Widget annotation dictionaries take a name directly. The pdf-writer
+    // blend mode setter is specific to graphics state dictionaries.
+    pub(crate) fn to_pdf_name(self) -> pdf_writer::Name<'static> {
+        use pdf_writer::Name;
+        match self {
+            Self::Normal => Name(b"Normal"),
+            Self::Multiply => Name(b"Multiply"),
+            Self::Screen => Name(b"Screen"),
+            Self::Overlay => Name(b"Overlay"),
+            Self::Darken => Name(b"Darken"),
+            Self::Lighten => Name(b"Lighten"),
+            Self::ColorDodge => Name(b"ColorDodge"),
+            Self::ColorBurn => Name(b"ColorBurn"),
+            Self::HardLight => Name(b"HardLight"),
+            Self::SoftLight => Name(b"SoftLight"),
+            Self::Difference => Name(b"Difference"),
+            Self::Exclusion => Name(b"Exclusion"),
+            Self::Hue => Name(b"Hue"),
+            Self::Saturation => Name(b"Saturation"),
+            Self::Color => Name(b"Color"),
+            Self::Luminosity => Name(b"Luminosity"),
+        }
+    }
+
     pub(crate) fn to_pdf(self) -> pdf_writer::types::BlendMode {
         match self {
             BlendMode::Normal => pdf_writer::types::BlendMode::Normal,
