@@ -7,12 +7,13 @@ mod style;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
 pub use style::TextFieldStyle;
+pub use toggle::ToggleSymbol;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
     Inherit,
-    Toggle,
+    Toggle(ToggleSymbol),
     Button(String, Box<TextWidgetStyle>),
 }
 
@@ -551,12 +552,12 @@ pub(crate) fn prepare_widgets(
                 }
                 (
                     WidgetAnnotationKind::DualState(w),
-                    Automatic::Toggle,
+                    Automatic::Toggle(symbol),
                     FieldKind::Checkbox(_) | FieldKind::Radio(_),
                 ) => {
                     let radio = matches!(field, FieldKind::Radio(_));
-                    let off = toggle::draw(frame, radio, false, sc, chunks)?;
-                    let on = toggle::draw(frame, radio, true, sc, chunks)?;
+                    let off = toggle::draw(frame, radio, symbol, false, sc, chunks)?;
+                    let on = toggle::draw(frame, radio, symbol, true, sc, chunks)?;
                     w.set_normal_streams(off, on);
                 }
                 _ => return Err(InvalidTextAppearance("widget and field type do not match")),
