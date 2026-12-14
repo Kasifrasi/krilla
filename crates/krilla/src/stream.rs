@@ -59,6 +59,7 @@ pub struct Stream {
     pub(crate) resource_dictionary: ResourceDictionary,
     pub(crate) uses_mask: bool,
     pub(crate) xobject_identifier: Option<XObjectTagIdentifier>,
+    pub(crate) text_without_variable_section: bool,
 }
 
 impl Stream {
@@ -69,6 +70,7 @@ impl Stream {
         resource_dictionary: ResourceDictionary,
         uses_mask: bool,
         xobject_identifier: Option<XObjectTagIdentifier>,
+        text_without_variable_section: bool,
     ) -> Self {
         Self {
             content,
@@ -77,6 +79,7 @@ impl Stream {
             resource_dictionary,
             uses_mask,
             xobject_identifier,
+            text_without_variable_section,
         }
     }
 
@@ -92,6 +95,7 @@ impl Stream {
             resource_dictionary: ResourceDictionaryBuilder::new().finish(),
             uses_mask: false,
             xobject_identifier: None,
+            text_without_variable_section: false,
         }
     }
 }

@@ -49,6 +49,7 @@ pub enum WidgetLayout {
 }
 
 pub(crate) struct AcroForm {
+    pub(crate) strict_appearances: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
     pub(crate) widget_layout: WidgetLayout,
@@ -96,25 +97,41 @@ impl AcroForm {
 
         fn collect(
             nodes: &[Node],
-            layout: WidgetLayout,
+            form: &AcroForm,
             pending: &mut PendingWidgets<'_>,
             singles: &mut HashMap<AnnotationIdentifier, Ref>,
         ) -> KrillaResult<()> {
             for node in nodes {
                 match node {
-                    Node::Group(group) => collect(&group.fields, layout, pending, singles)?,
-                    Node::Leaf(field) => match field {
-                        FieldKind::Text(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::PushButton(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::Checkbox(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::Radio(f) => {
-                            f.validate_states(pending)?;
-                            f.resolve_widgets(layout, pending, singles)?;
+                    Node::Group(group) => collect(&group.fields, form, pending, singles)?,
+                    Node::Leaf(field) => {
+                        let layout = form.widget_layout;
+                        let strict = form.strict_appearances;
+                        match field {
+                            FieldKind::Text(f) => {
+                                f.resolve_widgets(layout, pending, singles, strict)?
+                            }
+                            FieldKind::PushButton(f) => {
+                                f.resolve_widgets(layout, pending, singles, false)?
+                            }
+                            FieldKind::Checkbox(f) => {
+                                f.resolve_widgets(layout, pending, singles, false)?
+                            }
+                            FieldKind::Radio(f) => {
+                                f.validate_states(pending)?;
+                                f.resolve_widgets(layout, pending, singles, false)?;
+                            }
+                            FieldKind::ListBox(f) => {
+                                f.resolve_widgets(layout, pending, singles, strict)?
+                            }
+                            FieldKind::ComboBox(f) => {
+                                f.resolve_widgets(layout, pending, singles, strict)?
+                            }
+                            FieldKind::Signature(f) => {
+                                f.resolve_widgets(layout, pending, singles, false)?
+                            }
                         }
-                        FieldKind::ListBox(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::ComboBox(f) => f.resolve_widgets(layout, pending, singles)?,
-                        FieldKind::Signature(f) => f.resolve_widgets(layout, pending, singles)?,
-                    },
+                    }
                 }
             }
             Ok(())
@@ -122,7 +139,7 @@ impl AcroForm {
 
         let mut singles = HashMap::new();
         if let Some(tree) = &self.field_tree {
-            collect(&tree.fields, self.widget_layout, &mut pending, &mut singles)?;
+            collect(&tree.fields, self, &mut pending, &mut singles)?;
         }
         if !pending.is_empty() {
             return Err(InvalidWidget("widget has no field in the field tree"));
@@ -237,6 +254,7 @@ impl AcroForm {
 impl Default for AcroForm {
     fn default() -> Self {
         Self {
+            strict_appearances: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
             field_tree: Default::default(),
@@ -534,6 +552,7 @@ impl<T> FormField<T> {
         default: WidgetLayout,
         pending: &mut PendingWidgets<'_>,
         singles: &mut HashMap<AnnotationIdentifier, Ref>,
+        check_variable_text: bool,
     ) -> KrillaResult<()> {
         for id in &self.annotations {
             let (parent, widget) = pending.remove(id).ok_or(KrillaError::InvalidWidget(
@@ -543,6 +562,13 @@ impl<T> FormField<T> {
             if self.identifier != Some(parent) || !self.owns(widget) {
                 return Err(KrillaError::InvalidWidget(
                     "widget parent does not match field",
+                ));
+            }
+            if check_variable_text
+                && matches!(widget, WidgetAnnotationKind::Simple(w) if w.text_without_variable_section())
+            {
+                return Err(KrillaError::InvalidTextAppearance(
+                    "text in a variable field appearance needs a /Tx section",
                 ));
             }
             if self.annotations.len() == 1
@@ -771,32 +797,32 @@ impl FormField<kind::Radio> {
         }
     }
 
-    /// Set the default value of the radio group.
-    /// It should correspond to a value of one of the annotations.
-    /// If the provided value is [`None`], no option is selected.
+    /// Set the value restored by a reset. Use a value of one of the widgets.
+    /// With [`None`], the reset clears the selection if allowed. Otherwise it
+    /// restores the initial selection for groups with widgets.
     pub fn set_default_value(&mut self, value: Option<String>) {
         self.kind.default_value = value;
     }
 
-    /// Set the default value of the radio group.
-    /// It should correspond to a value of one of the annotations.
-    /// If the provided value is [`None`], no option is selected.
+    /// Set the value restored by a reset. Use a value of one of the widgets.
+    /// With [`None`], the reset clears the selection if allowed. Otherwise it
+    /// restores the initial selection for groups with widgets.
     pub fn with_default_value(mut self, value: Option<String>) -> Self {
         self.set_default_value(value);
         self
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection. Supply a
-    /// [default value](Self::set_default_value) separately for form resets.
+    /// If disabled, a group with widgets needs an initial selection, which
+    /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn set_allow_toggling_off(&mut self, allow_off: bool) {
         self.flags.set(FieldFlags::NO_TOGGLE_TO_OFF, !allow_off);
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection. Supply a
-    /// [default value](Self::set_default_value) separately for form resets.
+    /// If disabled, a group with widgets needs an initial selection, which
+    /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn with_allow_toggling_off(mut self, allow_off: bool) -> Self {
         self.set_allow_toggling_off(allow_off);
@@ -1957,7 +1983,11 @@ pub mod variable_text {
     impl VariableText {
         // Check the final editing style before any automatic widget can
         // inherit it, even for fields with no widgets or custom artwork.
-        pub(super) fn validate(&self) -> KrillaResult<()> {
+        pub(super) fn validate<'a>(
+            &self,
+            strict: bool,
+            texts: impl Iterator<Item = &'a str>,
+        ) -> KrillaResult<()> {
             let VariableAppearanceData::Value(appearance) = &self.appearance else {
                 return Err(InvalidTextAppearance("editing style already serialized"));
             };
@@ -1968,6 +1998,27 @@ pub mod variable_text {
                 return Err(InvalidTextAppearance(
                     "variable text requires a solid color",
                 ));
+            }
+            if let (true, FormFont::Embedded(font)) = (strict, &appearance.font) {
+                use skrifa::MetadataProvider;
+                let map = font.font_ref().charmap();
+                for ch in texts.flat_map(str::chars) {
+                    // Line breaks, joining controls, bidi controls and variation
+                    // selectors do not need standalone glyphs.
+                    if ch.is_control()
+                        || matches!(ch,
+                        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
+                        | '\u{feff}' | '\u{e0100}'..='\u{e01ef}')
+                    {
+                        continue;
+                    }
+                    if map.map(ch).is_none_or(|gid| gid.to_u32() == 0) {
+                        return Err(InvalidTextAppearance(
+                            "editing font lacks a required character",
+                        ));
+                    }
+                }
             }
             Ok(())
         }
