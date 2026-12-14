@@ -10,12 +10,15 @@ pub mod appearance;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 
+use std::collections::HashSet;
+
 use crate::{
     annotation::{
         DualStateAppearanceStream, NamedAppearanceStream, SimpleAppearanceStream, WidgetAnnotation,
     },
     chunk_container::ChunkContainer,
     configure::{PdfVersion, ValidationError},
+    error::{KrillaError, KrillaResult},
     form::{
         kind::{Checkbox, ChoiceOption, Radio},
         variable_text::{TextAlignment, VariableAppearance, VariableAppearanceData, VariableText},
@@ -34,6 +37,67 @@ pub(crate) struct AcroForm {
 }
 
 impl AcroForm {
+    // Check final selections once, before drawing any widgets. Fields with
+    // custom artwork or no widgets must obey the same rules.
+    pub(crate) fn validate_choices(&self) -> KrillaResult<()> {
+        use KrillaError::InvalidChoice;
+
+        fn check(
+            name: &str,
+            options: usize,
+            multiple: bool,
+            selected: &[usize],
+        ) -> KrillaResult<()> {
+            if !multiple && selected.len() > 1 {
+                return Err(InvalidChoice(format!(
+                    "{name:?} does not allow multiple selections"
+                )));
+            }
+            let mut seen = HashSet::new();
+            for &index in selected {
+                if index >= options {
+                    return Err(InvalidChoice(format!(
+                        "{name:?} has no option at index {index}"
+                    )));
+                }
+                if selected.len() > 1 && !seen.insert(index) {
+                    return Err(InvalidChoice(format!(
+                        "{name:?} repeats option index {index}"
+                    )));
+                }
+            }
+            Ok(())
+        }
+
+        fn visit(nodes: &[Node]) -> KrillaResult<()> {
+            for node in nodes {
+                match node {
+                    Node::Group(group) => visit(&group.fields)?,
+                    Node::Leaf(FieldKind::ListBox(field)) => {
+                        let list = &field.kind;
+                        let multiple = field.flags.contains(FieldFlags::MULTI_SELECT);
+                        for selected in [&list.value, &list.default_value] {
+                            check(&field.name, list.options.len(), multiple, selected)?;
+                        }
+                    }
+                    Node::Leaf(FieldKind::ComboBox(field)) => {
+                        let combo = &field.kind;
+                        for selected in [combo.value, combo.default_value] {
+                            check(&field.name, combo.options.len(), false, selected.as_slice())?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        if let Some(tree) = &self.field_tree {
+            visit(&tree.fields)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_for_serialization(
         &mut self,
         sc: &mut SerializeContext,
@@ -1309,8 +1373,17 @@ pub mod kind {
         ) {
             field.field_type(pdf_writer::types::FieldType::Choice);
 
-            if let Some(i) = self.value {
-                field.choice_indices([i as i32]);
+            // ISO 32000-2 Table 234 (errata). Some editors update only /V,
+            // leaving an obsolete /I after a change. Keep indices only when
+            // an export value can refer to different display names.
+            let mut exports = std::collections::HashMap::new();
+            if self.options.iter().any(|option| {
+                let label = option.display_name.as_ref().unwrap_or(&option.value);
+                exports
+                    .insert(&option.value, label)
+                    .is_some_and(|previous| previous != label)
+            }) {
+                field.choice_indices(self.value.map(|i| i as i32));
             }
 
             let value = self.value.map(|i| self.get_option_value(i));

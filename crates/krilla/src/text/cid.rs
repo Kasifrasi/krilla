@@ -254,7 +254,6 @@ pub(crate) fn serialize_form_font(
     let source = font.font_ref();
     let error = |message: &str| KrillaError::Font(font.clone(), message.to_owned());
     if source.ttc_index().is_some()
-        || source.glyf().is_err()
         || source.fvar().is_ok()
         || source.cff().is_ok()
         || source.cff2().is_ok()
@@ -263,6 +262,9 @@ pub(crate) fn serialize_form_font(
             "form fonts must be standalone, static TrueType fonts",
         ));
     }
+    let glyf = source
+        .glyf()
+        .map_err(|_| error("missing TrueType outlines"))?;
     let os2 = source
         .os2()
         .map_err(|_| error("missing OS/2 embedding permissions"))?;
@@ -308,8 +310,18 @@ pub(crate) fn serialize_form_font(
             slot.get_or_insert(ch);
         }
     }
-    if unicode.iter().all(Option::is_none) {
-        return Err(error("form font has no usable Unicode mappings"));
+    // A color font can have glyf and loca tables but store all its ink in
+    // SVG or COLR. PDF readers such as PDFBox then accept input and draw
+    // nothing. Check mapped glyphs only, excluding .notdef and color layers.
+    let has_outline = unicode.iter().enumerate().any(|(gid, ch)| {
+        ch.is_some()
+            && loca
+                .get(skrifa::GlyphId::new(gid as u32), &glyf)
+                .and_then(|entry| entry.into_glyph())
+                .is_some_and(|glyph| glyph.number_of_contours() != 0)
+    });
+    if !has_outline {
+        return Err(error("form font has no Unicode-mapped TrueType outlines"));
     }
     let mut cmap = UnicodeCmap::new(CMAP_NAME, SYSTEM_INFO);
     let mut widths = Vec::with_capacity(usize::from(count));

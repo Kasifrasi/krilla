@@ -295,14 +295,6 @@ impl TextWidgetStyle {
                 characters
             }
             Content::List(list) => {
-                if list
-                    .value
-                    .iter()
-                    .chain(&list.default_value)
-                    .any(|&i| i >= list.options.len())
-                {
-                    return Err(InvalidTextAppearance("invalid list option index"));
-                }
                 for &i in list.value.iter().take_while(|&&i| i < limit) {
                     let row = Rect::from_xywh(
                         inset,
@@ -559,21 +551,7 @@ pub(crate) fn prepare_widgets(
                     FieldKind::ComboBox(field),
                 ) => {
                     let combo = &field.kind;
-                    if combo
-                        .default_value
-                        .is_some_and(|i| i >= combo.options.len())
-                    {
-                        return Err(InvalidTextAppearance("invalid default combo option index"));
-                    }
-                    let text = match combo.value {
-                        Some(i) => label(
-                            combo
-                                .options
-                                .get(i)
-                                .ok_or(InvalidTextAppearance("invalid combo option index"))?,
-                        ),
-                        None => "",
-                    };
+                    let text = combo.value.map_or("", |i| label(&combo.options[i]));
                     w.set_normal_stream(style.draw(
                         Content::Text(text, false),
                         combo.variable_text.text_alignment,
