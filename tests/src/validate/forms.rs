@@ -436,3 +436,87 @@ fn document_scripts_keep_ua_when_relaxing_archival() {
         crate::write_snapshot_to_store("document_scripts_UA1", &pdf);
     }
 }
+
+// Both widgets have page-local index zero. Their structure parents and
+// diagnostic locations must stay independent even though the field is shared.
+fn repeated_widget_document(second_parent: TagKind, scripted: bool) -> Document {
+    use krilla::action::JavaScriptAction;
+    let mut doc = Document::new_with(SerializeSettings {
+        configuration: ConfigurationBuilder::new()
+            .with_archival_validator(Archival::A2_B)
+            .with_accessibility_validator(Accessibility::UA1)
+            .finish()
+            .unwrap(),
+        ..settings_1()
+    });
+    doc.set_metadata(metadata_2());
+    doc.set_outline(Outline::new());
+    let mut field = FormField::text("currency".into())
+        .with_alt_name(Some("Currency".into()))
+        .with_value(Some("EUR".into()));
+    let mut tags = TagTree::new();
+    for (index, parent) in [(1, Tag::Form.into()), (2, second_parent)] {
+        let mut page = doc.start_page();
+        let style = TextWidgetStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), 12.0);
+        let mut widget =
+            field.new_widget_auto(Rect::from_xywh(10.0, 10.0, 90.0, 24.0).unwrap(), style);
+        if index == 2 && scripted {
+            widget.set_action_focus(Some(JavaScriptAction::new("var focused = true;").unwrap()));
+        }
+        let annotation = Annotation::from(widget).with_location(Some(loc(index)));
+        let mut group = TagGroup::new(parent);
+        group.push(page.add_widget_annotation(&mut field, annotation));
+        tags.push(group);
+        page.finish();
+    }
+    doc.set_tag_tree(tags);
+    let mut fields = FieldTree::new();
+    fields.push(field);
+    doc.set_field_tree(fields);
+    doc
+}
+
+#[test]
+fn repeated_widgets_preserve_unaffected_profile() {
+    repeated_widget_document(Tag::Form.into(), false)
+        .finish()
+        .unwrap();
+    for (name, parent, scripted, expected) in [
+        (
+            "repeated_A2b",
+            TagKind::from(Tag::P),
+            false,
+            ValidationError::WidgetOutsideForm(Some(loc(2))),
+        ),
+        (
+            "repeated_UA1",
+            Tag::Form.into(),
+            true,
+            ValidationError::ContainsAdditionalActions(Some(loc(2))),
+        ),
+    ] {
+        let build = || repeated_widget_document(parent.clone(), scripted);
+        assert_eq!(validation_errors(build().finish()), vec![expected.clone()]);
+        let (pdf, report) = build().finish_relaxed().unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].0, expected);
+        let affected = &report[0].1;
+        assert_eq!(affected.archival(), scripted.then_some(Archival::A2_B));
+        assert_eq!(
+            affected.accessibility(),
+            (!scripted).then_some(Accessibility::UA1)
+        );
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.contains("pdfaid:part"), !scripted);
+        assert_eq!(text.contains("pdfuaid:part"), scripted);
+        assert_eq!(text.matches("/Subtype /Widget").count(), 2);
+        assert_eq!(text.matches("/T (currency)").count(), 1);
+        assert_eq!(
+            text.matches("/S /JavaScript").count(),
+            usize::from(scripted)
+        );
+        if crate::STORE.is_some() {
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+    }
+}

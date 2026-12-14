@@ -253,6 +253,9 @@ fn nested_calculations_and_widget_events() {
     doc.set_field_tree(fields);
     doc.set_calculation_order(vec!["second.sum".into(), "first.sum".into()]);
     let pdf = doc.finish().unwrap();
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("nested_actions", &pdf);
+    }
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/AA ").count(), 4);
     for marker in ["/Fo <<", "/D <<", "/S /ResetForm"] {

@@ -314,6 +314,9 @@ pub(crate) struct SerializeContext {
     pub(crate) pdf2_ns: Pdf2Namespaces,
     /// All global objects, such as PDF fonts, that are populated over time.
     pub(crate) global_objects: GlobalObjects,
+    // Actions can be written both on pages and later in merged widgets,
+    // after the form has been taken out of global_objects.
+    field_names: HashSet<String>,
     // Single widgets share the field's reference. Retain their drawing
     // and page information until the field dictionary is written.
     pub(crate) merged_widgets: HashMap<Ref, crate::annotation::MergedWidget>,
@@ -369,6 +372,7 @@ impl SerializeContext {
             global_objects: GlobalObjects::default(),
             cur_ref,
             page_tree_ref,
+            field_names: HashSet::new(),
             merged_widgets: HashMap::new(),
             page_infos: vec![],
             location: None,
@@ -529,6 +533,15 @@ impl SerializeContext {
             .is_some()
     }
 
+    pub(crate) fn validate_action_fields(&self, names: &[String]) -> KrillaResult<()> {
+        for name in names {
+            if !self.field_names.contains(name) {
+                return Err(crate::error::KrillaError::UnknownActionField(name.clone()));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validation_store(&mut self) -> &mut ValidationStore {
         &mut self.validation_store
     }
@@ -546,7 +559,8 @@ impl SerializeContext {
         self.serialize_destination_profiles(&mut chunk_container);
         self.serialize_page_label_tree(&mut chunk_container);
         self.serialize_outline(&mut chunk_container);
-        self.global_objects
+        self.field_names = self
+            .global_objects
             .forms
             .prepare_fields(self.serialize_settings.pdf_version())?;
         self.serialize_pages(&mut chunk_container)?;
