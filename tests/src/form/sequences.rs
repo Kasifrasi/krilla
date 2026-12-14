@@ -89,7 +89,71 @@ fn field_visibility_and_sequence_order() {
 }
 
 #[test]
+fn hide_targets_the_named_placement_on_a_later_page() {
+    for layout in LAYOUTS {
+        let mut settings = settings_1();
+        settings.enable_tagging = false;
+        let mut doc = Document::new_with(settings);
+        doc.set_widget_layout(layout);
+        let mut shared = FormField::checkbox("shared".into(), false);
+        let mut single = FormField::checkbox("single".into(), false);
+        let rect = wh_to_rect(20., 20.);
+        let hide = HideAction::widget(1, "copy".into(), true);
+        let show = HideAction::new("shared".into(), false).with_widget(1, "only".into());
+        let link = LinkAnnotation::new(rect, Target::Action(Action::from(hide).then(show)));
+        let mut page = doc.start_page();
+        page.add_annotation(link.into());
+        let copy = || Rect::from_xywh(25., 0., 20., 20.).unwrap();
+        let widget = shared
+            .new_widget_auto(copy())
+            .with_annotation_name("copy".into());
+        page.add_widget_annotation(&mut shared, widget.into());
+        page.finish();
+        let mut page = doc.start_page();
+        let widget = shared
+            .new_widget_auto(copy())
+            .with_annotation_name("copy".into());
+        page.add_widget_annotation(&mut shared, widget.into());
+        let widget = single
+            .new_widget_auto(rect)
+            .with_annotation_name("only".into());
+        page.add_widget_annotation(&mut single, widget.into());
+        page.finish();
+        let mut fields = FieldTree::new();
+        fields.push(shared);
+        fields.push(single);
+        doc.set_field_tree(fields);
+        let pdf = doc.finish().unwrap();
+        if crate::STORE.is_some() {
+            let name = match layout {
+                WidgetLayout::Separate => "hide_widget_separate",
+                WidgetLayout::MergeSingle => "hide_widget_merged",
+            };
+            crate::write_snapshot_to_store(name, &pdf);
+        }
+        let text = String::from_utf8_lossy(&pdf);
+        let second = text
+            .split("/Annots [")
+            .nth(2)
+            .unwrap()
+            .split_once(']')
+            .unwrap()
+            .0;
+        let (copy, only) = second.split_once(" 0 R ").unwrap();
+        assert!(text.contains(&format!("/T {copy} 0 R")));
+        assert!(text.contains(&format!("/T [(shared) {only}]")));
+    }
+}
+
+#[test]
 fn unknown_hide_targets_fail_inside_sequences() {
+    let hide = HideAction::new("form.value".into(), true).with_widget(0, "missing".into());
+    assert!(matches!(
+        example(settings_1(), WidgetLayout::Separate, press(hide.into())).finish(),
+        Err(KrillaError::InvalidWidget(
+            "unknown widget name on target page"
+        ))
+    ));
     for name in ["value", "form.missing", "form.Value", ""] {
         let hide = HideAction::new("form.value".into(), true).with_field(name.into());
         let action = Action::from(script("void 0; /*first*/")).then(hide);

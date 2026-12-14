@@ -167,7 +167,7 @@ always required. 🟢
   and `GoTo3DView` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
-- ResetForm and Hide trigger ContainsMutatingAction, including in /Next chains. 🟢
+- ResetForm, Hide and ImportData trigger ContainsMutatingAction, including in /Next chains. 🟢
 
 6.5.2:
 - Widget and field /AA trigger ContainsAdditionalActions. Widget /A triggers ContainsWidgetActivation. 🟢
@@ -219,7 +219,7 @@ krilla does not support optional content. 🔵
 
 # 6.11 Document requirements
 
-krilla never writes the `Requirements` key in the document dictionary. 🔵
+Explicit reader requirements trigger `ContainsDocumentRequirements`. 🟢
 
 ## Level U
 

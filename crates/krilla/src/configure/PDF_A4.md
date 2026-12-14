@@ -149,7 +149,7 @@ See `README.md` for the meaning of each color.
 
 ### 6.6.3 Trigger events
 - Field and widget /AA use the supported input, selection, calculation, presentation, mouse, focus and widget page events (/PO, /PC, /PV and /PI). 🟢
-- Widget /A, catalog /AA and page /AA trigger ContainsWidgetActivation, ContainsDocumentActions and ContainsPageActions respectively. ResetForm and Hide remain prohibited under 6.6.1, including in /Next chains. 🟢
+- Widget /A, catalog /AA and page /AA trigger ContainsWidgetActivation, ContainsDocumentActions and ContainsPageActions respectively. ResetForm, Hide and ImportData remain prohibited under 6.6.1, including in /Next chains. 🟢
 
 ### 6.6.4 Handling of GoToR, GoToE, URI and SubmitForm actions
 - This section only contains provisions for readers. 🟢
@@ -191,7 +191,7 @@ See `README.md` for the meaning of each color.
 - krilla does not use the `AlternatePresentations` entry. 🟢
 
 ## 6.12 Document requirements
-- krilla does not use the `Requirements` key. 🟢
+- Explicit reader requirements trigger `ContainsDocumentRequirements`. 🟢
 
 ## 6.13 Print scaling
 - This section only contains provisions for processors. 🟢

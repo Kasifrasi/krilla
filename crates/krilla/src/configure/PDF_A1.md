@@ -148,7 +148,7 @@ when a PostScript function is used. 🟢
 - krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData` and `Hide` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
-- ResetForm and Hide trigger ContainsMutatingAction, including in /Next chains. 🟢
+- ResetForm, Hide and ImportData trigger ContainsMutatingAction, including in /Next chains. 🟢
 
 6.6.2:
 - Widget and field /AA trigger ContainsAdditionalActions. Widget /A triggers ContainsWidgetActivation. 🟢

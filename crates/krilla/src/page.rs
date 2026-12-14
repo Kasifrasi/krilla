@@ -8,7 +8,7 @@ use pdf_writer::types::TabOrder;
 use pdf_writer::writers::NumberTree;
 use pdf_writer::{Chunk, Finish, Ref, TextStr};
 
-use crate::action::JavaScriptAction;
+use crate::action::{Action, JavaScriptAction};
 use crate::annotation::AnnotationType;
 use crate::chunk_container::ChunkContainer;
 use crate::configure::validate::VersionedFeature;
@@ -26,6 +26,15 @@ use crate::surface::Surface;
 use crate::tagging::AnnotationIdentifier;
 use crate::util::Deferred;
 
+/// A page event in the page's additional-actions dictionary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageEvent {
+    /// The page is opened, after the document opening action.
+    Open,
+    /// The page is closed, before the next page is opened.
+    Close,
+}
+
 #[derive(Clone, Debug)]
 /// The settings of a page.
 pub struct PageSettings {
@@ -41,8 +50,8 @@ pub struct PageSettings {
     trim_box: Option<Rect>,
     /// The actual content boundaries
     art_box: Option<Rect>,
-    open_action: Option<JavaScriptAction>,
-    close_action: Option<JavaScriptAction>,
+    open_action: Option<Action>,
+    close_action: Option<Action>,
 }
 
 impl PageSettings {
@@ -219,12 +228,21 @@ impl<'a> Page<'a> {
         page_root_transform(self.page_settings.surface_height())
     }
 
+    /// Set or clear a page action, including a sequence built with [`Action::then`].
+    /// Page actions are prohibited in all supported PDF/A profiles.
+    pub fn set_event_action(&mut self, event: PageEvent, action: Option<Action>) {
+        match event {
+            PageEvent::Open => self.page_settings.open_action = action,
+            PageEvent::Close => self.page_settings.close_action = action,
+        }
+    }
+
     /// Set or clear the script for opening this page (`/AA/O`).
     ///
     /// A supporting reader runs this after the document opening action.
     /// No supported PDF/A profile permits page-open actions.
     pub fn set_open_action(&mut self, action: Option<JavaScriptAction>) {
-        self.page_settings.open_action = action;
+        self.set_event_action(PageEvent::Open, action.map(Action::from));
     }
 
     /// Set or clear the script for leaving this page (`/AA/C`).
@@ -232,7 +250,7 @@ impl<'a> Page<'a> {
     /// A supporting reader runs this before opening the next page.
     /// No supported PDF/A profile permits page-close actions.
     pub fn set_close_action(&mut self, action: Option<JavaScriptAction>) {
-        self.page_settings.close_action = action;
+        self.set_event_action(PageEvent::Close, action.map(Action::from));
     }
 
     /// Add an annotation to the page.
@@ -592,10 +610,10 @@ impl InternalPage {
             let mut aa = page.additional_actions();
             let scripts = &mut chunk_container.streams.scripts;
             if let Some(action) = &self.page_settings.open_action {
-                action.serialize(sc, scripts, aa.page_open())?;
+                action.serialize(sc, scripts, aa.page_open(), sc.location)?;
             }
             if let Some(action) = &self.page_settings.close_action {
-                action.serialize(sc, scripts, aa.page_close())?;
+                action.serialize(sc, scripts, aa.page_close(), sc.location)?;
             }
         }
 

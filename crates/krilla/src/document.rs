@@ -47,6 +47,16 @@ pub enum DocumentEvent {
     AfterPrint,
 }
 
+/// Reader capabilities that can be declared with [`Document::set_requirement`].
+/// See ISO 32000, section 12.10.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum DocumentRequirement {
+    /// The document relies on JavaScript execution (PDF 1.7+).
+    EnableJavaScripts,
+    /// The document relies on interactive form support (PDF 2.0).
+    AcroFormInteract,
+}
+
 /// A PDF document.
 pub struct Document {
     pub(crate) serializer_context: SerializeContext,
@@ -172,6 +182,18 @@ impl Document {
             .global_objects
             .forms
             .strict_appearances = strict;
+    }
+
+    /// Declare or remove a reader capability in the catalog's `/Requirements`.
+    ///
+    /// Declarations are opt-in. They neither enable scripting nor change
+    /// form behavior. No supported PDF/A profile permits these declarations.
+    pub fn set_requirement(&mut self, requirement: DocumentRequirement, required: bool) {
+        if required {
+            self.chunk_container.requirements.insert(requirement);
+        } else {
+            self.chunk_container.requirements.remove(&requirement);
+        }
     }
 
     /// Set the interactive form's field tree of the document.
