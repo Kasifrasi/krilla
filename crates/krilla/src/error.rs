@@ -23,6 +23,8 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 /// An error in krilla.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum KrillaError {
+    /// A choice field has an invalid selection or default selection.
+    InvalidChoice(String),
     /// An automatic text widget could not be drawn.
     #[cfg(feature = "simple-text")]
     InvalidTextAppearance(&'static str),
@@ -71,6 +73,9 @@ pub enum KrillaError {
 impl Display for KrillaError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            KrillaError::InvalidChoice(reason) => {
+                write!(f, "invalid form choice: {reason}")
+            }
             #[cfg(feature = "simple-text")]
             KrillaError::InvalidTextAppearance(reason) => {
                 write!(f, "invalid text appearance: {reason}")

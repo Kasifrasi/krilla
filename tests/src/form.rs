@@ -796,8 +796,91 @@ fn invalid_automatic_choice() {
     doc.set_field_tree(fields);
     assert!(matches!(
         doc.finish(),
-        Err(krilla::error::KrillaError::InvalidTextAppearance(_))
+        Err(krilla::error::KrillaError::InvalidChoice(_))
     ));
+}
+
+#[test]
+fn invalid_nested_choices_without_widgets() {
+    use krilla::error::KrillaError;
+    let options = || {
+        vec![
+            ChoiceOption::new("one".into(), None),
+            ChoiceOption::new("two".into(), None),
+        ]
+    };
+    for default in [true, false] {
+        for (multiple, indices) in [(false, vec![0, 1]), (true, vec![1, 0, 1]), (true, vec![2])] {
+            let mut field = FormField::listbox("items".into()).with_multiple_options(multiple);
+            if default {
+                field.set_default_value(indices);
+            } else {
+                field.set_value(indices);
+            }
+            field.set_options(options());
+            let mut doc = Document::new();
+            doc.start_page().finish();
+            let mut group = FieldGroup::new("group".into());
+            group.push(field);
+            let mut tree = FieldTree::new();
+            tree.push(group);
+            doc.set_field_tree(tree);
+            assert!(matches!(doc.finish(), Err(KrillaError::InvalidChoice(_))));
+        }
+    }
+}
+
+#[test]
+fn invalid_manual_combo_after_option_change() {
+    use krilla::error::KrillaError;
+    for default in [true, false] {
+        let mut doc = Document::new();
+        let mut page = doc.start_page();
+        let mut field = FormField::combobox("currency".into())
+            .with_options(vec![ChoiceOption::new("EUR".into(), None)]);
+        if default {
+            field.set_default_value(Some(0));
+        } else {
+            field.set_value(Some(0));
+        }
+        let stream = square_stream(page.surface().stream_builder(), red_fill(1.0));
+        let widget = field.new_widget(wh_to_rect(100.0, 24.0), stream);
+        page.add_widget_annotation(&mut field, widget.into());
+        page.finish();
+        field.set_options(vec![]);
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        assert!(matches!(doc.finish(), Err(KrillaError::InvalidChoice(_))));
+    }
+}
+
+#[test]
+fn combo_indices_disambiguate_repeated_export_values() {
+    for (second, label, ambiguous) in [
+        ("USD", None, false),
+        ("EUR", None, false),
+        ("EUR", Some("EUR"), false),
+        ("EUR", Some("Euro"), true),
+    ] {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.start_page().finish();
+        let mut tree = FieldTree::new();
+        tree.push(
+            FormField::combobox("currency".into())
+                .with_options(vec![
+                    ChoiceOption::new("EUR".into(), None),
+                    ChoiceOption::new(second.into(), label.map(String::from)),
+                    ChoiceOption::new("GBP".into(), None),
+                ])
+                .with_value(Some(2)),
+        );
+        doc.set_field_tree(tree);
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/V (GBP)"));
+        assert_eq!(text.contains("/I [2]"), ambiguous);
+    }
 }
 
 #[snapshot(document)]
