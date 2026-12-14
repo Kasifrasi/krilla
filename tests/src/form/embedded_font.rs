@@ -130,7 +130,7 @@ fn unsupported_editing_fonts() {
 
 // Patch a private copy only. Neither the source asset nor the permissions
 // in the font data passed to Krilla are changed during export.
-fn with_permissions(data: &[u8], version: u16, flags: u16) -> Font {
+pub(super) fn with_permissions(data: &[u8], version: u16, flags: u16) -> Font {
     use skrifa::{raw::TableProvider, FontRef, Tag};
 
     let source = FontRef::from_index(data, 0).unwrap();

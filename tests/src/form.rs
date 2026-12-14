@@ -2,6 +2,7 @@ mod actions;
 mod activation;
 mod choice_actions;
 mod embedded_font;
+mod fallback;
 mod fields;
 mod lifecycle;
 mod preflight;

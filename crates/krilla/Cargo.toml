@@ -20,7 +20,7 @@ default = ["raster-images", "simple-text"]
 # Allow for multi-threaded PDF creation.
 "rayon" = ["dep:rayon"]
 # Allow for rendering simple text without having to shape it yourself.
-"simple-text" = ["dep:harfrust", "dep:unicode-linebreak"]
+"simple-text" = ["dep:harfrust", "dep:unicode-bidi", "dep:unicode-linebreak", "dep:unicode-script"]
 # Allow for adding raster images to your document.
 "raster-images" = ["dep:png", "dep:zune-jpeg", "dep:gif", "dep:image-webp", "dep:imagesize", "dep:crc32fast"]
 # Allow embedding pages from other PDF documents.
@@ -51,7 +51,9 @@ subsetter = { workspace = true }
 skrifa = { workspace = true }
 smallvec = { workspace = true }
 tiny-skia-path = { workspace = true }
+unicode-bidi = { workspace = true, optional = true }
 unicode-linebreak = { workspace = true, optional = true }
+unicode-script = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true }
 xmlwriter = { workspace = true }
 xmp-writer = { workspace = true }

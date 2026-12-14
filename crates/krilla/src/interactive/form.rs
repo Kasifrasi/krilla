@@ -49,6 +49,8 @@ pub enum WidgetLayout {
 }
 
 pub(crate) struct AcroForm {
+    #[cfg(feature = "simple-text")]
+    pub(crate) fallback_fonts: Vec<crate::text::Font>,
     pub(crate) strict_appearances: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
@@ -254,6 +256,8 @@ impl AcroForm {
 impl Default for AcroForm {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "simple-text")]
+            fallback_fonts: Vec::new(),
             strict_appearances: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
@@ -1980,6 +1984,16 @@ pub mod variable_text {
         pub(super) text_alignment: TextAlignment,
     }
 
+    pub(super) fn needs_glyph(ch: char) -> bool {
+        // Line breaks, joining controls, bidi controls and variation
+        // selectors do not need standalone glyphs.
+        !(ch.is_control()
+            || matches!(ch,
+                        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
+                        | '\u{feff}' | '\u{e0100}'..='\u{e01ef}'))
+    }
+
     impl VariableText {
         // Check the final editing style before any automatic widget can
         // inherit it, even for fields with no widgets or custom artwork.
@@ -2003,14 +2017,7 @@ pub mod variable_text {
                 use skrifa::MetadataProvider;
                 let map = font.font_ref().charmap();
                 for ch in texts.flat_map(str::chars) {
-                    // Line breaks, joining controls, bidi controls and variation
-                    // selectors do not need standalone glyphs.
-                    if ch.is_control()
-                        || matches!(ch,
-                        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                        | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}'
-                        | '\u{feff}' | '\u{e0100}'..='\u{e01ef}')
-                    {
+                    if !needs_glyph(ch) {
                         continue;
                     }
                     if map.map(ch).is_none_or(|gid| gid.to_u32() == 0) {
