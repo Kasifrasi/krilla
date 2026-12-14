@@ -1,20 +1,98 @@
 //! PDF actions, allowing you to add interactivity to the document.
 //!
-//! PDF has the concept of "actions", which encompass things like navigating to a URL,
-//! opening some file on the system, and so on. The PDF reference defines a whole bunch
-//! of actions, but krilla does not expose nearly all of them, and never will. As of right now,
-//! the only available action is the link action, which allows you to specify a link that
-//! should be opened, when activating the action.
+//! Form scripts are stored as supplied. Krilla never executes JavaScript.
 
+use crate::stream::FilterStreamBuilder;
 use pdf_writer::types::{ActionType, FormActionFlags};
-use pdf_writer::{Finish, Name, Str, TextStr};
+use pdf_writer::{Chunk, Finish, Name, Ref, Str, TextStr};
 
 use crate::configure::ValidationError;
-use crate::error::KrillaResult;
+use crate::error::{KrillaError, KrillaResult};
 use crate::interactive::destination::Destination;
 use crate::serialize::SerializeContext;
 use crate::surface::Location;
 use crate::util::NameExt;
+
+/// A JavaScript action for a document, field or widget event.
+///
+/// Only embed trusted source code. Keep user input in field values.
+/// Readers may disable scripting, so supply initial values and appearances.
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+pub struct JavaScriptAction(Script);
+
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+enum Script {
+    Inline(String),
+    Stream(Vec<u8>),
+}
+
+pub(crate) enum ScriptPayload<'a> {
+    Inline(&'a str),
+    Stream(Ref),
+}
+
+impl JavaScriptAction {
+    /// Create a script. Up to 32,767 encoded bytes are written inline.
+    /// Longer scripts use a compressed UTF-16BE stream with a byte order mark.
+    pub fn new(source: impl Into<String>) -> KrillaResult<Self> {
+        let source = source.into();
+        // Match pdf_writer::TextStr for inline scripts.
+        let ascii = source.bytes().all(|b| matches!(b, 32..=126));
+        let length = 2usize.saturating_add(2 * source.encode_utf16().count());
+        if (ascii && source.len() <= 32767) || length <= 32767 {
+            return Ok(Self(Script::Inline(source)));
+        }
+        if length > i32::MAX as usize {
+            return Err(KrillaError::ScriptTooLong(length));
+        }
+        let mut bytes = Vec::with_capacity(length);
+        bytes.extend(
+            std::iter::once(0xfeff)
+                .chain(source.encode_utf16())
+                .flat_map(u16::to_be_bytes),
+        );
+        Ok(Self(Script::Stream(bytes)))
+    }
+
+    // Catalog objects are numbered directly. Field and widget chunks use
+    // temporary references that will be renumbered during assembly.
+    pub(crate) fn prepare(
+        &self,
+        settings: &crate::SerializeSettings,
+        chunk: &mut Chunk,
+        allocate: impl FnOnce() -> Ref,
+    ) -> ScriptPayload<'_> {
+        match &self.0 {
+            Script::Inline(text) => ScriptPayload::Inline(text),
+            Script::Stream(bytes) => {
+                let id = allocate();
+                let data = FilterStreamBuilder::new_from_binary_data(bytes).finish(settings);
+                data.write_filters(chunk.stream(id, data.encoded_data()));
+                ScriptPayload::Stream(id)
+            }
+        }
+    }
+
+    pub(crate) fn serialize(
+        &self,
+        sc: &mut SerializeContext,
+        chunk: &mut Chunk,
+        action: pdf_writer::writers::Action,
+    ) {
+        self.prepare(&sc.serialize_settings(), chunk, || sc.new_ref())
+            .serialize(action);
+    }
+}
+
+impl ScriptPayload<'_> {
+    pub(crate) fn serialize(self, mut action: pdf_writer::writers::Action) {
+        action.action_type(ActionType::JavaScript);
+        match self {
+            Self::Inline(text) => action.js_string(TextStr(text)),
+            Self::Stream(id) => action.js_stream(id),
+        };
+    }
+}
 
 /// A type of action.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]

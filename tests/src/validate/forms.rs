@@ -288,3 +288,135 @@ fn combined_fonts() {
         crate::write_snapshot_to_store("combined_UA1", &pdf);
     }
 }
+
+// ISO 19005-1 §6.6 and ISO 19005-2/3 §6.5 prohibit these additional actions.
+#[test]
+fn script_owners_in_archival_profiles() {
+    use krilla::action::JavaScriptAction;
+    use Archival::*;
+    let js = || JavaScriptAction::new("event.rc = true;").unwrap();
+    for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U] {
+        for (on_field, on_widget) in [(true, false), (false, true), (true, true)] {
+            let build = || {
+                let mut doc = Document::new_with(archival_settings(profile));
+                doc.set_metadata(metadata_2());
+                let mut field = FormField::text("value".into())
+                    .with_location(Some(loc(1)))
+                    .with_alt_name(Some("Value".into()))
+                    .with_action_keystroke(on_field.then(js))
+                    .with_action_validate(on_field.then(js));
+                let mut page = doc.start_page();
+                let style = TextWidgetStyle::new(Font::new(NOTO_SANS.clone(), 0).unwrap(), 12.0);
+                let widget = field
+                    .new_widget_auto(Rect::from_xywh(10.0, 10.0, 90.0, 24.0).unwrap(), style)
+                    .with_action_focus(on_widget.then(js));
+                let id = page.add_widget_annotation(
+                    &mut field,
+                    Annotation::from(widget).with_location(Some(loc(2))),
+                );
+                page.finish();
+                let mut tags = TagTree::new();
+                let mut group = TagGroup::new(Tag::Form);
+                group.push(id);
+                tags.push(group);
+                doc.set_tag_tree(tags);
+                let mut tree = FieldTree::new();
+                tree.push(field);
+                doc.set_field_tree(tree);
+                doc
+            };
+            let errors = validation_errors(build().finish());
+            let count = usize::from(on_field) + usize::from(on_widget);
+            assert_eq!(errors.len(), count, "{profile:?} {errors:?}");
+            let (pdf, report) = build().finish_relaxed().unwrap();
+            assert_eq!(report.len(), count);
+            for (index, enabled) in [(1, on_field), (2, on_widget)] {
+                let error = ValidationError::ContainsAdditionalActions(Some(loc(index)));
+                assert_eq!(errors.contains(&error), enabled);
+                assert_eq!(
+                    report
+                        .iter()
+                        .any(|(e, config)| e == &error && config.archival() == Some(profile)),
+                    enabled
+                );
+            }
+            let text = String::from_utf8_lossy(&pdf);
+            assert!(!text.contains("pdfaid:part"));
+            assert_eq!(text.matches("/AA ").count(), count);
+            assert_eq!(
+                text.matches("/S /JavaScript").count(),
+                count + usize::from(on_field)
+            );
+        }
+    }
+}
+
+// ISO 19005-1 §6.6 and ISO 19005-2/3 §6.5 prohibit JavaScript even
+// without annotations, fields or additional-action dictionaries.
+#[test]
+fn document_javascript_profiles() {
+    use krilla::action::JavaScriptAction;
+    use Archival::*;
+    for profile in [A1_A, A1_B, A2_A, A2_B, A2_U, A3_A, A3_B, A3_U] {
+        for (named, open) in [(true, false), (false, true), (true, true)] {
+            let build = || {
+                let mut doc = text_document(archival_settings(profile), Tag::Form.into(), 1, false);
+                if named {
+                    doc.register_document_javascript(
+                        "helpers",
+                        JavaScriptAction::new("function one() { return 1; }").unwrap(),
+                    )
+                    .unwrap();
+                }
+                if open {
+                    doc.set_open_action(Some(
+                        JavaScriptAction::new("this.calculateNow();").unwrap(),
+                    ));
+                }
+                doc
+            };
+            assert_eq!(
+                validation_errors(build().finish()),
+                vec![ValidationError::ContainsDocumentJavaScript]
+            );
+            let (pdf, report) = build().finish_relaxed().unwrap();
+            assert_eq!(report.len(), 1);
+            assert_eq!(report[0].0, ValidationError::ContainsDocumentJavaScript);
+            assert_eq!(report[0].1.archival(), Some(profile));
+            let text = String::from_utf8_lossy(&pdf);
+            assert!(!text.contains("pdfaid:part"));
+            assert!(text.contains("/S /JavaScript"));
+        }
+    }
+}
+
+#[test]
+fn document_scripts_keep_ua_when_relaxing_archival() {
+    use krilla::action::JavaScriptAction;
+    let settings = SerializeSettings {
+        configuration: ConfigurationBuilder::new()
+            .with_archival_validator(Archival::A3_B)
+            .with_accessibility_validator(Accessibility::UA1)
+            .finish()
+            .unwrap(),
+        ..settings_1()
+    };
+    let mut doc = text_document(settings, Tag::Form.into(), 1, false);
+    doc.register_document_javascript(
+        "helpers",
+        JavaScriptAction::new("function one() { return 1; }").unwrap(),
+    )
+    .unwrap();
+    doc.set_open_action(Some(JavaScriptAction::new("this.calculateNow();").unwrap()));
+    let (pdf, report) = doc.finish_relaxed().unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].0, ValidationError::ContainsDocumentJavaScript);
+    assert_eq!(report[0].1.archival(), Some(Archival::A3_B));
+    assert_eq!(report[0].1.accessibility(), None);
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("pdfaid:part"));
+    assert!(text.contains("pdfuaid:part"));
+    if crate::STORE.is_some() {
+        crate::write_snapshot_to_store("document_scripts_UA1", &pdf);
+    }
+}

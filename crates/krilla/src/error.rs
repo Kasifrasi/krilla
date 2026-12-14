@@ -23,10 +23,14 @@ pub type KrillaResult<T> = Result<T, KrillaError>;
 /// An error in krilla.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum KrillaError {
+    /// A JavaScript stream exceeds the supported byte length.
+    ScriptTooLong(usize),
     /// Invalid widget presentation settings.
     InvalidWidget(&'static str),
     /// A choice field has an invalid selection or default selection.
     InvalidChoice(String),
+    /// The calculation order is invalid or incomplete.
+    InvalidCalculationOrder(String),
     /// An automatic text widget could not be drawn.
     #[cfg(feature = "simple-text")]
     InvalidTextAppearance(&'static str),
@@ -75,9 +79,18 @@ pub enum KrillaError {
 impl Display for KrillaError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            KrillaError::ScriptTooLong(len) => {
+                write!(
+                    f,
+                    "script stream exceeds the supported length ({len} bytes)"
+                )
+            }
             KrillaError::InvalidWidget(reason) => write!(f, "invalid widget: {reason}"),
             KrillaError::InvalidChoice(reason) => {
                 write!(f, "invalid form choice: {reason}")
+            }
+            KrillaError::InvalidCalculationOrder(reason) => {
+                write!(f, "invalid form calculation order: {reason}")
             }
             #[cfg(feature = "simple-text")]
             KrillaError::InvalidTextAppearance(reason) => {

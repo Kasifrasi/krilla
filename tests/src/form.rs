@@ -1,3 +1,4 @@
+mod actions;
 mod embedded_font;
 mod styles;
 

@@ -14,6 +14,7 @@
 //!
 //! [`Page`]: Page
 
+use crate::action::JavaScriptAction;
 use crate::chunk_container::ChunkContainer;
 use crate::configure::ValidationReport;
 use crate::destination::NamedDestination;
@@ -118,6 +119,15 @@ impl Document {
         self.serializer_context.set_field_tree(root);
     }
 
+    /// Set the calculation order using case-sensitive, fully qualified field names.
+    ///
+    /// Include each field with a calculation action exactly once, e.g.
+    /// `vec!["costs.subtotal".into(), "total".into()]`. The order is checked
+    /// at export. Krilla does not infer dependencies or evaluate scripts.
+    pub fn set_calculation_order(&mut self, names: Vec<String>) {
+        self.serializer_context.set_calculation_order(names);
+    }
+
     /// Set the tag tree of the document.
     pub fn set_tag_tree(&mut self, tag_tree: TagTree) {
         self.serializer_context.set_tag_tree(tag_tree);
@@ -130,6 +140,59 @@ impl Document {
     pub fn embed_file(&mut self, file: EmbeddedFile) -> Option<()> {
         self.serializer_context
             .embed_file(&mut self.chunk_container, file)
+    }
+
+    /// Register trusted document-level JavaScript, for example shared form functions.
+    ///
+    /// Readers that support scripting can initialize these scripts when opening
+    /// the document. Names are sorted by encoded bytes. Use numbered ASCII
+    /// prefixes for dependencies. Provide initial appearances independently.
+    ///
+    /// Returns `None` for empty, oversized or duplicate names without replacing
+    /// an existing script. PDF/A-1 through PDF/A-3 prohibit JavaScript.
+    #[must_use]
+    pub fn register_document_javascript(
+        &mut self,
+        name: &str,
+        action: JavaScriptAction,
+    ) -> Option<()> {
+        use std::collections::btree_map::Entry;
+        if name.is_empty() {
+            return None;
+        }
+        // Bound the allocation even for very long names. Each UTF-16 code
+        // unit accounts for at most three UTF-8 bytes.
+        if name.len() > 3 * 16382 {
+            return None;
+        }
+        // PDF text strings outside printable ASCII need a UTF-16BE BOM.
+        let key = if name.bytes().all(|b| matches!(b, 32..=126)) {
+            name.as_bytes().to_vec()
+        } else {
+            std::iter::once(0xfeff)
+                .chain(name.encode_utf16())
+                .flat_map(u16::to_be_bytes)
+                .collect()
+        };
+        if key.len() > 32767 {
+            return None;
+        }
+        match self.chunk_container.document_scripts.entry(key) {
+            Entry::Vacant(slot) => {
+                slot.insert(action);
+                Some(())
+            }
+            Entry::Occupied(_) => None,
+        }
+    }
+
+    /// Set or clear the JavaScript opening action on the document catalog.
+    ///
+    /// Readers may require user consent or disable scripting. Do not rely on
+    /// this action to establish initial field values. PDF/A-1 through PDF/A-3
+    /// prohibit JavaScript.
+    pub fn set_open_action(&mut self, action: Option<JavaScriptAction>) {
+        self.chunk_container.open_action = action;
     }
 
     /// Manually register a global named destination.

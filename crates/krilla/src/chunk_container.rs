@@ -1,8 +1,9 @@
 use pdf_writer::{Chunk, Finish, Name, Pdf, Ref, Str, TextStr};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 use xmp_writer::{RenditionClass, Settings, XmpWriter};
 
+use crate::action::JavaScriptAction;
 use crate::configure::{PdfVersion, ValidationError};
 use crate::error::{KrillaError, KrillaResult};
 use crate::interchange::metadata::Metadata;
@@ -15,6 +16,8 @@ type DChunk = Deferred<Chunk>;
 /// Collects all chunks that we create while building
 /// the PDF and then writes them out in an orderly manner.
 pub(crate) struct ChunkContainer {
+    pub(crate) document_scripts: BTreeMap<Vec<u8>, JavaScriptAction>,
+    pub(crate) open_action: Option<JavaScriptAction>,
     pub(crate) streams: StreamChunks,
     pub(crate) mixed: MixedChunks,
     pub(crate) metadata: Option<Metadata>,
@@ -23,6 +26,7 @@ pub(crate) struct ChunkContainer {
 }
 
 pub(crate) struct StreamChunks {
+    pub(crate) scripts: Chunk,
     pub(crate) fonts: Vec<Chunk>,
     pub(crate) shading_functions: Vec<Chunk>,
     pub(crate) patterns: Vec<Chunk>,
@@ -63,7 +67,10 @@ pub(crate) struct NonStreamChunks {
 impl ChunkContainer {
     pub(crate) fn new(sc: &SerializeContext) -> Self {
         Self {
+            document_scripts: BTreeMap::new(),
+            open_action: None,
             streams: StreamChunks {
+                scripts: sc.new_chunk(),
                 fonts: vec![],
                 shading_functions: vec![],
                 patterns: vec![],
@@ -162,7 +169,31 @@ impl ChunkContainer {
             );
         }
 
-        let instance_id = stable_hash_base64(pdf.as_bytes());
+        // Include script bodies in the instance ID. Allocate in name-tree
+        // order so registration order does not change the PDF.
+        if !self.document_scripts.is_empty() || self.open_action.is_some() {
+            sc.register_validation_error(ValidationError::ContainsDocumentJavaScript);
+        }
+        let mut write_action = |action: &JavaScriptAction| {
+            let id = remapped_ref.bump();
+            let script = action.prepare(&sc.serialize_settings(), &mut pdf, || remapped_ref.bump());
+            script.serialize(pdf.indirect(id).start());
+            id
+        };
+        let scripts = self
+            .document_scripts
+            .iter()
+            .map(|(key, action)| (key, write_action(action)))
+            .collect::<Vec<_>>();
+        let open_action = self.open_action.as_ref().map(write_action);
+
+        // The catalog comes later. Include its script bindings here so that
+        // renaming a script or moving it to /OpenAction changes the ID too.
+        let instance_id = if scripts.is_empty() && open_action.is_none() {
+            stable_hash_base64(pdf.as_bytes())
+        } else {
+            stable_hash_base64(&(pdf.as_bytes(), &scripts, open_action))
+        };
 
         let document_id = if let Some(metadata) = &self.metadata {
             if let Some(document_id) = &metadata.document_id {
@@ -210,6 +241,9 @@ impl ChunkContainer {
             .as_ref()
             .expect("page tree should exist");
         catalog.pages(remapper[&page_tree.0]);
+        if let Some(action) = open_action {
+            catalog.pair(Name(b"OpenAction"), action);
+        }
 
         if let Some(meta_ref) = meta_ref {
             catalog.metadata(meta_ref);
@@ -284,7 +318,7 @@ impl ChunkContainer {
         let write_embedded_files = self.non_stream.embedded_files.len() != 0
             || validators.requires_embedded_files_when_empty();
 
-        if !named_destinations.is_empty() || write_embedded_files {
+        if !named_destinations.is_empty() || write_embedded_files || !scripts.is_empty() {
             // Cannot use pdf-writer API here because it requires Ref's, while
             // we write our destinations directly into the array.
             let mut names = catalog.names();
@@ -312,6 +346,14 @@ impl ChunkContainer {
 
                 dest_name_entries.finish();
                 dest_name_tree.finish();
+            }
+
+            if !scripts.is_empty() {
+                let mut tree = names.javascript();
+                let mut entries = tree.names();
+                for (key, id) in scripts {
+                    entries.insert(Str(key), id);
+                }
             }
 
             if write_embedded_files {
@@ -425,6 +467,7 @@ impl Visit for StreamChunks {
         self.embedded_files.visit(sc, f)?;
         self.icc_profiles.visit(sc, f)?;
         self.x_objects.visit(sc, f)?;
+        self.scripts.visit(sc, f)?;
         self.images.visit(sc, f)?;
 
         Ok(())
