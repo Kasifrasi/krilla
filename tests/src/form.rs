@@ -4,6 +4,7 @@ mod choice_actions;
 mod embedded_font;
 mod fallback;
 mod fields;
+mod inheritance;
 mod lifecycle;
 mod preflight;
 mod radio_states;

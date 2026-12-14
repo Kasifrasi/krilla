@@ -33,6 +33,8 @@ pub enum KrillaError {
     InvalidFieldName(String),
     /// A non-terminal field has no children and therefore no field type.
     EmptyFieldGroup(String),
+    /// A field group default targets an unknown group or an incompatible field.
+    InvalidFieldDefaults(String),
     /// A form action refers to an unknown field or group.
     UnknownActionField(String),
     /// The calculation order is invalid or incomplete.
@@ -102,6 +104,12 @@ impl Display for KrillaError {
             KrillaError::InvalidWidget(reason) => write!(f, "invalid widget: {reason}"),
             KrillaError::InvalidChoice(reason) => {
                 write!(f, "invalid form choice: {reason}")
+            }
+            KrillaError::InvalidFieldDefaults(path) => {
+                write!(
+                    f,
+                    "unknown group or incompatible field defaults at {path:?}"
+                )
             }
             KrillaError::EmptyFieldGroup(path) => write!(f, "empty field group {path:?}"),
             KrillaError::InvalidFieldName(path) => {

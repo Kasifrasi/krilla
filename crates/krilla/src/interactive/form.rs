@@ -8,6 +8,8 @@
 #[cfg(feature = "simple-text")]
 pub mod appearance;
 mod choices;
+mod defaults;
+pub use defaults::{FieldGroupDefaults, GroupFieldType};
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -49,6 +51,9 @@ pub enum WidgetLayout {
 }
 
 pub(crate) struct AcroForm {
+    groups: BTreeMap<String, FieldGroupDefaults>,
+    default_appearance: Option<VariableAppearance>,
+    default_alignment: Option<TextAlignment>,
     #[cfg(feature = "simple-text")]
     pub(crate) fallback_fonts: Vec<crate::text::Font>,
     pub(crate) strict_appearances: bool,
@@ -217,7 +222,7 @@ impl AcroForm {
     }
 
     pub(crate) fn serialize(
-        self,
+        mut self,
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
@@ -230,7 +235,7 @@ impl AcroForm {
             let fields = field_tree
                 .fields
                 .iter()
-                .map(|node| node.serialize_node(sc, chunk_container, None))
+                .map(|node| node.serialize_node(sc, chunk_container, None, &self.groups, ""))
                 .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
@@ -238,6 +243,14 @@ impl AcroForm {
 
         if !order.is_empty() {
             form.calculation_order(order);
+        }
+
+        if let Some(appearance) = &self.default_appearance {
+            let buf = appearance.serialize(sc, chunk_container, &mut self.rd_builder);
+            form.default_appearance(pdf_writer::Str(&buf));
+        }
+        if let Some(alignment) = self.default_alignment {
+            form.quadding(alignment.into());
         }
 
         self.rd_builder.finish().to_pdf_resources(
@@ -256,6 +269,9 @@ impl AcroForm {
 impl Default for AcroForm {
     fn default() -> Self {
         Self {
+            groups: BTreeMap::new(),
+            default_appearance: None,
+            default_alignment: None,
             #[cfg(feature = "simple-text")]
             fallback_fonts: Vec::new(),
             strict_appearances: false,
@@ -312,8 +328,8 @@ impl FieldTree {
                     return Err(KrillaError::InvalidFieldName(format!("{prefix}{name}")));
                 }
                 if let Node::Group(group) = node {
-                    // A leaf must define or inherit /FT. Groups have no type
-                    // and cannot pass one to an empty group (ISO 32000-1, Table 220).
+                    // An empty group would be a terminal field without a
+                    // concrete field kind (ISO 32000-1, Table 220).
                     if group.fields.is_empty() {
                         return Err(KrillaError::EmptyFieldGroup(format!("{prefix}{name}")));
                     }
@@ -356,16 +372,23 @@ impl FieldGroup {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
+        defaults: &BTreeMap<String, FieldGroupDefaults>,
+        prefix: &str,
     ) -> KrillaResult<Ref> {
         let ref_ = sc.new_ref();
+        let path = format!("{prefix}{}", self.name);
+        let prefix = format!("{path}.");
         let children: Vec<_> = self
             .fields
             .iter()
-            .map(|node| node.serialize_node(sc, chunk_container, Some(ref_)))
+            .map(|node| node.serialize_node(sc, chunk_container, Some(ref_), defaults, &prefix))
             .collect::<KrillaResult<_>>()?;
 
         let mut field = chunk_container.non_stream.fields.form_field(ref_);
         field.partial_name(TextStr(&self.name)).children(children);
+        if let Some(defaults) = defaults.get(&path) {
+            defaults.write(&mut field);
+        }
 
         if let Some(parent_ref) = parent_ref {
             field.parent(parent_ref);
@@ -392,10 +415,12 @@ impl Node {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         parent_ref: Option<Ref>,
+        defaults: &BTreeMap<String, FieldGroupDefaults>,
+        prefix: &str,
     ) -> KrillaResult<Ref> {
         match self {
             Self::Group(field_group) => {
-                field_group.serialize_group(sc, chunk_container, parent_ref)
+                field_group.serialize_group(sc, chunk_container, parent_ref, defaults, prefix)
             }
             Self::Leaf(field_kind) => field_kind.serialize_field(sc, chunk_container, parent_ref),
         }
@@ -522,6 +547,9 @@ pub struct FormField<T> {
     alt_name: Option<String>,
     mapping_name: Option<String>,
     flags: FieldFlags,
+    explicit_flags: FieldFlags,
+    inherit_type: bool,
+    inherit_flags: bool,
     pub(crate) identifier: Option<Ref>,
     pub(crate) annotations: Vec<AnnotationIdentifier>,
     kind: T,
@@ -620,6 +648,7 @@ impl<T> FormField<T> {
 
     /// Set whether the field is read-only. Default: `false`.
     pub fn set_read_only(&mut self, read_only: bool) {
+        self.explicit_flags.insert(FieldFlags::READ_ONLY);
         self.flags.set(FieldFlags::READ_ONLY, read_only);
     }
 
@@ -631,6 +660,7 @@ impl<T> FormField<T> {
 
     /// Set whether the field is required. Default: `false`.
     pub fn set_required(&mut self, required: bool) {
+        self.explicit_flags.insert(FieldFlags::REQUIRED);
         self.flags.set(FieldFlags::REQUIRED, required);
     }
 
@@ -642,6 +672,7 @@ impl<T> FormField<T> {
 
     /// Set whether the field will be exported during submission. Default: `true`.
     pub fn set_export(&mut self, export: bool) {
+        self.explicit_flags.insert(FieldFlags::NO_EXPORT);
         self.flags.set(FieldFlags::NO_EXPORT, !export);
     }
 
@@ -1172,6 +1203,7 @@ impl FormField<kind::Text> {
     /// Set the editing appearance. Styled widgets inherit these settings at export.
     /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
+        self.kind.variable_text.explicit_appearance = true;
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
@@ -1185,6 +1217,7 @@ impl FormField<kind::Text> {
     /// Set the horizontal alignment for automatic appearances and editing.
     /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
+        self.kind.variable_text.explicit_alignment = true;
         self.kind.variable_text.text_alignment = alignment;
     }
 
@@ -1277,6 +1310,7 @@ impl FormField<kind::ListBox> {
     /// Set the editing appearance. Styled widgets inherit these settings at export.
     /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
+        self.kind.variable_text.explicit_appearance = true;
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
@@ -1290,6 +1324,7 @@ impl FormField<kind::ListBox> {
     /// Set the horizontal alignment for automatic appearances and editing.
     /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
+        self.kind.variable_text.explicit_alignment = true;
         self.kind.variable_text.text_alignment = alignment;
     }
 
@@ -1399,6 +1434,7 @@ impl FormField<kind::ComboBox> {
     /// Set the editing appearance. Styled widgets inherit these settings at export.
     /// Automatic widgets with an explicit drawing style use that style for the initial display.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
+        self.kind.variable_text.explicit_appearance = true;
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
@@ -1412,6 +1448,7 @@ impl FormField<kind::ComboBox> {
     /// Set the horizontal alignment for automatic appearances and editing.
     /// Custom streams must position their own text.
     pub fn set_text_alignment(&mut self, alignment: TextAlignment) {
+        self.kind.variable_text.explicit_alignment = true;
         self.kind.variable_text.text_alignment = alignment;
     }
 
@@ -1484,9 +1521,10 @@ impl<T: SerializableField> FormField<T> {
         let pre_serialize_data = self.kind.pre_serialize(sc, chunk_container);
         let mut field = chunk_container.non_stream.fields.form_field(root_ref);
 
-        field
-            .partial_name(TextStr(&self.name))
-            .field_flags(self.flags);
+        field.partial_name(TextStr(&self.name));
+        if !self.inherit_flags {
+            field.field_flags(self.flags);
+        }
 
         if let Some(parent_ref) = parent_ref {
             field.parent(parent_ref);
@@ -1552,6 +1590,9 @@ impl<T: SerializableField> FormField<T> {
                 }
             }
         }
+        if !self.inherit_type {
+            field.field_type(T::FIELD_TYPE);
+        }
         self.kind.serialize_field(&mut field, pre_serialize_data);
 
         if let Some(widget) = widget {
@@ -1576,6 +1617,7 @@ impl<T: SerializableField> FormField<T> {
 }
 
 pub(crate) trait SerializableField {
+    const FIELD_TYPE: pdf_writer::types::FieldType;
     type PreSerializeData: Default;
 
     fn pre_serialize(
@@ -1595,8 +1637,8 @@ pub(crate) trait SerializableField {
 
 /// Field kind structs.
 pub mod kind {
-    use pdf_writer::Ref;
     use pdf_writer::{types::CheckBoxState, Finish, Name, TextStr};
+    use pdf_writer::{types::FieldType, Ref};
 
     use crate::chunk_container::ChunkContainer;
     use crate::configure::PdfVersion;
@@ -1611,14 +1653,14 @@ pub mod kind {
     pub struct PushButton;
 
     impl SerializableField for PushButton {
+        const FIELD_TYPE: FieldType = FieldType::Button;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
             &self,
-            field: &mut pdf_writer::writers::Field<'a>,
+            _: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            field.field_type(pdf_writer::types::FieldType::Button);
         }
     }
 
@@ -1631,6 +1673,7 @@ pub mod kind {
     }
 
     impl SerializableField for Checkbox {
+        const FIELD_TYPE: FieldType = FieldType::Button;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
@@ -1650,7 +1693,6 @@ pub mod kind {
             };
 
             field
-                .field_type(pdf_writer::types::FieldType::Button)
                 .checkbox_value(value)
                 .checkbox_default_value(default_value);
         }
@@ -1665,6 +1707,7 @@ pub mod kind {
     }
 
     impl SerializableField for Radio {
+        const FIELD_TYPE: FieldType = FieldType::Button;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
@@ -1684,7 +1727,6 @@ pub mod kind {
             };
 
             field
-                .field_type(pdf_writer::types::FieldType::Button)
                 .radio_value(Name(value))
                 .radio_default_value(Name(default_value));
         }
@@ -1700,9 +1742,12 @@ pub mod kind {
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
         pub(super) max_length: Option<i32>,
+        pub(super) inherit_value: bool,
+        pub(super) inherit_default_value: bool,
     }
 
     impl SerializableField for Text {
+        const FIELD_TYPE: FieldType = FieldType::Text;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
@@ -1710,11 +1755,14 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            field.field_type(pdf_writer::types::FieldType::Text);
-            if let Some(value) = &self.value {
+            if let Some(value) = self.value.as_ref().filter(|_| !self.inherit_value) {
                 field.text_value(TextStr(value));
             }
-            if let Some(value) = &self.default_value {
+            if let Some(value) = self
+                .default_value
+                .as_ref()
+                .filter(|_| !self.inherit_default_value)
+            {
                 field.text_default_value(TextStr(value));
             }
 
@@ -1791,6 +1839,7 @@ pub mod kind {
     }
 
     impl SerializableField for ListBox {
+        const FIELD_TYPE: FieldType = FieldType::Choice;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
@@ -1798,7 +1847,6 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            field.field_type(pdf_writer::types::FieldType::Choice);
             if self.top_index != 0 {
                 field.choice_top_index(self.top_index as i32);
             }
@@ -1850,6 +1898,7 @@ pub mod kind {
     }
 
     impl SerializableField for ComboBox {
+        const FIELD_TYPE: FieldType = FieldType::Choice;
         type PreSerializeData = ();
 
         fn serialize_field<'a>(
@@ -1857,8 +1906,6 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            field.field_type(pdf_writer::types::FieldType::Choice);
-
             if ChoiceOption::ambiguous(&self.options) {
                 field.choice_indices(self.value.map(|i| i as i32));
             }
@@ -1925,6 +1972,7 @@ pub mod kind {
     }
 
     impl SerializableField for Signature {
+        const FIELD_TYPE: FieldType = FieldType::Signature;
         type PreSerializeData = Option<Ref>;
 
         fn pre_serialize(
@@ -1952,8 +2000,6 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             lock_dict_ref: Self::PreSerializeData,
         ) {
-            field.field_type(pdf_writer::types::FieldType::Signature);
-
             if let Some(_ref) = lock_dict_ref {
                 field.signature_field_lock(_ref);
             };
@@ -1982,6 +2028,10 @@ pub mod variable_text {
     pub(super) struct VariableText {
         pub(super) appearance: VariableAppearanceData,
         pub(super) text_alignment: TextAlignment,
+        pub(super) default_alignment: TextAlignment,
+        pub(super) explicit_alignment: bool,
+        pub(super) explicit_appearance: bool,
+        pub(super) inherit_appearance: bool,
     }
 
     pub(super) fn needs_glyph(ch: char) -> bool {
@@ -2031,10 +2081,13 @@ pub mod variable_text {
         }
 
         pub(super) fn serialize<'a>(&self, field: &mut pdf_writer::writers::Field<'a>) {
-            if self.text_alignment != TextAlignment::default() {
+            if self.text_alignment != self.default_alignment {
                 field.vartext_quadding(self.text_alignment.into());
             }
 
+            if self.inherit_appearance {
+                return;
+            }
             let buf = self.appearance.serialized().expect(
                 "variable text field must have its default appearance serialized separately first",
             );
@@ -2225,6 +2278,9 @@ impl Visit for FieldKind {
 
 impl Visit for VariableText {
     fn visit(&mut self, context: &mut VisitContext) {
+        if self.inherit_appearance {
+            return;
+        }
         if let VariableAppearanceData::Value(appearance) = &self.appearance {
             let buf = appearance.serialize(context.sc, context.chunk_container, context.rd_builder);
             self.appearance = VariableAppearanceData::Serialized(buf);
