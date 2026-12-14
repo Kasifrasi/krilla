@@ -219,6 +219,22 @@ fn widget_action_profiles() {
 
 #[test]
 fn widget_as_direct_document_child() {
+    use krilla::annotation::Visibility;
+    for visibility in [
+        Visibility::Visible,
+        Visibility::ScreenOnly,
+        Visibility::PrintOnly,
+    ] {
+        assert_eq!(
+            validation_errors(direct_widget(visibility).finish()),
+            vec![ValidationError::WidgetOutsideForm(None)]
+        );
+    }
+    direct_widget(Visibility::Hidden).finish().unwrap();
+}
+
+fn direct_widget(visibility: krilla::annotation::Visibility) -> Document {
+    use krilla::annotation::WidgetStyle;
     let mut doc = Document::new_with(settings_15());
     doc.set_metadata(metadata_2());
     doc.set_outline(Outline::new());
@@ -229,7 +245,9 @@ fn widget_as_direct_document_child() {
     let on = square_stream(surface.stream_builder(), green_fill(1.0));
     let off = square_stream(surface.stream_builder(), red_fill(1.0));
     surface.finish();
-    let widget = field.new_widget(Rect::from_xywh(10.0, 10.0, 16.0, 16.0).unwrap(), off, on);
+    let widget = field
+        .new_widget(Rect::from_xywh(10.0, 10.0, 16.0, 16.0).unwrap(), off, on)
+        .with_style(WidgetStyle::new().with_visibility(visibility));
     let id = page.add_widget_annotation(&mut field, widget.into());
     page.finish();
     let mut fields = FieldTree::new();
@@ -238,10 +256,7 @@ fn widget_as_direct_document_child() {
     let mut tags = TagTree::new();
     tags.push(id);
     doc.set_tag_tree(tags);
-    assert_eq!(
-        validation_errors(doc.finish()),
-        vec![ValidationError::WidgetOutsideForm(None)]
-    );
+    doc
 }
 
 #[test]
