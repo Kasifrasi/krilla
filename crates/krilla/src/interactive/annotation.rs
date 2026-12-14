@@ -79,6 +79,7 @@ impl Annotation {
         sc: &mut SerializeContext,
         chunk_container: &mut ChunkContainer,
         root_ref: Ref,
+        page_ref: Ref,
         page_height: f32,
     ) -> KrillaResult<()> {
         if self.annotation_type.can_have_alt_text()
@@ -87,6 +88,7 @@ impl Annotation {
             sc.register_validation_error(ValidationError::MissingAnnotationAltText(self.location));
         }
 
+        let is_widget = matches!(self.annotation_type, AnnotationType::Widget(_));
         let mut annotation = self.annotation_type.serialize_type(
             sc,
             chunk_container,
@@ -94,6 +96,12 @@ impl Annotation {
             page_height,
             self.location,
         )?;
+
+        // A field may have widgets on different pages. PDFBox resolves
+        // PDAnnotationWidget.getPage() through the widget's /P entry.
+        if is_widget {
+            annotation.page(page_ref);
+        }
 
         if let Some(struct_parent) = self.struct_parent {
             annotation.struct_parent(struct_parent);

@@ -443,6 +443,7 @@ impl InternalPage {
                     sc,
                     chunk_container,
                     annot_ref,
+                    root_ref,
                     self.page_settings.surface_height(),
                 )?;
                 annotation_refs.push((annot_ref, OnceCell::new()));

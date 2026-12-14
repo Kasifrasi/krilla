@@ -629,6 +629,31 @@ fn draw_forms_auto_text(d: &mut Document) {
     d.set_field_tree(tree);
 }
 
+#[test]
+fn widgets_link_back_to_their_own_pages() {
+    let mut doc = Document::new_with(crate::settings_1());
+    draw_forms_auto_text(&mut doc);
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+
+    // Both widgets belong to the same field. Follow each page's /Annots
+    // reference, then check /P on that specific widget.
+    let pages: Vec<_> = text
+        .split("\nendobj")
+        .filter(|object| object.contains("/Type /Page\n"))
+        .collect();
+    assert_eq!(pages.len(), 2);
+    for page in pages {
+        let id = page.trim().split_once(" 0 obj").unwrap().0;
+        let (_, annots) = page.split_once("/Annots [").unwrap();
+        let widget_id = annots.split_once(" 0 R]").unwrap().0;
+        let (_, widget) = text.split_once(&format!("\n{widget_id} 0 obj\n")).unwrap();
+        let widget = widget.split_once("\nendobj").unwrap().0;
+        assert!(widget.contains("/Subtype /Widget"));
+        assert!(widget.contains(&format!("/P {id} 0 R\n")));
+    }
+}
+
 #[snapshot(document)]
 fn forms_auto_text_layout(d: &mut Document) {
     draw_forms_auto_text_layout(d);
