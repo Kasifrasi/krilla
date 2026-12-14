@@ -105,6 +105,8 @@ impl Document {
     /// Set the document-wide default appearance (/DA) for text and choice fields.
     /// Explicit field appearances take precedence. Styled widgets use the
     /// effective appearance for initial drawing and require an embedded font.
+    /// The default is also written into the field hierarchy so readers can
+    /// resolve it by following /Parent alone.
     pub fn set_form_default_appearance(&mut self, appearance: VariableAppearance) {
         self.serializer_context
             .global_objects
@@ -131,6 +133,13 @@ struct Inherited<'a> {
 }
 
 impl FieldGroupDefaults {
+    pub(super) fn defines_variable_text(&self) -> bool {
+        matches!(
+            self.field_type,
+            Some(GroupFieldType::Text | GroupFieldType::Choice)
+        )
+    }
+
     fn resolve<'a>(
         &'a mut self,
         mut parent: Inherited<'a>,
@@ -158,7 +167,19 @@ impl FieldGroupDefaults {
         Ok(parent)
     }
 
-    pub(super) fn write(&self, field: &mut pdf_writer::writers::Field<'_>) {
+    pub(super) fn check_text(&self, version: PdfVersion) -> KrillaResult<()> {
+        for value in self.value.iter().chain(&self.default_value) {
+            text_stream::check(version, value)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn write(
+        &self,
+        field: &mut pdf_writer::writers::Field<'_>,
+        sc: &mut SerializeContext,
+        streams: &mut pdf_writer::Chunk,
+    ) {
         if let Some(ty) = self.field_type {
             field.field_type(ty.pdf_type());
         }
@@ -166,10 +187,20 @@ impl FieldGroupDefaults {
             field.field_flags(self.flags);
         }
         if let Some(value) = &self.value {
-            field.text_value(TextStr(value));
+            text_stream::write(
+                field,
+                pdf_writer::Name(b"V"),
+                value,
+                text_stream::prepare(value, sc, streams),
+            );
         }
         if let Some(value) = &self.default_value {
-            field.text_default_value(TextStr(value));
+            text_stream::write(
+                field,
+                pdf_writer::Name(b"DV"),
+                value,
+                text_stream::prepare(value, sc, streams),
+            );
         }
     }
 }
@@ -197,12 +228,15 @@ impl<T: SerializableField> FormField<T> {
 impl VariableText {
     fn inherit(
         &mut self,
+        parent: Inherited<'_>,
         appearance: Option<&VariableAppearance>,
         alignment: Option<TextAlignment>,
     ) {
         if let Some(appearance) = appearance.filter(|_| !self.explicit_appearance) {
             self.appearance = VariableAppearanceData::Value(appearance.clone());
-            self.inherit_appearance = true;
+            // Only a typed ancestor can supply /DA through the field tree.
+            // Untyped groups can have both button and text descendants.
+            self.inherit_appearance = parent.field_type.is_some();
         }
         self.default_alignment = alignment.unwrap_or_default();
         if !self.explicit_alignment {
@@ -260,15 +294,15 @@ impl AcroForm {
                                 text.default_value = Some(value.into());
                                 text.inherit_default_value = true;
                             }
-                            text.variable_text.inherit(appearance, alignment);
+                            text.variable_text.inherit(parent, appearance, alignment);
                         }
                         FieldKind::ListBox(f) => {
                             f.inherit(parent, prefix)?;
-                            f.kind.variable_text.inherit(appearance, alignment);
+                            f.kind.variable_text.inherit(parent, appearance, alignment);
                         }
                         FieldKind::ComboBox(f) => {
                             f.inherit(parent, prefix)?;
-                            f.kind.variable_text.inherit(appearance, alignment);
+                            f.kind.variable_text.inherit(parent, appearance, alignment);
                         }
                         FieldKind::PushButton(f) => f.inherit(parent, prefix)?,
                         FieldKind::Checkbox(f) => f.inherit(parent, prefix)?,

@@ -12,6 +12,7 @@ mod choices;
 mod defaults;
 pub use defaults::{FieldGroupDefaults, GroupFieldType};
 pub(crate) mod format;
+mod text_stream;
 
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -241,12 +242,25 @@ impl AcroForm {
     ) -> KrillaResult<()> {
         let mut chunk = sc.new_chunk();
         let mut form = chunk.indirect(root_ref).start::<Form>();
+        let appearance = self
+            .default_appearance
+            .as_ref()
+            .map(|appearance| appearance.serialize(sc, chunk_container, &mut self.rd_builder));
 
         if let Some(field_tree) = &self.field_tree {
             let fields = field_tree
                 .fields
                 .iter()
-                .map(|node| node.serialize_node(sc, chunk_container, None, &self.groups, ""))
+                .map(|node| {
+                    node.serialize_node(
+                        sc,
+                        chunk_container,
+                        None,
+                        &self.groups,
+                        "",
+                        appearance.as_deref(),
+                    )
+                })
                 .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
@@ -262,9 +276,8 @@ impl AcroForm {
             form.calculation_order(order);
         }
 
-        if let Some(appearance) = &self.default_appearance {
-            let buf = appearance.serialize(sc, chunk_container, &mut self.rd_builder);
-            form.default_appearance(pdf_writer::Str(&buf));
+        if let Some(appearance) = &appearance {
+            form.default_appearance(pdf_writer::Str(appearance));
         }
         if let Some(alignment) = self.default_alignment {
             form.quadding(alignment.into());
@@ -419,20 +432,39 @@ impl FieldGroup {
         parent_ref: Option<Ref>,
         defaults: &BTreeMap<String, FieldGroupDefaults>,
         prefix: &str,
+        mut appearance: Option<&[u8]>,
     ) -> KrillaResult<Ref> {
         let ref_ = sc.new_ref();
         let path = format!("{prefix}{}", self.name);
         let prefix = format!("{path}.");
+        // The AcroForm is not a field's /Parent. Provide an inheritable /DA
+        // once at the first typed variable-text group (ISO 32000-1, Table 222).
+        let local = defaults.get(&path);
+        let group_appearance = local
+            .filter(|defaults| defaults.defines_variable_text())
+            .and_then(|_| appearance.take());
         let children: Vec<_> = self
             .fields
             .iter()
-            .map(|node| node.serialize_node(sc, chunk_container, Some(ref_), defaults, &prefix))
+            .map(|node| {
+                node.serialize_node(
+                    sc,
+                    chunk_container,
+                    Some(ref_),
+                    defaults,
+                    &prefix,
+                    appearance,
+                )
+            })
             .collect::<KrillaResult<_>>()?;
 
         let mut field = chunk_container.non_stream.fields.form_field(ref_);
         field.partial_name(TextStr(&self.name)).children(children);
-        if let Some(defaults) = defaults.get(&path) {
-            defaults.write(&mut field);
+        if let Some(defaults) = local {
+            defaults.write(&mut field, sc, &mut chunk_container.streams.field_values);
+        }
+        if let Some(appearance) = group_appearance {
+            field.vartext_default_appearance(pdf_writer::Str(appearance));
         }
 
         if let Some(parent_ref) = parent_ref {
@@ -462,11 +494,17 @@ impl Node {
         parent_ref: Option<Ref>,
         defaults: &BTreeMap<String, FieldGroupDefaults>,
         prefix: &str,
+        appearance: Option<&[u8]>,
     ) -> KrillaResult<Ref> {
         match self {
-            Self::Group(field_group) => {
-                field_group.serialize_group(sc, chunk_container, parent_ref, defaults, prefix)
-            }
+            Self::Group(field_group) => field_group.serialize_group(
+                sc,
+                chunk_container,
+                parent_ref,
+                defaults,
+                prefix,
+                appearance,
+            ),
             Self::Leaf(field_kind) => field_kind.serialize_field(sc, chunk_container, parent_ref),
         }
     }
@@ -1106,6 +1144,9 @@ impl FormField<kind::Text> {
         // never prefill a password. Do not copy sensitive text into errors.
         let password = self.flags.contains(FieldFlags::PASSWORD);
         let values = self.kind.value.iter().chain(&self.kind.default_value);
+        for value in values.clone() {
+            text_stream::check(version, value)?;
+        }
         #[cfg(feature = "simple-text")]
         let values = values.chain(self.kind.display_value.iter().filter(|_| comb || password));
         for value in values {
@@ -1214,7 +1255,8 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears any display override. Custom streams must be updated by the caller.
+    /// Clears display overrides. Custom streams must be updated by the caller.
+    /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn set_value(&mut self, value: Option<String>) {
         #[cfg(feature = "simple-text")]
         {
@@ -1224,7 +1266,8 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Clears any display override. Custom streams must be updated by the caller.
+    /// Clears display overrides. Custom streams must be updated by the caller.
+    /// Values over 32,767 encoded bytes use text streams and require PDF 1.5+.
     pub fn with_value(mut self, value: Option<String>) -> Self {
         self.set_value(value);
         self
@@ -1746,7 +1789,7 @@ pub mod kind {
     use crate::serialize::SerializeContext;
 
     use super::variable_text::VariableText;
-    use super::SerializableField;
+    use super::{text_stream, SerializableField};
 
     /// A push button.
     /// Create a field of this type via [`FormField::push_button`](super::FormField::push_button).
@@ -1849,24 +1892,43 @@ pub mod kind {
 
     impl SerializableField for Text {
         const FIELD_TYPE: FieldType = FieldType::Text;
-        type PreSerializeData = ();
+        type PreSerializeData = text_stream::Prepared;
+
+        fn pre_serialize(
+            &self,
+            sc: &mut SerializeContext,
+            chunks: &mut ChunkContainer,
+        ) -> Self::PreSerializeData {
+            let mut prepare =
+                |s: &str| text_stream::prepare(s, sc, &mut chunks.streams.field_values);
+            let value = self
+                .value
+                .as_deref()
+                .filter(|_| !self.inherit_value)
+                .and_then(&mut prepare);
+            let reset = self
+                .default_value
+                .as_deref()
+                .filter(|_| !self.inherit_default_value)
+                .and_then(prepare);
+            text_stream::Prepared { value, reset }
+        }
 
         fn serialize_field<'a>(
             &self,
             field: &mut pdf_writer::writers::Field<'a>,
-            _: Self::PreSerializeData,
+            data: Self::PreSerializeData,
         ) {
             if let Some(value) = self.value.as_ref().filter(|_| !self.inherit_value) {
-                field.text_value(TextStr(value));
+                text_stream::write(field, Name(b"V"), value, data.value);
             }
             if let Some(value) = self
                 .default_value
                 .as_ref()
                 .filter(|_| !self.inherit_default_value)
             {
-                field.text_default_value(TextStr(value));
+                text_stream::write(field, Name(b"DV"), value, data.reset);
             }
-
             if let Some(len) = self.max_length {
                 field.text_max_len(len);
             }

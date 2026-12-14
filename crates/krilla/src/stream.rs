@@ -360,6 +360,18 @@ impl<'a> FilterStreamBuilder<'a> {
         filter_stream
     }
 
+    /// Encode a binary text stream, including UTF-16BE field values and
+    /// scripts. Flate always yields a non-empty binary stream. In ASCII
+    /// mode it is wrapped in ASCIIHexDecode, whose EOD marker is mandatory
+    /// (ISO 32000-1 §7.4.2). Strict readers check this before decoding text.
+    pub(crate) fn binary_text(content: &'a [u8], settings: &SerializeSettings) -> FilterStream<'a> {
+        let mut data = Self::new_from_binary_data(content).finish(settings);
+        if settings.ascii_compatible && !data.content.ends_with(b">") {
+            data.content.to_mut().push(b'>');
+        }
+        data
+    }
+
     pub(crate) fn new_auto_compressed(content: &'a [u8]) -> Self {
         let filter_stream = Self::new_from_binary_data(content);
 
@@ -492,4 +504,25 @@ fn hex_encode(data: &[u8]) -> Vec<u8> {
         }
     }
     output.into_bytes()
+}
+
+#[test]
+fn binary_text_has_an_ascii_hex_terminator_only_in_ascii_mode() {
+    for text in [b"".as_slice(), b"test", &[0xfe, 0xff, 0x4e, 0x2d]] {
+        let mut settings = SerializeSettings::default();
+        for ascii in [true, false] {
+            settings.ascii_compatible = ascii;
+            let data = FilterStreamBuilder::binary_text(text, &settings);
+            let deflated = FilterStreamBuilder::new_from_binary_data(text);
+            if ascii {
+                let mut expected = hex_encode(&deflated.content);
+                if !expected.ends_with(b">") {
+                    expected.push(b'>');
+                }
+                assert_eq!(data.encoded_data(), expected);
+            } else {
+                assert_eq!(data.encoded_data(), deflated.content.as_ref());
+            }
+        }
+    }
 }

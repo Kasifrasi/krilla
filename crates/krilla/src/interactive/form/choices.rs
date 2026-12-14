@@ -242,6 +242,9 @@ impl AcroForm {
             return Err(KrillaError::InvalidWidget(reason));
         }
         self.resolve_defaults()?;
+        for defaults in self.groups.values() {
+            defaults.check_text(version)?;
+        }
         let Some(tree) = &mut self.field_tree else {
             return Ok(HashMap::new());
         };

@@ -94,7 +94,7 @@ impl JavaScriptAction {
             Script::Inline(text) => ScriptPayload::Inline(text),
             Script::Stream(bytes) => {
                 let id = allocate();
-                let data = FilterStreamBuilder::new_from_binary_data(bytes).finish(settings);
+                let data = FilterStreamBuilder::binary_text(bytes, settings);
                 data.write_filters(chunk.stream(id, data.encoded_data()));
                 ScriptPayload::Stream(id)
             }

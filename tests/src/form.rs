@@ -10,6 +10,7 @@ mod lifecycle;
 mod preflight;
 mod radio_states;
 mod reset;
+mod rich_text;
 mod sequences;
 mod signature;
 mod styles;
