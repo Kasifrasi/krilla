@@ -1,0 +1,339 @@
+%PDF-1.7
+%AAAA
+
+1 0 obj
+<<
+  /Type /Pages
+  /Count 1
+  /Kids [15 0 R]
+>>
+endobj
+
+2 0 obj
+<<
+  /Fields [7 0 R 8 0 R 9 0 R]
+>>
+endobj
+
+3 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 46 46 70]
+  /F 4
+  /AS /Off
+  /AP <<
+    /N <<
+      /Off 17 0 R
+      /Yes 18 0 R
+    >>
+  >>
+  /Parent 7 0 R
+  /StructParent 0
+>>
+endobj
+
+4 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [10 11 46 35]
+  /F 4
+  /AS /Off
+  /AP <<
+    /N <<
+      /Off 19 0 R
+      /first 20 0 R
+    >>
+  >>
+  /Parent 9 0 R
+  /StructParent 1
+>>
+endobj
+
+5 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [52 46 88 70]
+  /F 4
+  /AS /Yes
+  /AP <<
+    /N <<
+      /Off 17 0 R
+      /Yes 18 0 R
+    >>
+  >>
+  /Parent 8 0 R
+  /StructParent 2
+>>
+endobj
+
+6 0 obj
+<<
+  /Type /Annot
+  /Subtype /Widget
+  /Rect [52 11 88 35]
+  /F 4
+  /AS /second
+  /AP <<
+    /N <<
+      /Off 19 0 R
+      /second 20 0 R
+    >>
+  >>
+  /Parent 9 0 R
+  /StructParent 3
+>>
+endobj
+
+7 0 obj
+<<
+  /T (first)
+  /Ff 0
+  /FT /Btn
+  /V /Off
+  /DV /Off
+  /Kids [3 0 R]
+>>
+endobj
+
+8 0 obj
+<<
+  /T (second)
+  /Ff 0
+  /FT /Btn
+  /V /Yes
+  /DV /Off
+  /Kids [5 0 R]
+>>
+endobj
+
+9 0 obj
+<<
+  /T (response)
+  /Ff 32768
+  /FT /Btn
+  /V /second
+  /DV /Off
+  /Kids [4 0 R 6 0 R]
+>>
+endobj
+
+10 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+11 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+12 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+13 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+14 0 obj
+<<
+  /ProcSet [/PDF /Text /ImageC /ImageB]
+>>
+endobj
+
+15 0 obj
+<<
+  /Type /Page
+  /Resources 14 0 R
+  /MediaBox [0 0 100 80]
+  /Tabs /S
+  /Parent 1 0 R
+  /Contents 16 0 R
+  /Annots [3 0 R 4 0 R 5 0 R 6 0 R]
+>>
+endobj
+
+16 0 obj
+<<
+  /Length 0
+>>
+stream
+
+endstream
+endobj
+
+17 0 obj
+<<
+  /Length 161
+  /Type /XObject
+  /Subtype /Form
+  /Resources 10 0 R
+  /BBox [0 0 36 24]
+>>
+stream
+q
+1 0 0 -1 0 24 cm
+0 g
+6.96 0.96 m
+29.04 0.96 l
+29.04 23.039999 l
+6.96 23.039999 l
+h
+8.639999 2.6399999 m
+27.36 2.6399999 l
+27.36 21.36 l
+8.639999 21.36 l
+h
+f*
+Q
+endstream
+endobj
+
+18 0 obj
+<<
+  /Length 267
+  /Type /XObject
+  /Subtype /Form
+  /Resources 11 0 R
+  /BBox [0 0 36 24]
+>>
+stream
+q
+1 0 0 -1 0 24 cm
+0 g
+6.96 0.96 m
+29.04 0.96 l
+29.04 23.039999 l
+6.96 23.039999 l
+h
+8.639999 2.6399999 m
+27.36 2.6399999 l
+27.36 21.36 l
+8.639999 21.36 l
+h
+10.32 12.719999 m
+12.4800005 10.559999 l
+16.32 14.400001 l
+23.76 5.7599998 l
+25.92 7.68 l
+16.56 18.72 l
+h
+f*
+Q
+endstream
+endobj
+
+19 0 obj
+<<
+  /Length 422
+  /Type /XObject
+  /Subtype /Form
+  /Resources 12 0 R
+  /BBox [0 0 36 24]
+>>
+stream
+q
+1 0 0 -1 0 24 cm
+0 g
+29.52 12 m
+29.52 18.36232 24.36232 23.52 18 23.52 c
+11.63768 23.52 6.4800005 18.36232 6.4800005 12 c
+6.4800005 5.6376796 11.63768 0.4800005 18 0.4800005 c
+24.36232 0.4800005 29.52 5.6376796 29.52 12 c
+h
+27.84 12 m
+27.84 17.434483 23.434483 21.84 18 21.84 c
+12.565517 21.84 8.16 17.434483 8.16 12 c
+8.16 6.565518 12.565517 2.1599998 18 2.1599998 c
+23.434483 2.1599998 27.84 6.565518 27.84 12 c
+h
+f*
+Q
+endstream
+endobj
+
+20 0 obj
+<<
+  /Length 602
+  /Type /XObject
+  /Subtype /Form
+  /Resources 13 0 R
+  /BBox [0 0 36 24]
+>>
+stream
+q
+1 0 0 -1 0 24 cm
+0 g
+29.52 12 m
+29.52 18.36232 24.36232 23.52 18 23.52 c
+11.63768 23.52 6.4800005 18.36232 6.4800005 12 c
+6.4800005 5.6376796 11.63768 0.4800005 18 0.4800005 c
+24.36232 0.4800005 29.52 5.6376796 29.52 12 c
+h
+27.84 12 m
+27.84 17.434483 23.434483 21.84 18 21.84 c
+12.565517 21.84 8.16 17.434483 8.16 12 c
+8.16 6.565518 12.565517 2.1599998 18 2.1599998 c
+23.434483 2.1599998 27.84 6.565518 27.84 12 c
+h
+24.24 12 m
+24.24 15.446257 21.446257 18.24 18 18.24 c
+14.553743 18.24 11.76 15.446257 11.76 12 c
+11.76 8.553743 14.553743 5.76 18 5.76 c
+21.446257 5.76 24.24 8.553743 24.24 12 c
+h
+f*
+Q
+endstream
+endobj
+
+21 0 obj
+<<
+  /Type /Catalog
+  /Pages 1 0 R
+  /AcroForm 2 0 R
+>>
+endobj
+
+xref
+0 22
+0000000000 65535 f
+0000000016 00000 n
+0000000081 00000 n
+0000000133 00000 n
+0000000330 00000 n
+0000000529 00000 n
+0000000726 00000 n
+0000000929 00000 n
+0000001020 00000 n
+0000001112 00000 n
+0000001219 00000 n
+0000001282 00000 n
+0000001345 00000 n
+0000001408 00000 n
+0000001471 00000 n
+0000001534 00000 n
+0000001698 00000 n
+0000001751 00000 n
+0000002041 00000 n
+0000002437 00000 n
+0000002988 00000 n
+0000003719 00000 n
+trailer
+<<
+  /Size 22
+  /Root 21 0 R
+  /ID [(DHD4eWTIuHretcd41V1fAg==) (DHD4eWTIuHretcd41V1fAg==)]
+>>
+startxref
+3792
+%%EOF
