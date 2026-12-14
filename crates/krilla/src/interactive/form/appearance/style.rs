@@ -1,0 +1,192 @@
+//! Shared field styling and size selection for the initial appearance.
+use super::*;
+use crate::color::rgb;
+use crate::form::variable_text::{
+    FormFont, VariableAppearance, VariableAppearanceData, VariableText,
+};
+
+/// Reusable settings for both the editing font and automatic appearances.
+/// The font must meet the requirements of [FormFont::Embedded].
+#[derive(Clone, Debug)]
+pub struct TextFieldStyle {
+    font: Font,
+    size: FontSize,
+    color: rgb::Color,
+    alignment: TextAlignment,
+}
+
+impl TextFieldStyle {
+    /// Create a left-aligned style with black text.
+    pub fn new(font: Font, size: FontSize) -> KrillaResult<Self> {
+        if let FontSize::Fixed(value) = size {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(InvalidTextAppearance("invalid fixed font size"));
+            }
+        }
+        Ok(Self {
+            font,
+            size,
+            color: rgb::Color::new(0, 0, 0),
+            alignment: TextAlignment::Left,
+        })
+    }
+
+    /// Set the horizontal text alignment.
+    pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    /// Set the text color for drawing and editing.
+    pub fn with_color(mut self, color: rgb::Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    fn appearance(&self) -> VariableAppearance {
+        VariableAppearance {
+            font: FormFont::Embedded(self.font.clone()),
+            font_size: match self.size {
+                FontSize::Auto => 0.0,
+                FontSize::Fixed(size) => size,
+            },
+            paint: Some(self.color.into()),
+            ..Default::default()
+        }
+    }
+}
+
+macro_rules! styled_field {
+    ($kind:ty) => {
+        impl FormField<$kind> {
+            /// Set the editing appearance and alignment used by styled widgets.
+            pub fn set_text_style(&mut self, style: &TextFieldStyle) {
+                self.set_appearance(style.appearance());
+                self.set_text_alignment(style.alignment);
+            }
+
+            /// Use the same text settings across multiple fields.
+            pub fn with_text_style(mut self, style: &TextFieldStyle) -> Self {
+                self.set_text_style(style);
+                self
+            }
+
+            /// Draw with the field's final editing style. Requires an embedded font.
+            /// Use [Self::new_widget_auto] to supply a separate drawing style.
+            pub fn new_widget_styled(
+                &self,
+                rect: Rect,
+            ) -> WidgetAnnotation<SimpleAppearanceStream> {
+                let mut widget = WidgetAnnotation::simple(rect, Stream::empty());
+                widget.auto_style = Some(Automatic::Inherit);
+                widget
+            }
+        }
+    };
+}
+
+styled_field!(Text);
+styled_field!(ComboBox);
+styled_field!(ListBox);
+
+pub(super) fn inherit(field: &FieldKind) -> KrillaResult<Automatic> {
+    let variable: &VariableText = match field {
+        FieldKind::Text(f) => &f.kind.variable_text,
+        FieldKind::ComboBox(f) => &f.kind.variable_text,
+        FieldKind::ListBox(f) => &f.kind.variable_text,
+        _ => return Err(InvalidTextAppearance("expected a variable text field")),
+    };
+    let VariableAppearanceData::Value(appearance) = &variable.appearance else {
+        return Err(InvalidTextAppearance(
+            "expected an unresolved editing style",
+        ));
+    };
+    let FormFont::Embedded(font) = &appearance.font else {
+        return Err(InvalidTextAppearance(
+            "styled widgets require an embedded editing font",
+        ));
+    };
+    let mut style = TextWidgetStyle::new(font.clone(), appearance.font_size);
+    if let Some(paint) = &appearance.paint {
+        style.fill.paint = paint.clone();
+    }
+    style.fill.opacity = appearance.opacity;
+    Ok(Automatic::Text(Box::new(style)))
+}
+
+fn advance(font: &Font, text: &str) -> f32 {
+    naive_shape(text, font.clone(), TextDirection::Auto)
+        .iter()
+        .map(|g| g.x_advance(1.0))
+        .sum()
+}
+
+// PDFBox's AppearanceGeneratorHelper uses the cap height and descent for
+// single lines, and whole point sizes from 4 to 12 for paragraphs.
+pub(super) fn fit(font: &Font, content: &Content<'_>, clip: Rect) -> f32 {
+    let em = font.units_per_em();
+    let height = font.cap_height().unwrap_or(font.ascent()) - font.descent();
+    let max_height = clip.height() * em
+        / if height > 0.0 {
+            height
+        } else {
+            font.bbox().height()
+        };
+    let width = match content {
+        Content::Text(text, true) => {
+            let text = text.replace("\r\n", "\n").replace('\t', " ");
+            let leading = font.bbox().height().max(font.ascent() - font.descent()) / em;
+            for points in (5..=12).rev() {
+                let size = points as f32;
+                let rows = (clip.height() / (leading * size)).floor() as usize;
+                if rows == 0 {
+                    continue;
+                }
+                let mut lines = Vec::new();
+                for paragraph in text.split(HARD_BREAKS) {
+                    wrap(
+                        paragraph,
+                        font,
+                        size,
+                        clip.width(),
+                        rows.saturating_add(1),
+                        &mut lines,
+                    );
+                    if lines.len() > rows {
+                        break;
+                    }
+                }
+                if lines.len() <= rows
+                    && lines
+                        .iter()
+                        .all(|l| advance(font, l) * size <= clip.width())
+                {
+                    return size;
+                }
+            }
+            return 4.0;
+        }
+        Content::Text(text, false) | Content::Caption(text) => advance(font, text),
+        Content::Comb(text, count) => {
+            text.graphemes(true)
+                .map(|s| advance(font, s))
+                .fold(0.0, f32::max)
+                * *count as f32
+        }
+        Content::List(list) => {
+            let widest = list
+                .options
+                .iter()
+                .map(|o| advance(font, label(o)))
+                .fold(0.0, f32::max);
+            return 12.0f32
+                .min(clip.height() * em / (font.ascent() - font.descent()))
+                .min(clip.width() / widest);
+        }
+    };
+    if width > 0.0 {
+        max_height.min(clip.width() / width)
+    } else {
+        max_height
+    }
+}

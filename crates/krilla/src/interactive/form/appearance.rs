@@ -1,12 +1,15 @@
 //! Automatic normal appearances for form widgets.
 
 mod comb;
+mod style;
 mod toggle;
 use super::kind::{ChoiceOption, ComboBox, ListBox};
+pub use style::TextFieldStyle;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) enum Automatic {
     Text(Box<TextWidgetStyle>),
+    Inherit,
     Toggle,
     Button(String, Box<TextWidgetStyle>),
 }
@@ -63,7 +66,7 @@ pub struct TextWidgetStyle {
 
 impl TextWidgetStyle {
     /// Use black text with a two-point inset.
-    /// Pass [FontSize::Auto] or zero to fit single-line text, or a positive size in points.
+    /// Pass [FontSize::Auto] or zero to fit the text, or a positive size in points.
     pub fn new(font: Font, font_size: impl Into<FontSize>) -> Self {
         Self {
             font,
@@ -71,23 +74,6 @@ impl TextWidgetStyle {
             fill: Fill::default(),
             inset: 2.0,
         }
-    }
-}
-
-// As in PDFBox's AppearanceGeneratorHelper, reserve room for descenders
-// below the cap height. Empty text is limited by height alone.
-fn fit_single_line(font: &Font, advance: f32, clip: Rect) -> f32 {
-    let height = font.cap_height().unwrap_or(font.ascent()) - font.descent();
-    let height = if height > 0.0 {
-        height
-    } else {
-        font.bbox().height()
-    };
-    let size = clip.height() * font.units_per_em() / height;
-    if advance > 0.0 {
-        size.min(clip.width() / advance)
-    } else {
-        size
     }
 }
 
@@ -250,32 +236,25 @@ impl TextWidgetStyle {
             Rect::from_xywh(0.0, 0.0, w, h).ok_or(InvalidTextAppearance("invalid bounds"))?;
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
+        let auto = font_size == FontSize::Auto;
+        let font_size = match font_size {
+            FontSize::Auto => style::fit(&font, &content, clip),
+            FontSize::Fixed(size) => size,
+        };
         let mut path = PathBuilder::new();
         path.push_rect(clip);
         let path = path
             .finish()
             .ok_or(InvalidTextAppearance("empty clip path"))?;
-        let auto = font_size == FontSize::Auto;
-        let font_size = match font_size {
-            FontSize::Auto => {
-                let Content::Text(text, false) = content else {
-                    return Err(InvalidTextAppearance(
-                        "automatic sizing requires single-line text",
-                    ));
-                };
-                let advance = naive_shape(text, font.clone(), TextDirection::Auto)
-                    .iter()
-                    .map(|g| g.x_advance(1.0))
-                    .sum();
-                fit_single_line(&font, advance, clip)
-            }
-            FontSize::Fixed(size) => size,
-        };
-        let line_height = (font.ascent() - font.descent()) / font.units_per_em() * font_size;
+        let mut line_height = (font.ascent() - font.descent()) / font.units_per_em() * font_size;
+        if auto && matches!(content, Content::Text(_, true)) {
+            line_height = line_height.max(font.bbox().height() / font.units_per_em() * font_size);
+        }
         let baseline = if multiline {
             inset + font.ascent() / font.units_per_em() * font_size
         } else if auto {
             let cap = font.cap_height().unwrap_or(font.ascent());
+            // Center capitals where possible, but preserve the descent reserved by fit.
             let scale = font_size / font.units_per_em();
             ((h + cap * scale) * 0.5).min(clip.bottom() + font.descent() * scale)
         } else {
@@ -512,6 +491,10 @@ pub(crate) fn prepare_widgets(
             let field = parent
                 .and_then(|id| index.get(&id).copied())
                 .ok_or(InvalidTextAppearance("missing field in field tree"))?;
+            let style = match style {
+                Automatic::Inherit => style::inherit(field)?,
+                style => style,
+            };
             let rect = widget.rect();
             match (widget, style, field) {
                 (
