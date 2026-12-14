@@ -625,9 +625,9 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
             .unwrap();
         annotation.rect(actual_rect.to_pdf_rect());
 
-        if let Some(actions) = self.actions {
+        if let Some(actions) = self.actions.filter(|a| **a != WidgetActions::default()) {
             actions.write(
-                &mut annotation,
+                &mut annotation.additional_actions(),
                 sc,
                 &mut chunk_container.streams.scripts,
                 location,
@@ -645,6 +645,93 @@ impl<T: SerializableAppearance> WidgetAnnotation<T> {
         annotation.parent(parent_ref);
 
         Ok(annotation)
+    }
+}
+
+enum WidgetAppearance {
+    Simple(SimpleAppearance<Ref>),
+    Named(NamedAppearance<Ref>),
+    DualState(DualStateAppearance<Ref>),
+}
+
+pub(crate) struct MergedWidget {
+    rect: Rect,
+    style: WidgetStyle,
+    appearance: WidgetAppearance,
+    page: Ref,
+    struct_parent: Option<i32>,
+    alt: Option<String>,
+    pub(crate) location: Option<Location>,
+    pub(crate) actions: Option<Box<WidgetActions>>,
+}
+
+impl MergedWidget {
+    pub(crate) fn write(
+        self,
+        mut widget: pdf_writer::writers::Annotation<'_>,
+        sc: &mut SerializeContext,
+    ) {
+        widget.rect(self.rect.to_pdf_rect()).page(self.page);
+        self.style.write(&mut widget, sc, self.location);
+        match self.appearance {
+            WidgetAppearance::Simple(refs) => {
+                SimpleAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+            WidgetAppearance::Named(refs) => {
+                NamedAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+            WidgetAppearance::DualState(refs) => {
+                DualStateAppearanceStream::serialize_appearance(&mut widget, refs)
+            }
+        }
+        if let Some(parent) = self.struct_parent {
+            widget.struct_parent(parent);
+        }
+        if let Some(alt) = self.alt {
+            widget.contents(TextStr(&alt));
+        }
+    }
+}
+
+impl Annotation {
+    pub(crate) fn into_merged_widget(
+        self,
+        sc: &mut SerializeContext,
+        chunks: &mut ChunkContainer,
+        page: Ref,
+        height: f32,
+    ) -> KrillaResult<MergedWidget> {
+        let AnnotationType::Widget(widget) = self.annotation_type else {
+            unreachable!("only widgets can be registered on fields")
+        };
+        let rect = widget.rect();
+        let style = widget.style();
+        style.validate(rect)?;
+        let location = self.location;
+        let (appearance, actions) = match widget {
+            WidgetAnnotationKind::Simple(w) => (
+                WidgetAppearance::Simple(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+            WidgetAnnotationKind::Named(w) => (
+                WidgetAppearance::Named(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+            WidgetAnnotationKind::DualState(w) => (
+                WidgetAppearance::DualState(w.appearance.register_refs(sc, chunks, location)),
+                w.actions,
+            ),
+        };
+        Ok(MergedWidget {
+            rect: rect.transform(page_root_transform(height)).unwrap(),
+            style,
+            appearance,
+            page,
+            struct_parent: self.struct_parent,
+            location,
+            alt: self.alt,
+            actions: actions.filter(|a| **a != WidgetActions::default()),
+        })
     }
 }
 
