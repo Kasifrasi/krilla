@@ -950,7 +950,16 @@ fn automatic_push_button() {
     draw_auto_push(&mut doc);
     let pdf = doc.finish().unwrap();
     let text = String::from_utf8_lossy(&pdf);
-    assert!(text.contains("/N <<") && text.contains("/S /ResetForm"));
+    assert!(text.contains("/S /ResetForm"));
+    assert!(text
+        .split_once("/N ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with(" 0 R"));
+    assert!(!text.contains("/AS "));
     assert_eq!(text.matches(" Tm").count(), 1);
     assert!(!text.contains("/Tx BMC"));
 }
@@ -1023,9 +1032,11 @@ fn comb_and_password_appearances() {
         .map(|l| l.split_whitespace().nth(4).unwrap().parse().unwrap())
         .collect();
     assert_eq!(offsets.len(), 9);
+    // Six cells share the content box after the two-point inset on each side.
+    let cell = (180. - 4.) / 6.;
     for i in 0..3 {
-        assert!((offsets[i + 3] - offsets[i] - 30.0).abs() < 0.001);
-        assert!((offsets[i + 6] - offsets[i] - 90.0).abs() < 0.001);
+        assert!((offsets[i + 3] - offsets[i] - cell).abs() < 0.001);
+        assert!((offsets[i + 6] - offsets[i] - 3. * cell).abs() < 0.001);
     }
 }
 

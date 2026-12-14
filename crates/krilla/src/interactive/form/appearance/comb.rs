@@ -15,10 +15,12 @@ pub(super) fn layout(
         TextAlignment::Right => count - used,
     };
     // Allocate only occupied cells, even when MaxLen is very large.
-    let edge = |i: usize| (bounds.width() as f64 * i as f64 / count as f64) as f32;
+    // Use the same inset box as fitting and clipping, including its origin.
+    let edge =
+        |i: usize| (bounds.left() as f64 + bounds.width() as f64 * i as f64 / count as f64) as f32;
     (first..first + used)
         .map(|i| {
-            Rect::from_ltrb(edge(i), 0.0, edge(i + 1), bounds.height())
+            Rect::from_ltrb(edge(i), bounds.top(), edge(i + 1), bounds.bottom())
                 .ok_or(InvalidTextAppearance("comb cell is too narrow"))
         })
         .collect()

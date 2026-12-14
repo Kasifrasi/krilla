@@ -202,6 +202,65 @@ fn group_limit_applies_before_comb_layout_and_leaf_overrides() {
 }
 
 #[test]
+fn nested_limits_check_effective_current_and_reset_values() {
+    let build = |leaf| {
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.start_page().finish();
+        let mut section = FieldGroup::new("section".into());
+        section.push(leaf);
+        let mut root = FieldGroup::new("root".into());
+        root.push(section);
+        root.push(FormField::text("unrestricted".into()));
+        doc.set_field_tree(FieldTree {
+            fields: vec![root.into()],
+        });
+        doc.set_field_group_defaults(
+            "root".into(),
+            FieldGroupDefaults::new()
+                .with_text_value("ABC".into())
+                .with_text_default_value("DEF".into()),
+        );
+        doc.set_field_group_defaults(
+            "root.section".into(),
+            FieldGroupDefaults::new().with_max_length(2),
+        );
+        doc.finish()
+    };
+    let leaf = || FormField::text("code".into());
+    let pdf = build(
+        leaf()
+            .with_value(Some("AB".into()))
+            .with_default_value(Some("DE".into())),
+    )
+    .unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(object(&text, "root").contains("/V (ABC)"));
+    assert!(object(&text, "root").contains("/DV (DEF)"));
+    assert!(object(&text, "section").contains("/MaxLen 2"));
+    assert!(object(&text, "code").contains("/V (AB)"));
+    assert!(object(&text, "code").contains("/DV (DE)"));
+
+    let pdf = build(leaf().with_max_length(Some(3))).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let code = object(&text, "code");
+    assert!(code.contains("/MaxLen 3"));
+    assert!(!code.contains("/V ") && !code.contains("/DV "));
+
+    // Either inherited value alone can exceed the effective limit.
+    for field in [
+        leaf().with_value(Some("AB".into())),
+        leaf().with_default_value(Some("DE".into())),
+    ] {
+        assert!(matches!(
+            build(field),
+            Err(KrillaError::InvalidTextAppearance(
+                "text field value exceeds MaxLen"
+            ))
+        ));
+    }
+}
+
+#[test]
 fn inheritance_preserves_type_specific_flags_and_local_appearance() {
     let mut doc = Document::new_with(crate::settings_1());
     doc.start_page().finish();

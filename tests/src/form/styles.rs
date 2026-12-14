@@ -125,6 +125,38 @@ fn autosize_comb_uses_the_widest_grapheme_and_all_reserved_cells() {
 }
 
 #[test]
+fn autosize_comb_keeps_outer_cells_inside_the_inset() {
+    let mut doc = Document::new_with(settings_1());
+    let mut page = doc.start_page();
+    let mut field = FormField::text("code".into())
+        .with_comb(true)
+        .with_max_length(Some(8))
+        .with_scrollable(false)
+        .with_value(Some("W".repeat(8)));
+    let mut drawing = text_style();
+    drawing.font_size = 0.;
+    drawing.inset = 12.;
+    let widget = field.new_widget_auto(wh_to_rect(80., 40.), drawing);
+    page.add_widget_annotation(&mut field, widget.into());
+    page.finish();
+    doc.set_field_tree(FieldTree {
+        fields: vec![field.into()],
+    });
+    let pdf = doc.finish().unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    let origins: Vec<f32> = text
+        .lines()
+        .filter(|line| line.ends_with(" Tm"))
+        .map(|line| line.split_whitespace().nth(4).unwrap().parse().unwrap())
+        .collect();
+    // The W advance fills exactly one cell in the 56 pt content box.
+    assert_eq!(origins.len(), 8);
+    for (i, x) in origins.iter().enumerate() {
+        assert!((x - (12. + 7. * i as f32)).abs() < 0.001, "{origins:?}");
+    }
+}
+
+#[test]
 fn autosize_multiline_counts_empty_rows_and_normalizes_crlf() {
     let notes = |value: &str| {
         FormField::text("notes".into())

@@ -274,10 +274,14 @@ impl FieldGroupDefaults {
                 return Err(invalid());
             }
         }
-        if self.max_length.is_some()
-            && *self.field_type.get_or_insert(GroupFieldType::Text) != GroupFieldType::Text
-        {
-            return Err(invalid());
+        // Descendants can override /V, /DV and /MaxLen independently.
+        // validate_limits checks their effective combination on each leaf.
+        if let Some(limit) = self.max_length {
+            if limit < 0
+                || *self.field_type.get_or_insert(GroupFieldType::Text) != GroupFieldType::Text
+            {
+                return Err(invalid());
+            }
         }
         if let Some(ty) = self.field_type {
             if parent.field_type.is_some_and(|p| ty != p) {
@@ -310,16 +314,6 @@ impl FieldGroupDefaults {
         parent.value = self.value.as_ref().or(parent.value);
         parent.default_value = self.default_value.as_ref().or(parent.default_value);
         parent.max_length = self.max_length.or(parent.max_length);
-        if let Some(limit) = parent.max_length {
-            if limit < 0 {
-                return Err(invalid());
-            }
-            for value in parent.value.into_iter().chain(parent.default_value) {
-                if let GroupValue::Text(text) = value {
-                    check_length(text, limit)?;
-                }
-            }
-        }
         Ok(parent)
     }
 

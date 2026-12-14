@@ -95,6 +95,41 @@ impl WidgetAnnotation<NamedAppearanceStream> {
     }
 }
 
+impl WidgetAnnotationKind {
+    // Validate before registration: an object number from another document
+    // could otherwise alias a local resource or even the widget itself.
+    pub(crate) fn validate_streams(&self, sc: &SerializeContext) -> KrillaResult<()> {
+        let settings = sc.serialize_settings();
+        let check = |normal: &Stream, rollover: &Option<Stream>, down: &Option<Stream>| {
+            if std::iter::once(normal)
+                .chain(rollover)
+                .chain(down)
+                .all(|stream| stream.can_use_in(&settings))
+            {
+                Ok(())
+            } else {
+                Err(crate::error::KrillaError::InvalidWidget(
+                    "widget appearance or icon uses resources from another document",
+                ))
+            }
+        };
+        let appearance = |a: &SimpleAppearanceStream| check(&a.normal, &a.rollover, &a.down);
+        match self {
+            Self::Simple(w) => appearance(&w.appearance),
+            Self::Named(w) => {
+                if let Some(icons) = &w.options.icons {
+                    check(&icons.normal, &icons.rollover, &icons.down)?;
+                }
+                appearance(&w.appearance.appearance)
+            }
+            Self::DualState(w) => {
+                appearance(&w.appearance.off.appearance)?;
+                appearance(&w.appearance.on.appearance)
+            }
+        }
+    }
+}
+
 impl crate::form::FormField<crate::form::kind::PushButton> {
     /// Use the same artwork for /AP and the icon-only /MK entry.
     /// Author the stream with the same aspect ratio as the widget.

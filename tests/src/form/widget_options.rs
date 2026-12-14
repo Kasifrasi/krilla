@@ -158,6 +158,21 @@ fn each_widget_can_describe_itself_without_changing_the_field_tooltip() {
         assert!(widget.contains("/Subtype /Widget") && widget.contains(&format!("/Lang ({lang})")));
         assert!(!widget.contains("/TU "));
     }
+    let language = |lang: &str| {
+        button(settings_25(), WidgetLayout::MergeSingle, |w| {
+            w.with_lang(lang.into())
+        })
+        .finish()
+    };
+    for valid in ["", "de-CH", "zh-Hant-TW", "x-private", "i-default"] {
+        language(valid).unwrap();
+    }
+    for invalid in ["de_DE", "de--DE", "123", "de-", "x", "en-123456789"] {
+        assert!(matches!(
+            language(invalid),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+    }
 }
 
 #[test]
@@ -255,6 +270,21 @@ fn additional_flags_compose_with_style_and_enforce_pdf_version() {
 #[test]
 fn widget_associations_reuse_registered_file_specs() {
     let associate = |w: Button| w.with_associated_files(vec!["emojis.txt".into()]);
+    for layout in LAYOUTS {
+        let mut doc = button(settings_25(), layout, associate);
+        let mut file = crate::embed::file_1();
+        file.mime_type = None;
+        file.modification_date = None;
+        doc.embed_file(file).unwrap();
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let stream = text
+            .split("endobj")
+            .find(|s| s.contains("/Type /EmbeddedFile"))
+            .unwrap();
+        assert!(stream.contains("/Subtype /application#2Foctet-stream"));
+        assert!(!stream.contains("/Params"));
+    }
     for (profile, settings, layout) in [
         ("3b", crate::settings_10(), WidgetLayout::MergeSingle),
         ("4f", crate::settings_27(), WidgetLayout::Separate),
@@ -413,7 +443,10 @@ fn push_button_icons_reuse_the_appearance_objects() {
             assert!(text.contains("/TP 1") && text.contains("/IF <<"));
             let count = if conditional { 3 } else { 1 };
             let mut ids = std::collections::BTreeSet::new();
-            for key in ["/I ", "/RI ", "/IX "].iter().take(count) {
+            for (key, mode) in [("/I ", "N"), ("/RI ", "R"), ("/IX ", "D")]
+                .into_iter()
+                .take(count)
+            {
                 let id = text
                     .split(key)
                     .nth(1)
@@ -422,7 +455,13 @@ fn push_button_icons_reuse_the_appearance_objects() {
                     .next()
                     .unwrap();
                 assert!(ids.insert(id));
-                assert!(text.contains(&format!("/Yes {id} 0 R")));
+                if conditional {
+                    assert!(text.contains(&format!("/{mode} {id} 0 R")));
+                    assert!(!text.contains("/AS /Yes"));
+                } else {
+                    assert!(text.contains(&format!("/Yes {id} 0 R")));
+                    assert!(text.contains("/AS /Yes"));
+                }
                 assert!(text
                     .split(&format!("\n{id} 0 obj"))
                     .nth(1)

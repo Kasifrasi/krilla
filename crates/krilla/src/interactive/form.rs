@@ -1496,32 +1496,28 @@ impl FormField<kind::ListBox> {
         self
     }
 
-    /// Set the value (index of selected [options](`Self::set_options`))
-    /// of the listbox field.
+    /// Select [options](Self::set_options) by their original zero-based indices.
+    /// An empty list clears the local selection and allows inheritance.
     /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn set_value(&mut self, mut value: Vec<usize>) {
         value.sort_unstable(); // indexes must be sorted in the `/I` entry
         self.kind.value = value;
     }
 
-    /// Set the value (index of selected [options](`Self::set_options`))
-    /// of the listbox field.
-    /// Automatic widgets reflect the final selection. Update custom streams separately.
+    /// Set the [current selection](Self::set_value).
     pub fn with_value(mut self, value: Vec<usize>) -> Self {
         self.set_value(value);
         self
     }
 
-    /// Set the default value (index of selected [options](`Self::set_options`))
-    /// of the listbox field.
-    /// The default affects reset. The current selection determines the initial display.
+    /// Choose the reset selection by original zero-based indices without
+    /// changing the current selection. An empty list allows inheritance.
+    /// Use unique [export values](kind::ChoiceOption) for a predictable reset.
     pub fn set_default_value(&mut self, value: Vec<usize>) {
         self.kind.default_value = value;
     }
 
-    /// Set the default value (index of selected [options](`Self::set_options`))
-    /// of the listbox field.
-    /// The default affects reset. The current selection determines the initial display.
+    /// Set the [reset selection](Self::set_default_value).
     pub fn with_default_value(mut self, value: Vec<usize>) -> Self {
         self.set_default_value(value);
         self
@@ -1619,33 +1615,29 @@ impl FormField<kind::ComboBox> {
         self
     }
 
-    /// Set the value (index of selected [option](`Self::set_options`))
-    /// of the combobox field.
+    /// Select an [option](Self::set_options) by its original zero-based index,
+    /// replacing any custom text. `None` clears the local selection and allows inheritance.
     /// Automatic widgets reflect the final selection. Update custom streams separately.
     pub fn set_value(&mut self, value: Option<usize>) {
         self.kind.custom_value = None;
         self.kind.value = value;
     }
 
-    /// Set the value (index of selected [option](`Self::set_options`))
-    /// of the combobox field.
-    /// Automatic widgets reflect the final selection. Update custom streams separately.
+    /// Set the [current selection](Self::set_value).
     pub fn with_value(mut self, value: Option<usize>) -> Self {
         self.set_value(value);
         self
     }
 
-    /// Set the default value (index of selected [option](`Self::set_options`))
-    /// of the combobox field.
-    /// The default affects reset. The current selection determines the initial display.
+    /// Choose the reset option by its original zero-based index, replacing any
+    /// custom reset text. `None` allows inheritance. The current selection is unchanged.
+    /// Use unique [export values](kind::ChoiceOption) for a predictable reset.
     pub fn set_default_value(&mut self, value: Option<usize>) {
         self.kind.custom_default_value = None;
         self.kind.default_value = value;
     }
 
-    /// Set the default value (index of selected [option](`Self::set_options`))
-    /// of the combobox field.
-    /// The default affects reset. The current selection determines the initial display.
+    /// Set the [reset selection](Self::set_default_value).
     pub fn with_default_value(mut self, value: Option<usize>) -> Self {
         self.set_default_value(value);
         self
@@ -2069,6 +2061,11 @@ pub mod kind {
     }
 
     /// An option for a listbox or combobox.
+    ///
+    /// When different labels share an export value, Krilla writes the current
+    /// selection indices in `/I`. PDF stores the reset value in `/DV`
+    /// without a corresponding index. A reader cannot tell which of those
+    /// labels to restore. Inherited selections must identify unique options.
     #[derive(Debug, Clone, Default)]
     pub struct ChoiceOption {
         /// The export value stored in `/V` or `/DV` when this option is selected

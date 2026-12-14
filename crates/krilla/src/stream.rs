@@ -6,12 +6,14 @@
 //! access to the drawing context. However, there are cases when you don't want to
 //! draw on the main page surface, but instead you want to create a "sub-surface"
 //! where you can draw independently of the main page contents. This is what streams
-//! are there for. Currently, there are only two situations where you need to do that:
+//! are there for. Examples include:
 //!
 //! - When using masks and defining the contents of the mask.
 //! - When using a pattern fill or stroke and defining the contents of the pattern.
+//! - When supplying a custom widget appearance or button icon. Build it in the
+//!   same document as the widget. Fonts and other resources use document-local references.
 //!
-//! If you want to do any of the two above, you need to call the [`Surface::stream_builder`] method
+//! To create a stream, call the [`Surface::stream_builder`] method
 //! of the current surface. The stream builder represents a kind of sub-context that is
 //! independent of the main surface you are working with. Once you have a stream builder, you
 //! can once again invoke the [`StreamBuilder::surface`] method, and use this new surface to define the contents
@@ -26,6 +28,7 @@
 
 use std::borrow::Cow;
 use std::ops::DerefMut;
+use std::sync::{Arc, Weak};
 
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
@@ -43,6 +46,24 @@ use crate::serialize::SerializeContext;
 use crate::surface::Surface;
 use crate::SerializeSettings;
 
+// Each SerializeContext owns a distinct settings allocation. Keep only a weak
+// reference so a surviving stream cannot mistake a later document for its owner.
+// Ownership is validation metadata and must not affect content-based caching.
+#[derive(Clone, Debug, Default)]
+struct StreamOwner(Option<Weak<SerializeSettings>>);
+
+impl PartialEq for StreamOwner {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for StreamOwner {}
+
+impl std::hash::Hash for StreamOwner {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// A stream.
 ///
 /// See the module description for an explanation of its purpose.
@@ -50,6 +71,7 @@ use crate::SerializeSettings;
 // we might need to clone a pattern (including its stream)
 #[derive(Debug, Hash, Eq, PartialEq, Clone)]
 pub struct Stream {
+    owner: StreamOwner,
     pub(crate) content: Vec<u8>,
     pub(crate) bbox: Rect,
     // Important: Each object that uses a stream must ensure to pass on the validation
@@ -73,6 +95,7 @@ impl Stream {
         text_without_variable_section: bool,
     ) -> Self {
         Self {
+            owner: StreamOwner::default(),
             content,
             bbox,
             validation_errors,
@@ -87,8 +110,16 @@ impl Stream {
         self.content.is_empty()
     }
 
+    pub(crate) fn can_use_in(&self, settings: &SerializeSettings) -> bool {
+        self.owner
+            .0
+            .as_ref()
+            .is_none_or(|owner| std::ptr::eq(owner.as_ptr(), settings))
+    }
+
     pub(crate) fn empty() -> Self {
         Self {
+            owner: StreamOwner::default(),
             content: vec![],
             bbox: Rect::from_xywh(0.0, 0.0, 0.0, 0.0).unwrap(),
             validation_errors: vec![],
@@ -157,7 +188,10 @@ impl<'a> StreamBuilder<'a> {
     }
 
     /// Turn the stream builder into a stream.
-    pub fn finish(self) -> Stream {
+    pub fn finish(mut self) -> Stream {
+        if self.stream.resource_dictionary != ResourceDictionary::default() {
+            self.stream.owner = StreamOwner(Some(Arc::downgrade(&self.sc.serialize_settings())));
+        }
         self.stream
     }
 }

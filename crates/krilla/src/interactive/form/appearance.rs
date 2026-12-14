@@ -261,7 +261,7 @@ impl TextWidgetStyle {
         let lines = match content {
             Content::Comb(text, count) => {
                 let characters = layout::comb_cells(text);
-                cells = Some(comb::layout(count, characters.len(), alignment, bbox)?);
+                cells = Some(comb::layout(count, characters.len(), alignment, clip)?);
                 characters.into_iter().map(|s| layout.shape(s)).collect()
             }
             Content::List(list) => {
