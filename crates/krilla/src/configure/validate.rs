@@ -157,6 +157,8 @@ pub enum ValidationError {
     // Note that PDF/A-4 allows additional-actions, but limits it to certain keys, which is not
     // implemented in krilla yet.
     ContainsAdditionalActions(Option<Location>),
+    /// The catalog includes a document script or JavaScript opening action.
+    ContainsDocumentJavaScript,
     /// The PDF contains another embedded PDF.
     ///
     /// This is currently forbidden in validated export because we cannot manually verify
@@ -634,6 +636,7 @@ impl Archival {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
             ) => true,
@@ -683,6 +686,7 @@ impl Archival {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
             ) => true,
@@ -778,6 +782,7 @@ impl Archival {
                     _,
                 )
                 | ValidationError::MissingTagging
+                | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::RequiresNewerPdfVersion(
                     VersionedFeature::HeaderFooterArtifactSubtypes
@@ -1305,6 +1310,7 @@ impl Accessibility {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::MissingDocumentDate
                 | ValidationError::MissingXmpPropertyDescription { .. }
