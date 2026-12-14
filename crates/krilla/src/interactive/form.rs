@@ -58,6 +58,7 @@ pub(crate) struct AcroForm {
     default_alignment: Option<TextAlignment>,
     #[cfg(feature = "simple-text")]
     pub(crate) fallback_fonts: Vec<crate::text::Font>,
+    has_signature_field: bool,
     pub(crate) strict_appearances: bool,
     // Registration is infallible in the public API. Report misuse at finish.
     pub(crate) registration_error: Option<&'static str>,
@@ -227,6 +228,7 @@ impl AcroForm {
             sc,
             chunk_container,
             rd_builder: &mut self.rd_builder,
+            has_signature_field: &mut self.has_signature_field,
         });
     }
 
@@ -248,6 +250,12 @@ impl AcroForm {
                 .collect::<KrillaResult<Vec<_>>>()?;
 
             form.fields(fields);
+        }
+
+        // ISO 32000-1, Table 219 counts unsigned signature fields too.
+        // No signature bytes have been written, so leave AppendOnly clear.
+        if self.has_signature_field {
+            form.sig_flags(pdf_writer::types::SigFlags::SIGNATURES_EXIST);
         }
 
         if !order.is_empty() {
@@ -283,6 +291,7 @@ impl Default for AcroForm {
             default_alignment: None,
             #[cfg(feature = "simple-text")]
             fallback_fonts: Vec::new(),
+            has_signature_field: false,
             strict_appearances: false,
             registration_error: None,
             widget_layout: WidgetLayout::default(),
@@ -511,7 +520,10 @@ impl FieldKind {
             Self::Text(f) => f.serialize_field(sc, chunk_container, parent_ref),
             Self::ListBox(f) => f.serialize_field(sc, chunk_container, parent_ref),
             Self::ComboBox(f) => f.serialize_field(sc, chunk_container, parent_ref),
-            Self::Signature(f) => f.serialize_field(sc, chunk_container, parent_ref),
+            Self::Signature(f) => {
+                f.kind.validate(sc)?;
+                f.serialize_field(sc, chunk_container, parent_ref)
+            }
         }
     }
 }
@@ -1510,7 +1522,9 @@ impl FormField<kind::ComboBox> {
 }
 
 impl FormField<kind::Signature> {
-    /// Create a signature field.
+    /// Create an unsigned signature field. This adds a placeholder for a
+    /// signer, without a signature value, certificate or byte range.
+    /// The default lock covers all fields on PDF 1.5+ and is omitted on PDF 1.4.
     /// The field name must not contain any period character (`.`).
     pub fn signature(name: String) -> Self {
         Self {
@@ -1520,15 +1534,45 @@ impl FormField<kind::Signature> {
     }
 
     /// Set which fields to lock when the document is signed via this signature field.
-    /// Default: all fields.
+    /// Explicit locks require PDF 1.5+. Names must refer to fields or groups
+    /// in the final tree, including their full path from the root.
     pub fn set_lock_field_filter(&mut self, field_filter: kind::SignatureLockFieldFilter) {
-        self.kind.field_filter = field_filter;
+        self.kind.lock = kind::SignatureLock::Explicit(field_filter);
     }
 
     /// Set which fields to lock when the document is signed via this signature field.
-    /// Default: all fields.
+    /// See [Self::set_lock_field_filter].
     pub fn with_lock_field_filter(mut self, field_filter: kind::SignatureLockFieldFilter) -> Self {
         self.set_lock_field_filter(field_filter);
+        self
+    }
+
+    /// Omit the optional signature field lock dictionary, including any
+    /// document permissions. Use [Self::set_lock_field_filter] to re-enable it.
+    pub fn clear_lock(&mut self) {
+        self.kind.lock = kind::SignatureLock::Disabled;
+        self.kind.permissions = None;
+    }
+
+    /// Omit the lock dictionary. See [Self::clear_lock].
+    pub fn without_lock(mut self) -> Self {
+        self.clear_lock();
+        self
+    }
+
+    /// Set the changes permitted after signing (`/Lock` → `/P`, PDF 2.0).
+    /// Requires an enabled lock. Pass `None` to omit the entry. This does
+    /// not change field flags or apply any restrictions before signing.
+    pub fn set_lock_permissions(&mut self, permissions: Option<kind::SignaturePermissions>) {
+        self.kind.permissions = permissions;
+    }
+
+    /// Set permissions after signing. See [Self::set_lock_permissions].
+    pub fn with_lock_permissions(
+        mut self,
+        permissions: Option<kind::SignaturePermissions>,
+    ) -> Self {
+        self.set_lock_permissions(permissions);
         self
     }
 
@@ -2003,11 +2047,59 @@ pub mod kind {
         }
     }
 
-    /// A signature field.
+    /// Document changes permitted after signing (ISO 32000-2, Table 236).
+    #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
+    pub enum SignaturePermissions {
+        /// No changes.
+        NoChanges,
+        /// Fill forms, instantiate page templates and sign.
+        FillAndSign,
+        /// Also create, delete and modify annotations.
+        Annotations,
+    }
+
+    #[derive(Debug, Clone, Default)]
+    pub(super) enum SignatureLock {
+        #[default]
+        Automatic,
+        Disabled,
+        Explicit(SignatureLockFieldFilter),
+    }
+
+    /// An unsigned signature field.
     /// Create a field of this type via [`FormField::signature`](super::FormField::signature).
     #[derive(Debug, Clone, Default)]
     pub struct Signature {
-        pub(super) field_filter: SignatureLockFieldFilter,
+        pub(super) lock: SignatureLock,
+        pub(super) permissions: Option<SignaturePermissions>,
+    }
+
+    impl Signature {
+        pub(super) fn validate(&self, sc: &SerializeContext) -> crate::error::KrillaResult<()> {
+            use crate::error::KrillaError::InvalidWidget;
+            let version = sc.serialize_settings().pdf_version();
+            if let SignatureLock::Explicit(filter) = &self.lock {
+                if version < PdfVersion::Pdf15 {
+                    return Err(InvalidWidget("signature field locks require PDF 1.5"));
+                }
+                match filter {
+                    SignatureLockFieldFilter::All => {}
+                    SignatureLockFieldFilter::Include(names)
+                    | SignatureLockFieldFilter::Exclude(names) => {
+                        sc.validate_action_fields(names)?
+                    }
+                }
+            }
+            if self.permissions.is_some() {
+                if version < PdfVersion::Pdf20 {
+                    return Err(InvalidWidget("signature lock permissions require PDF 2.0"));
+                }
+                if matches!(self.lock, SignatureLock::Disabled) {
+                    return Err(InvalidWidget("signature permissions require a field lock"));
+                }
+            }
+            Ok(())
+        }
     }
 
     impl SerializableField for Signature {
@@ -2019,19 +2111,32 @@ pub mod kind {
             sc: &mut SerializeContext,
             chunk_container: &mut ChunkContainer,
         ) -> Self::PreSerializeData {
-            if sc.serialize_settings().pdf_version() >= PdfVersion::Pdf15 {
-                let lock_dict_ref = sc.new_ref();
-                let mut lock_dict = chunk_container
-                    .non_stream
-                    .fields
-                    .signature_field_lock(lock_dict_ref);
+            use pdf_writer::types::AccessPermissions;
+            let filter = match &self.lock {
+                SignatureLock::Disabled => return None,
+                SignatureLock::Automatic
+                    if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15 =>
+                {
+                    return None
+                }
+                SignatureLock::Automatic => &SignatureLockFieldFilter::All,
+                SignatureLock::Explicit(filter) => filter,
+            };
 
-                self.field_filter.serialize(&mut lock_dict);
-
-                Some(lock_dict_ref)
-            } else {
-                None
+            let lock_dict_ref = sc.new_ref();
+            let mut lock_dict = chunk_container
+                .non_stream
+                .fields
+                .signature_field_lock(lock_dict_ref);
+            filter.serialize(&mut lock_dict);
+            if let Some(permissions) = self.permissions {
+                lock_dict.access_permissions(match permissions {
+                    SignaturePermissions::NoChanges => AccessPermissions::NoChanges,
+                    SignaturePermissions::FillAndSign => AccessPermissions::FillAndSign,
+                    SignaturePermissions::Annotations => AccessPermissions::Annotations,
+                });
             }
+            Some(lock_dict_ref)
         }
 
         fn serialize_field<'a>(
@@ -2271,7 +2376,7 @@ pub mod variable_text {
 }
 
 // Visit all fields in a field tree
-// Used to pre-process variable text fields.
+// Prepare variable text resources and detect signature fields.
 trait Visit {
     fn visit(&mut self, context: &mut VisitContext);
 }
@@ -2280,6 +2385,7 @@ struct VisitContext<'a> {
     sc: &'a mut SerializeContext,
     chunk_container: &'a mut ChunkContainer,
     rd_builder: &'a mut ResourceDictionaryBuilder,
+    has_signature_field: &'a mut bool,
 }
 
 impl Visit for FieldTree {
@@ -2307,6 +2413,7 @@ impl Visit for FieldKind {
     fn visit(&mut self, context: &mut VisitContext) {
         #[allow(clippy::single_match)]
         match self {
+            FieldKind::Signature(_) => *context.has_signature_field = true,
             FieldKind::Text(form_field) => form_field.kind.variable_text.visit(context),
             FieldKind::ListBox(form_field) => form_field.kind.variable_text.visit(context),
             FieldKind::ComboBox(form_field) => form_field.kind.variable_text.visit(context),

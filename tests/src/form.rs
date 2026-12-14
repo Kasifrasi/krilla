@@ -11,6 +11,7 @@ mod preflight;
 mod radio_states;
 mod reset;
 mod sequences;
+mod signature;
 mod styles;
 mod targets;
 mod values;
