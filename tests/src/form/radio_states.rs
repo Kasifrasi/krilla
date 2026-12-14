@@ -81,6 +81,23 @@ fn no_toggle_requires_a_current_selection() {
 }
 
 #[test]
+fn reset_preserves_required_selection_unless_toggling_off_is_reenabled() {
+    let options = &[("a", None), ("b", None)];
+    let required = || radio("a").with_allow_toggling_off(false);
+    invalid(required().with_default_value(Some("Off".into())), options);
+    for (field, expected) in [
+        (required(), "/DV /a"),
+        (required().with_default_value(Some("b".into())), "/DV /b"),
+        (required().with_allow_toggling_off(true), "/DV /Off"),
+    ] {
+        let pdf = finish(field, options, PdfVersion::Pdf14).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(expected));
+        assert!(text.contains("/V /a"));
+    }
+}
+
+#[test]
 fn reserved_and_unknown_states_are_errors_in_both_layouts() {
     for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
         let field = || radio("a").with_widget_layout(layout);
@@ -137,6 +154,7 @@ fn unison_is_versioned_and_matches_every_copy() {
     assert_eq!(text.matches("/AS /a").count(), 2);
     assert_eq!(text.matches("/AS /Off").count(), 2);
     assert_eq!(text.matches("/AP <<").count(), 4);
+    assert!(text.contains("/DV /a"));
     assert!(text.contains("/Ff 33603584")); // Radio, NoToggleToOff and RadiosInUnison.
     if crate::STORE.is_some() {
         crate::write_snapshot_to_store("radio_unison", &pdf);

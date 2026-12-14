@@ -323,6 +323,7 @@ fn mixed_appearances_and_unicode_script() {
     let mut surface = page.surface();
     let mut builder = surface.stream_builder();
     let mut manual = builder.surface_with_bbox(wh_to_rect(100.0, 24.0));
+    manual.start_variable_text();
     manual.draw_text(
         Point::from_xy(2.0, 16.0),
         font,
@@ -331,6 +332,7 @@ fn mixed_appearances_and_unicode_script() {
         false,
         TextDirection::Auto,
     );
+    manual.end_variable_text();
     manual.finish();
     let stream = builder.finish();
     surface.finish();

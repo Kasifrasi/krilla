@@ -4,6 +4,7 @@ mod choice_actions;
 mod embedded_font;
 mod fields;
 mod lifecycle;
+mod preflight;
 mod radio_states;
 mod styles;
 mod targets;

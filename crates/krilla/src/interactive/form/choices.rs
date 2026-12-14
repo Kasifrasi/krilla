@@ -120,17 +120,26 @@ impl AcroForm {
             Ok(())
         }
 
-        fn visit(nodes: &mut [Node], version: PdfVersion) -> KrillaResult<()> {
+        fn visit(nodes: &mut [Node], version: PdfVersion, strict: bool) -> KrillaResult<()> {
             for node in nodes {
                 match node {
-                    Node::Group(group) => visit(&mut group.fields, version)?,
+                    Node::Group(group) => visit(&mut group.fields, version, strict)?,
                     Node::Leaf(FieldKind::Text(field)) => {
-                        field.kind.variable_text.validate()?;
+                        field.kind.variable_text.validate(
+                            strict,
+                            field
+                                .kind
+                                .value
+                                .iter()
+                                .chain(&field.kind.default_value)
+                                .map(String::as_str),
+                        )?;
                         field.validate_limits(version)?;
                     }
                     Node::Leaf(FieldKind::ListBox(field)) => {
                         let list = &mut field.kind;
-                        list.variable_text.validate()?;
+                        list.variable_text
+                            .validate(strict, list.options.iter().map(ChoiceOption::label))?;
                         check_flags(field.flags, version)?;
                         if list.top_index != 0 && list.top_index >= list.options.len() {
                             return Err(InvalidChoice(format!(
@@ -154,7 +163,15 @@ impl AcroForm {
                     }
                     Node::Leaf(FieldKind::ComboBox(field)) => {
                         let combo = &mut field.kind;
-                        combo.variable_text.validate()?;
+                        let custom = combo
+                            .custom_value
+                            .iter()
+                            .chain(&combo.custom_default_value)
+                            .map(String::as_str);
+                        combo.variable_text.validate(
+                            strict,
+                            combo.options.iter().map(ChoiceOption::label).chain(custom),
+                        )?;
                         check_flags(field.flags, version)?;
                         // ISO 32000-1, Table 230. Check the final flags, not setter order.
                         if field.flags.contains(FieldFlags::DO_NOT_SPELL_CHECK)
@@ -186,14 +203,31 @@ impl AcroForm {
                             }
                         }
                     }
-                    Node::Leaf(FieldKind::Radio(field))
+                    Node::Leaf(FieldKind::Radio(field)) => {
                         if field.flags.contains(FieldFlags::RADIOS_IN_UNISON)
-                            && version < PdfVersion::Pdf15 =>
-                    {
-                        return Err(InvalidChoice(format!(
-                            "radio group {:?}: RadiosInUnison requires PDF 1.5",
-                            field.name
-                        )));
+                            && version < PdfVersion::Pdf15
+                        {
+                            return Err(InvalidChoice(format!(
+                                "radio group {:?}: RadiosInUnison requires PDF 1.5",
+                                field.name
+                            )));
+                        }
+                        // A reset must leave a selection when NoToggleToOff is set.
+                        // Resolve the fallback after the last flag change.
+                        if field.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF)
+                            && !field.annotations.is_empty()
+                        {
+                            match field.kind.default_value.as_deref() {
+                                None => field.kind.default_value.clone_from(&field.kind.value),
+                                Some("Off") => {
+                                    return Err(InvalidChoice(format!(
+                                    "radio group {:?}: NoToggleToOff forbids an Off reset state",
+                                    field.name
+                                )))
+                                }
+                                Some(_) => {}
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -216,7 +250,7 @@ impl AcroForm {
             }
             result => result?,
         };
-        visit(&mut tree.fields, version)?;
+        visit(&mut tree.fields, version, self.strict_appearances)?;
         Ok(names)
     }
 }

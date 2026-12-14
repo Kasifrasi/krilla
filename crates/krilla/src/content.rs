@@ -56,6 +56,8 @@ pub(crate) struct ContentBuilder {
     scratch: Vec<u8>,
     pub(crate) active_marked_content: bool,
     pub(crate) active_variable_text: bool,
+    has_text: bool,
+    has_variable_section: bool,
     // Some editors read the editing color only from inside BT ... ET.
     variable_text_rgb: Option<rgb::Color>,
     pub(crate) xobject_identifier: Option<XObjectTagIdentifier>,
@@ -105,6 +107,8 @@ impl ContentBuilder {
             scratch: Vec::new(),
             active_marked_content: false,
             active_variable_text: false,
+            has_text: false,
+            has_variable_section: false,
             variable_text_rgb: None,
             xobject_identifier: None,
         }
@@ -131,6 +135,7 @@ impl ContentBuilder {
             self.rd_builder.finish(),
             self.uses_mask,
             self.xobject_identifier.filter(|xi| xi.mcid > 0),
+            self.has_text && !self.has_variable_section,
         )
     }
 
@@ -167,6 +172,7 @@ impl ContentBuilder {
 
     pub(crate) fn end_variable_text(&mut self) {
         self.end_marked_content();
+        self.has_variable_section |= self.active_variable_text;
         self.active_variable_text = false;
         self.variable_text_rgb = None;
     }
@@ -469,6 +475,7 @@ impl ContentBuilder {
             return;
         }
 
+        self.has_text |= !glyphs.is_empty();
         let (x, y) = (start.x, start.y);
         self.graphics_states.save_state();
 

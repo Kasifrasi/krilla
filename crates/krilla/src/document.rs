@@ -138,6 +138,26 @@ impl Document {
         self.serializer_context.global_objects.forms.widget_layout = layout;
     }
 
+    /// Enable additional checks for interactive form appearances at export.
+    ///
+    /// By default these are disabled. The checks reject missing glyphs in
+    /// automatically drawn text, missing character mappings in an embedded
+    /// editing font (values, defaults and option labels), and normal
+    /// appearances of variable fields that draw text without any completed
+    /// [variable text section](crate::surface::Surface::start_variable_text).
+    /// Graphics-only backgrounds are allowed. Use an empty section if all
+    /// existing text is static and a reader should append the field value.
+    ///
+    /// This is a conservative authoring check. A reader may substitute a
+    /// font or shape a sequence without individual character mappings.
+    /// Standard viewer fonts, future input and nested artwork are not checked.
+    pub fn set_strict_form_appearances(&mut self, strict: bool) {
+        self.serializer_context
+            .global_objects
+            .forms
+            .strict_appearances = strict;
+    }
+
     /// Set the interactive form's field tree of the document.
     pub fn set_field_tree(&mut self, root: FieldTree) {
         self.serializer_context.set_field_tree(root);

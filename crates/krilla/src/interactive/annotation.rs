@@ -412,6 +412,10 @@ impl<T> WidgetAnnotation<T> {
 
 /// Applies to widget annotations with a single state appearance.
 impl WidgetAnnotation<SimpleAppearanceStream> {
+    pub(crate) fn text_without_variable_section(&self) -> bool {
+        self.appearance.normal.text_without_variable_section
+    }
+
     #[cfg(feature = "simple-text")]
     pub(crate) fn set_normal_stream(&mut self, stream: Stream) {
         self.appearance.normal = stream;
