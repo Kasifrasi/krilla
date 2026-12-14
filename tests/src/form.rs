@@ -2,6 +2,7 @@ mod actions;
 mod activation;
 mod button_values;
 mod choice_actions;
+mod ecma;
 mod editions;
 mod embedded_font;
 mod fallback;

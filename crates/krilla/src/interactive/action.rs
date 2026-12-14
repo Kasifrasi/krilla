@@ -34,6 +34,10 @@ pub(crate) enum OperandKind {
     Any,
     Terminal,
     Choice,
+    Selection {
+        last: usize,
+        multiple: bool,
+    },
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
