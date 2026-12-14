@@ -1,0 +1,108 @@
+use super::*;
+use krilla::action::Action;
+use krilla::annotation::{LinkAnnotation, Target};
+use krilla::error::{KrillaError, KrillaResult};
+use krilla::form::WidgetLayout;
+
+fn example(layout: WidgetLayout, action: Action) -> KrillaResult<Vec<u8>> {
+    let mut doc = Document::new_with(crate::settings_1());
+    doc.set_widget_layout(layout);
+    let mut page = doc.start_page();
+    let mut button = FormField::push_button("apply".into());
+    let stream = square_stream(page.surface().stream_builder(), blue_fill(1.0));
+    let widget = button
+        .new_widget(wh_to_rect(10.0, 10.0), stream)
+        .with_action_mouse_press(Some(action));
+    page.add_widget_annotation(&mut button, widget.into());
+    page.finish();
+
+    // Register the targets after the action, with repeated partial names
+    // and no widgets. Both groups and leaves are valid action targets.
+    let mut fields = FieldTree::new();
+    fields.push(button);
+    let mut rows = FieldGroup::new("rows".into());
+    for name in ["first", "last"] {
+        let mut row = FieldGroup::new(name.into());
+        row.push(FormField::text("value".into()));
+        rows.push(row);
+    }
+    fields.push(rows);
+    doc.set_field_tree(fields);
+    doc.finish()
+}
+
+fn submit(filter: ActionFieldFilter) -> Action {
+    SubmitFormAction::new("https://example.invalid".into())
+        .with_fields(filter)
+        .into()
+}
+
+#[test]
+fn accepts_qualified_fields_and_groups_in_both_layouts() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        let include =
+            ActionFieldFilter::Include(vec!["rows.first".into(), "rows.last.value".into()]);
+        let pdf = example(layout, ResetFormAction::new(include).into()).unwrap();
+        assert!(String::from_utf8_lossy(&pdf).contains("/Fields [(rows.first) (rows.last.value)]"));
+
+        let pdf = example(
+            layout,
+            submit(ActionFieldFilter::Exclude(vec!["rows".into()])),
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Fields [(rows)]"));
+        assert!(text.contains("/Flags 2049")); // FDF ExclFKey and Include/Exclude.
+    }
+}
+
+#[test]
+fn rejects_unqualified_and_unknown_targets_in_both_layouts() {
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        for name in [
+            "",
+            "value",
+            "rows.first.Value",
+            "rows.last.missing",
+            "rows.empty",
+        ] {
+            let names = vec!["rows.first.value".into(), name.into()];
+            for action in [
+                submit(ActionFieldFilter::Include(names.clone())),
+                ResetFormAction::new(ActionFieldFilter::Exclude(names)).into(),
+            ] {
+                assert_eq!(
+                    example(layout, action).err(),
+                    Some(KrillaError::UnknownActionField(name.into()))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn keeps_explicit_empty_filters_distinct_from_omission() {
+    for (fields, flags) in [
+        (ActionFieldFilter::Include(vec![]), 2048),
+        (ActionFieldFilter::Exclude(vec![]), 2049),
+        (ActionFieldFilter::All, 2048),
+    ] {
+        let explicit = fields != ActionFieldFilter::All;
+        let pdf = example(WidgetLayout::MergeSingle, submit(fields)).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.contains("/Fields []"), explicit);
+        assert!(text.contains(&format!("/Flags {flags}")));
+    }
+}
+
+#[test]
+fn rejects_link_action_target_without_a_field_tree() {
+    let mut doc = Document::new_with(crate::settings_1());
+    let action = submit(ActionFieldFilter::Exclude(vec!["missing".into()]));
+    doc.start_page()
+        .add_annotation(LinkAnnotation::new(wh_to_rect(10.0, 10.0), Target::Action(action)).into());
+    assert_eq!(
+        doc.finish().err(),
+        Some(KrillaError::UnknownActionField("missing".into()))
+    );
+}

@@ -120,59 +120,42 @@ impl AcroForm {
     // including fields without any widgets. Keep tree order unchanged.
     pub(crate) fn resolve_order(&mut self, sc: &mut SerializeContext) -> KrillaResult<Vec<Ref>> {
         use KrillaError::InvalidCalculationOrder as Invalid;
-        fn calculates(node: &Node) -> bool {
-            match node {
-                Node::Group(group) => group.fields.iter().any(calculates),
-                Node::Leaf(FieldKind::Text(field)) => field
-                    .actions
-                    .as_ref()
-                    .is_some_and(|a| a.calculate.is_some()),
-                _ => false,
-            }
-        }
-
         fn collect(
             nodes: &mut [Node],
-            prefix: &str,
+            prefix: &mut String,
             sc: &mut SerializeContext,
             targets: &mut BTreeMap<String, Ref>,
         ) {
             for node in nodes {
-                match node {
-                    Node::Group(group) => collect(
-                        &mut group.fields,
-                        &format!("{prefix}{}.", group.name),
-                        sc,
-                        targets,
-                    ),
-                    Node::Leaf(FieldKind::Text(field))
-                        if field
-                            .actions
-                            .as_ref()
-                            .is_some_and(|a| a.calculate.is_some()) =>
-                    {
-                        let id = *field.identifier.get_or_insert_with(|| sc.new_ref());
-                        targets.insert(format!("{prefix}{}", field.name), id);
+                let target = match node {
+                    Node::Group(group) => {
+                        let len = prefix.len();
+                        prefix.push_str(&group.name);
+                        prefix.push('.');
+                        collect(&mut group.fields, prefix, sc, targets);
+                        prefix.truncate(len);
+                        continue;
                     }
-                    _ => {}
+                    Node::Leaf(FieldKind::Text(f)) => f.calculation_target(sc),
+                    Node::Leaf(FieldKind::ComboBox(f)) => f.calculation_target(sc),
+                    Node::Leaf(FieldKind::ListBox(f)) => f.calculation_target(sc),
+                    _ => None,
+                };
+                if let Some((name, id)) = target {
+                    targets.insert(format!("{prefix}{name}"), id);
                 }
             }
         }
 
-        let nodes = self
-            .field_tree
-            .as_mut()
-            .map_or(&mut [][..], |tree| tree.fields.as_mut_slice());
-        if self.calculation_order.is_empty() {
-            if nodes.iter().any(calculates) {
-                return Err(Invalid(
-                    "calculation actions require an explicit order".into(),
-                ));
-            }
-            return Ok(Vec::new());
-        }
         let mut targets = BTreeMap::new();
-        collect(nodes, "", sc, &mut targets);
+        if let Some(tree) = &mut self.field_tree {
+            collect(&mut tree.fields, &mut String::new(), sc, &mut targets);
+        }
+        if self.calculation_order.is_empty() && !targets.is_empty() {
+            return Err(Invalid(
+                "calculation actions require an explicit order".into(),
+            ));
+        }
         let mut order = Vec::new();
         for name in &self.calculation_order {
             let id = targets.remove(name).ok_or_else(|| {
@@ -270,11 +253,10 @@ impl FieldTree {
         self.fields.push(node.into());
     }
 
-    // A group and a terminal field share the same namespace. Check the
-    // siblings at each level, even when no calculation order was requested.
-    fn validate_names(&self) -> Result<(), String> {
-        fn visit(nodes: &[Node], prefix: &str) -> Result<(), String> {
-            let mut seen = HashSet::with_capacity(nodes.len());
+    // A group and a terminal field share the same namespace. Keep the
+    // qualified names for ResetForm and SubmitForm, including group targets.
+    fn validate_names(&self) -> Result<HashSet<String>, String> {
+        fn visit(nodes: &[Node], prefix: &str, names: &mut HashSet<String>) -> Result<(), String> {
             for node in nodes {
                 let name = match node {
                     Node::Group(group) => &group.name,
@@ -288,16 +270,19 @@ impl FieldTree {
                         FieldKind::Signature(f) => &f.name,
                     },
                 };
-                if name.is_empty() || name.contains('.') || !seen.insert(name) {
+                if name.is_empty() || name.contains('.') || !names.insert(format!("{prefix}{name}"))
+                {
                     return Err(format!("{prefix}{name}"));
                 }
                 if let Node::Group(group) = node {
-                    visit(&group.fields, &format!("{prefix}{name}."))?;
+                    visit(&group.fields, &format!("{prefix}{name}."), names)?;
                 }
             }
             Ok(())
         }
-        visit(&self.fields, "")
+        let mut names = HashSet::new();
+        visit(&self.fields, "", &mut names)?;
+        Ok(names)
     }
 }
 
@@ -475,6 +460,16 @@ impl From<FormField<kind::Signature>> for FieldKind {
 /// Fields can be created via [`FormField::push_button`],
 /// [`FormField::checkbox`], [`FormField::radio`], [`FormField::text`],
 /// [`FormField::listbox`], and [`FormField::combobox`].
+///
+/// Text fields, combo boxes and list boxes support keystroke, validation,
+/// formatting and calculation scripts. Other fields use widget events.
+/// When calculating a choice, assign the string export value to `event.value`
+/// even for numeric options. Supply the initial selection separately.
+///
+/// ```compile_fail
+/// use krilla::form::FormField;
+/// FormField::push_button("reset".into()).with_action_calculate(None);
+/// ```
 #[derive(Debug, Default)]
 pub struct FormField<T> {
     widget_layout: Option<WidgetLayout>,
@@ -485,7 +480,7 @@ pub struct FormField<T> {
     pub(crate) identifier: Option<Ref>,
     pub(crate) annotations: Vec<AnnotationIdentifier>,
     kind: T,
-    actions: Option<Box<TextActions>>,
+    actions: Option<Box<FieldActions>>,
     location: Option<Location>,
 }
 
@@ -792,14 +787,14 @@ impl FormField<kind::Radio> {
 }
 
 #[derive(Debug, Default)]
-struct TextActions {
+struct FieldActions {
     keystroke: Option<JavaScriptAction>,
     validate: Option<JavaScriptAction>,
     format: Option<JavaScriptAction>,
     calculate: Option<JavaScriptAction>,
 }
 
-impl TextActions {
+impl FieldActions {
     fn is_empty(&self) -> bool {
         self.keystroke.is_none()
             && self.validate.is_none()
@@ -808,14 +803,28 @@ impl TextActions {
     }
 }
 
-impl FormField<kind::Text> {
-    /// Set the script triggered when input changes.
+// ISO 32000-1 §12.6.3, Table 196 and Note 2. A button can have widget
+// events, but cannot own any of these four field events.
+trait SupportsFieldActions {}
+impl SupportsFieldActions for kind::Text {}
+impl SupportsFieldActions for kind::ComboBox {}
+impl SupportsFieldActions for kind::ListBox {}
+
+#[allow(private_bounds)]
+impl<T: SupportsFieldActions> FormField<T> {
+    fn calculation_target(&mut self, sc: &mut SerializeContext) -> Option<(&str, Ref)> {
+        self.actions.as_ref()?.calculate.as_ref()?;
+        let id = *self.identifier.get_or_insert_with(|| sc.new_ref());
+        Some((&self.name, id))
+    }
+
+    /// Set the script triggered by text input or a selection change.
     pub fn set_action_keystroke(&mut self, action: Option<JavaScriptAction>) {
         let actions = self.actions.get_or_insert_with(Default::default);
         actions.keystroke = action;
     }
 
-    /// Set the script triggered when input changes.
+    /// Set the script triggered by text input or a selection change.
     pub fn with_action_keystroke(mut self, action: Option<JavaScriptAction>) -> Self {
         self.set_action_keystroke(action);
         self
@@ -856,7 +865,9 @@ impl FormField<kind::Text> {
         self.set_action_calculate(action);
         self
     }
+}
 
+impl FormField<kind::Text> {
     fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
         use KrillaError::InvalidTextAppearance;
         // ISO 32000-2 §12.7.5.3, Table 232 (errata). Zero is valid for ordinary text.
@@ -1393,7 +1404,11 @@ impl<T: SerializableField> FormField<T> {
         self.kind.serialize_field(&mut field, pre_serialize_data);
 
         if let Some(widget) = widget {
-            widget.write(field.into_annotation(), sc);
+            widget.write(
+                field.into_annotation(),
+                sc,
+                &mut chunk_container.streams.scripts,
+            )?;
             return Ok(root_ref);
         }
 

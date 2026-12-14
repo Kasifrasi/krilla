@@ -145,16 +145,15 @@ when a PostScript function is used. 🟢
 ## 6.6 Action
 
 6.6.1:
-- krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData`, `Hide`,
-  `JavaScript` actions. 🔵
+- krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData` and `Hide` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
 - ResetForm triggers ContainsMutatingAction. 🟢
 
 6.6.2:
-- Widget additional actions trigger ContainsAdditionalActions. 🟢
-- krilla does not write an AA entry in the document catalog. 🟢
-- krilla does not write an AA entry for pages. 🟢
+- Widget and field /AA trigger ContainsAdditionalActions. Widget /A triggers ContainsWidgetActivation. 🟢
+- Document scripts and the opening script trigger ContainsDocumentJavaScript. 🟢
+- Catalog /AA triggers ContainsDocumentActions and page /AA triggers ContainsPageActions. 🟢
 
 6.6.3: -
 

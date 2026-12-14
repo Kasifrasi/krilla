@@ -153,12 +153,16 @@ pub enum ValidationError {
     /// The PDF contains an action that can mutate the appearance of the document (e.g., multimedia
     /// content, reset form, etc.).
     ContainsMutatingAction(Option<Location>),
+    /// A widget has a primary activation action (`/A`), prohibited in all PDF/A parts.
+    ContainsWidgetActivation(Option<Location>),
     /// The PDF contains an annotation or field that has an additional-actions dictionary.
-    // Note that PDF/A-4 allows additional-actions, but limits it to certain keys, which is not
-    // implemented in krilla yet.
     ContainsAdditionalActions(Option<Location>),
     /// The catalog includes a document script or JavaScript opening action.
     ContainsDocumentJavaScript,
+    /// The catalog includes additional actions triggered by closing, saving or printing.
+    ContainsDocumentActions,
+    /// A page includes open or close actions. The page index is zero-based.
+    ContainsPageActions(usize),
     /// The PDF contains another embedded PDF.
     ///
     /// This is currently forbidden in validated export because we cannot manually verify
@@ -616,6 +620,12 @@ impl Archival {
             (_, ValidationError::WidgetOutsideForm(_) | ValidationError::InvalidFormTag(_)) => {
                 false
             }
+            // ISO 19005-4 §6.6.3 excludes page and catalog event keys even
+            // though it permits some field and widget triggers.
+            (
+                _,
+                ValidationError::ContainsDocumentActions | ValidationError::ContainsPageActions(_),
+            ) => true,
             // Forbidden under all PDF/A-1 profiles.
             (
                 Self::A1_A | Self::A1_B,
@@ -636,6 +646,7 @@ impl Archival {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
@@ -686,6 +697,7 @@ impl Archival {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
                 | ValidationError::EmbeddedPDF(_),
@@ -756,6 +768,7 @@ impl Archival {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::EmbeddedPDF(_),
             ) => true,
             // Allowed under all PDF/A-4 profiles.
@@ -1310,8 +1323,11 @@ impl Accessibility {
                 | ValidationError::WidgetNotVisibleAndPrintable(_)
                 | ValidationError::AnnotationHasConditionalAppearance(_)
                 | ValidationError::ContainsMutatingAction(_)
+                | ValidationError::ContainsWidgetActivation(_)
                 | ValidationError::ContainsDocumentJavaScript
                 | ValidationError::ContainsAdditionalActions(_)
+                | ValidationError::ContainsDocumentActions
+                | ValidationError::ContainsPageActions(_)
                 | ValidationError::MissingDocumentDate
                 | ValidationError::MissingXmpPropertyDescription { .. }
                 | ValidationError::UnsupportedXmpValueType { .. },

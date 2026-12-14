@@ -31,6 +31,8 @@ pub enum KrillaError {
     InvalidChoice(String),
     /// A field or group has an empty, dotted or duplicate partial name.
     InvalidFieldName(String),
+    /// A form action refers to an unknown field or group.
+    UnknownActionField(String),
     /// The calculation order is invalid or incomplete.
     InvalidCalculationOrder(String),
     /// Invalid text field settings or an unusable text appearance.
@@ -92,6 +94,9 @@ impl Display for KrillaError {
             }
             KrillaError::InvalidFieldName(path) => {
                 write!(f, "invalid or ambiguous field name {path:?}")
+            }
+            KrillaError::UnknownActionField(path) => {
+                write!(f, "unknown form action target {path:?}")
             }
             KrillaError::InvalidCalculationOrder(reason) => {
                 write!(f, "invalid form calculation order: {reason}")

@@ -90,7 +90,7 @@ fn sort(options: &mut Vec<ChoiceOption>) -> Vec<usize> {
 impl AcroForm {
     // Check final field settings once, before drawing any widgets. Fields with
     // custom artwork or no widgets must obey the same rules.
-    pub(crate) fn prepare_fields(&mut self, version: PdfVersion) -> KrillaResult<()> {
+    pub(crate) fn prepare_fields(&mut self, version: PdfVersion) -> KrillaResult<HashSet<String>> {
         use KrillaError::InvalidChoice;
 
         fn check(
@@ -178,18 +178,20 @@ impl AcroForm {
             Ok(())
         }
 
-        if let Some(tree) = &mut self.field_tree {
-            if let Err(path) = tree.validate_names() {
-                if self.calculation_order.is_empty() {
-                    return Err(KrillaError::InvalidFieldName(path));
-                }
+        let Some(tree) = &mut self.field_tree else {
+            return Ok(HashSet::new());
+        };
+        let names = tree.validate_names().map_err(|path| {
+            if self.calculation_order.is_empty() {
+                KrillaError::InvalidFieldName(path)
+            } else {
                 // Preserve the error reported by calculation order resolution.
-                return Err(KrillaError::InvalidCalculationOrder(format!(
+                KrillaError::InvalidCalculationOrder(format!(
                     "invalid or ambiguous field name {path:?}"
-                )));
+                ))
             }
-            visit(&mut tree.fields, version)?;
-        }
-        Ok(())
+        })?;
+        visit(&mut tree.fields, version)?;
+        Ok(names)
     }
 }
