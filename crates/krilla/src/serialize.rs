@@ -926,10 +926,9 @@ impl SerializeContext {
     }
 
     fn serialize_pages(&mut self, chunk_container: &mut ChunkContainer) -> KrillaResult<()> {
-        let pages = self.global_objects.pages.take();
+        let mut pages = self.global_objects.pages.take();
         #[cfg(feature = "simple-text")]
-        let pages = {
-            let mut pages = pages;
+        {
             let tree = self.global_objects.forms.field_tree.take();
             crate::form::appearance::prepare_widgets(
                 tree.as_ref(),
@@ -938,9 +937,8 @@ impl SerializeContext {
                 chunk_container,
             )?;
             self.global_objects.forms.field_tree = tree;
-            pages
-        };
-        let singles = self.global_objects.forms.single_widgets(&pages)?;
+        }
+        let singles = self.global_objects.forms.single_widgets(&mut pages)?;
         for (ref_, page) in pages {
             page.serialize(self, chunk_container, ref_, &singles)?;
         }

@@ -177,3 +177,45 @@ fn reject_swapped_fields_even_with_matching_object_numbers() {
         assert!(matches!(doc.finish(), Err(KrillaError::InvalidWidget(_))));
     }
 }
+
+#[test]
+fn late_button_settings_apply_to_registered_manual_widgets() {
+    let mut doc = Document::new_with(SerializeSettings {
+        pretty: true,
+        compress_content_streams: false,
+        ..Default::default()
+    });
+    let mut check = FormField::checkbox("agree".into(), false);
+    let mut radio =
+        FormField::radio("response".into(), Some("a".into())).with_allow_toggling_off(false);
+    let mut page = doc.start_page();
+    let mut surface = page.surface();
+    let mut stream = || surface.stream_builder().finish();
+    let rect = Rect::from_xywh(0., 0., 20., 20.).unwrap();
+    let a = check.new_widget(rect, stream(), stream());
+    let rect = Rect::from_xywh(30., 0., 20., 20.).unwrap();
+    let b = radio.new_widget(rect, "a".into(), stream(), stream());
+    surface.finish();
+    page.add_widget_annotation(&mut check, a.into());
+    page.add_widget_annotation(&mut radio, b.into());
+    page.finish();
+    check.set_on_name(Some("On now".into()));
+    check.set_checked_index(Some(0));
+    radio.set_export_values(Some(vec!["Example".into()]));
+    let mut tree = FieldTree::new();
+    tree.push(check);
+    tree.push(radio);
+    doc.set_field_tree(tree);
+    let pdf = doc.finish().unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    for expected in [
+        "/V /On#20now",
+        "/AS /On#20now",
+        "/V /0",
+        "/DV /0",
+        "/AS /0",
+        "/Opt [(Example)]",
+    ] {
+        assert!(data.contains(expected), "{expected}");
+    }
+}

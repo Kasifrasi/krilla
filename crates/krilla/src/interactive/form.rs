@@ -7,6 +7,7 @@
 
 #[cfg(feature = "simple-text")]
 pub mod appearance;
+mod buttons;
 mod choices;
 mod defaults;
 pub use defaults::{FieldGroupDefaults, GroupFieldType};
@@ -68,14 +69,14 @@ pub(crate) struct AcroForm {
 
 // A document can interleave imported pages and native pages. Keep the actual
 // widget here instead of indexing the native page vector by document page.
-type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a WidgetAnnotationKind)>;
+type PendingWidgets<'a> = HashMap<AnnotationIdentifier, (Ref, &'a mut WidgetAnnotationKind)>;
 
 impl AcroForm {
     // Resolve only after all pages are complete. A later page can add another
     // widget for the same field, making the merged representation invalid.
     pub(crate) fn single_widgets(
-        &self,
-        pages: &[(Ref, crate::page::InternalPage)],
+        &mut self,
+        pages: &mut [(Ref, crate::page::InternalPage)],
     ) -> KrillaResult<HashMap<AnnotationIdentifier, Ref>> {
         use crate::annotation::AnnotationType;
         use KrillaError::InvalidWidget;
@@ -84,8 +85,8 @@ impl AcroForm {
         // checks as automatic ones, even without the simple-text feature.
         let mut pending = HashMap::new();
         for (_, page) in pages {
-            for (index, annotation) in page.annotations.iter().enumerate() {
-                let AnnotationType::Widget(widget) = &annotation.annotation_type else {
+            for (index, annotation) in page.annotations.iter_mut().enumerate() {
+                let AnnotationType::Widget(widget) = &mut annotation.annotation_type else {
                     continue;
                 };
                 let parent = match widget {
@@ -104,50 +105,57 @@ impl AcroForm {
         }
 
         fn collect(
-            nodes: &[Node],
-            form: &AcroForm,
+            nodes: &mut [Node],
+            layout: WidgetLayout,
+            strict: bool,
             pending: &mut PendingWidgets<'_>,
             singles: &mut HashMap<AnnotationIdentifier, Ref>,
         ) -> KrillaResult<()> {
             for node in nodes {
                 match node {
-                    Node::Group(group) => collect(&group.fields, form, pending, singles)?,
-                    Node::Leaf(field) => {
-                        let layout = form.widget_layout;
-                        let strict = form.strict_appearances;
-                        match field {
-                            FieldKind::Text(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::PushButton(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                            FieldKind::Checkbox(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                            FieldKind::Radio(f) => {
-                                f.validate_states(pending)?;
-                                f.resolve_widgets(layout, pending, singles, false)?;
-                            }
-                            FieldKind::ListBox(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::ComboBox(f) => {
-                                f.resolve_widgets(layout, pending, singles, strict)?
-                            }
-                            FieldKind::Signature(f) => {
-                                f.resolve_widgets(layout, pending, singles, false)?
-                            }
-                        }
+                    Node::Group(group) => {
+                        collect(&mut group.fields, layout, strict, pending, singles)?
                     }
+                    Node::Leaf(field) => match field {
+                        FieldKind::Text(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::PushButton(f) => {
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                        FieldKind::Checkbox(f) => {
+                            f.prepare_states(pending)?;
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                        FieldKind::Radio(f) => {
+                            f.validate_states(pending)?;
+                            f.prepare_exports(pending)?;
+                            f.resolve_widgets(layout, pending, singles, false)?;
+                        }
+                        FieldKind::ListBox(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::ComboBox(f) => {
+                            f.resolve_widgets(layout, pending, singles, strict)?
+                        }
+                        FieldKind::Signature(f) => {
+                            f.resolve_widgets(layout, pending, singles, false)?
+                        }
+                    },
                 }
             }
             Ok(())
         }
 
         let mut singles = HashMap::new();
-        if let Some(tree) = &self.field_tree {
-            collect(&tree.fields, self, &mut pending, &mut singles)?;
+        if let Some(tree) = &mut self.field_tree {
+            collect(
+                &mut tree.fields,
+                self.widget_layout,
+                self.strict_appearances,
+                &mut pending,
+                &mut singles,
+            )?;
         }
         if !pending.is_empty() {
             return Err(InvalidWidget("widget has no field in the field tree"));
@@ -753,7 +761,7 @@ impl FormField<kind::Checkbox> {
         Self {
             name,
             kind: Checkbox {
-                checked,
+                checked: checked.then_some(0),
                 ..Default::default()
             },
             ..Default::default()
@@ -762,7 +770,7 @@ impl FormField<kind::Checkbox> {
 
     /// Set whether the checkbox is checked by default.
     pub fn set_default_checked(&mut self, checked: Option<bool>) {
-        self.kind.default_checked = checked;
+        self.kind.default_checked = checked.unwrap_or(false).then_some(0);
     }
 
     /// Set whether the checkbox is checked by default.
@@ -785,7 +793,7 @@ impl FormField<kind::Checkbox> {
         WidgetAnnotation::dual(
             self.owner.clone(),
             rect,
-            self.kind.checked,
+            self.kind.checked.is_some(),
             "Off".to_string(),
             off_appearance,
             "Yes".to_string(),
@@ -1669,8 +1677,7 @@ pub(crate) trait SerializableField {
 
 /// Field kind structs.
 pub mod kind {
-    use pdf_writer::{types::CheckBoxState, Finish, Name, TextStr};
-    use pdf_writer::{types::FieldType, Ref};
+    use pdf_writer::{types::FieldType, Finish, Name, Ref, TextStr};
 
     use crate::chunk_container::ChunkContainer;
     use crate::configure::PdfVersion;
@@ -1700,8 +1707,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::checkbox`](super::FormField::checkbox).
     #[derive(Debug, Clone, Default)]
     pub struct Checkbox {
-        pub(super) checked: bool,
-        pub(super) default_checked: Option<bool>,
+        pub(super) checked: Option<usize>,
+        pub(super) default_checked: Option<usize>,
+        pub(super) on_name: Option<String>,
+        pub(super) export_values: Option<Vec<String>>,
     }
 
     impl SerializableField for Checkbox {
@@ -1713,20 +1722,14 @@ pub mod kind {
             field: &mut pdf_writer::writers::Field<'a>,
             _: Self::PreSerializeData,
         ) {
-            let value = if self.checked {
-                CheckBoxState::Yes
-            } else {
-                CheckBoxState::Off
-            };
-            let default_value = if self.default_checked.unwrap_or(false) {
-                CheckBoxState::Yes
-            } else {
-                CheckBoxState::Off
-            };
-
+            let value = self.state_name(self.checked);
+            let default = self.state_name(self.default_checked);
             field
-                .checkbox_value(value)
-                .checkbox_default_value(default_value);
+                .pair(Name(b"V"), Name(value.as_bytes()))
+                .pair(Name(b"DV"), Name(default.as_bytes()));
+            if let Some(values) = &self.export_values {
+                field.button_options(values.iter().map(|value| TextStr(value)));
+            }
         }
     }
 
@@ -1734,6 +1737,7 @@ pub mod kind {
     /// Create a field of this type via [`FormField::radio`](super::FormField::radio).
     #[derive(Debug, Clone, Default)]
     pub struct Radio {
+        pub(super) export_values: Option<Vec<String>>,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
     }
@@ -1761,6 +1765,9 @@ pub mod kind {
             field
                 .radio_value(Name(value))
                 .radio_default_value(Name(default_value));
+            if let Some(values) = &self.export_values {
+                field.button_options(values.iter().map(|value| TextStr(value)));
+            }
         }
     }
 

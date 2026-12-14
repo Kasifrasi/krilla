@@ -1,5 +1,6 @@
 mod actions;
 mod activation;
+mod button_values;
 mod choice_actions;
 mod embedded_font;
 mod fallback;

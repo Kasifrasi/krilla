@@ -554,6 +554,12 @@ impl WidgetAnnotation<DualStateAppearanceStream> {
         (&self.appearance.on.name, self.appearance.value)
     }
 
+    /// Resolve /AP and /AS together after the field's /Kids order is known.
+    pub(crate) fn set_on_state(&mut self, name: String, active: bool) {
+        self.appearance.on.name = name;
+        self.appearance.value = active;
+    }
+
     #[cfg(feature = "simple-text")]
     pub(crate) fn set_normal_streams(&mut self, off: Stream, on: Stream) {
         self.appearance.off.appearance.normal = off;
