@@ -5,6 +5,9 @@
 //! multiple fields. These fields are organized in a tree structure.
 //! Each field can be displayed on the page via one or more annotations.
 
+#[cfg(feature = "simple-text")]
+pub mod appearance;
+
 use pdf_writer::{types::FieldFlags, writers::Form, Finish, Ref, TextStr};
 
 use crate::{
@@ -626,15 +629,17 @@ impl FormField<kind::Text> {
     }
 
     /// Set the value of the text field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Clears any display override. Custom streams must be updated by the caller.
     pub fn set_value(&mut self, value: Option<String>) {
+        #[cfg(feature = "simple-text")]
+        {
+            self.kind.display_value = None;
+        }
         self.kind.value = value;
     }
 
     /// Set the value of the text field.
-    /// Keep in mind the caller has the responsibility of creating and
-    /// applying the corresponding appearance stream.
+    /// Clears any display override. Custom streams must be updated by the caller.
     pub fn with_value(mut self, value: Option<String>) -> Self {
         self.set_value(value);
         self
@@ -1142,6 +1147,10 @@ pub mod kind {
     /// Create a field of this type via [`FormField::text`](super::FormField::text).
     #[derive(Debug, Clone, Default)]
     pub struct Text {
+        #[cfg(feature = "simple-text")]
+        pub(super) display_value: Option<String>,
+        #[cfg(feature = "simple-text")]
+        pub(super) owner: std::sync::Arc<()>,
         pub(super) variable_text: VariableText,
         pub(super) value: Option<String>,
         pub(super) default_value: Option<String>,
