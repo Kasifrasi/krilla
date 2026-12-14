@@ -160,7 +160,7 @@ impl WidgetStyle {
         if let Some(border) = self.border {
             if !border.width.is_finite()
                 || border.width < 0.0
-                || 2.0 * border.inset() >= rect.width().min(rect.height())
+                || (border.width > 0.0 && 2.0 * border.inset() >= rect.width().min(rect.height()))
             {
                 return Err(KrillaError::InvalidWidget("invalid border width"));
             }

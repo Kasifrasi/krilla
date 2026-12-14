@@ -163,7 +163,7 @@ always required. 🟢
 ## 6.5 Action
 
 6.5.1:
-- krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData`, `Hide`, `SetOCGState`, `Rendition`, `Trans`,
+- krilla does not support the `Launch`, `Sound`, `Movie`, `SetOCGState`, `Rendition`, `Trans`,
   and `GoTo3DView` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵

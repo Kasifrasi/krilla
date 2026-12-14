@@ -188,16 +188,56 @@ fn signature_hint_depends_on_fields_even_without_widgets() {
 }
 
 #[test]
+fn pdf20_limits_each_signature_to_one_widget() {
+    let build = |settings, layout, count| {
+        let mut doc = Document::new_with(settings);
+        doc.set_widget_layout(layout);
+        let mut field = signature();
+        for i in 0..2 {
+            let mut page = doc.start_page();
+            if i < count {
+                let stream = square_stream(page.surface().stream_builder(), blue_fill(1.));
+                let widget = field.new_widget(wh_to_rect(10., 10.), stream);
+                page.add_widget_annotation(&mut field, widget.into());
+            }
+        }
+        let mut fields = FieldTree::new();
+        fields.push(field);
+        doc.set_field_tree(fields);
+        doc.finish()
+    };
+    for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
+        for count in 0..=1 {
+            let pdf = build(crate::settings_25(), layout, count).unwrap();
+            assert_eq!(unsigned(&pdf).matches("/Subtype /Widget").count(), count);
+        }
+        assert!(matches!(
+            build(crate::settings_25(), layout, 2),
+            Err(KrillaError::InvalidWidget(_))
+        ));
+        let pdf = build(crate::settings_1(), layout, 2).unwrap();
+        assert_eq!(unsigned(&pdf).matches("/Subtype /Widget").count(), 2);
+    }
+}
+
+#[test]
 fn hidden_signature_requires_a_zero_sized_rectangle() {
-    use krilla::annotation::{Visibility, WidgetStyle};
-    let hidden = |width, height| {
+    use krilla::annotation::{Visibility, WidgetBorder, WidgetStyle};
+    let hidden = |width, height, border| {
         let mut doc = Document::new_with(crate::settings_1());
         let mut field = signature();
         let mut page = doc.start_page();
         let stream = square_stream(page.surface().stream_builder(), blue_fill(1.0));
+        let mut style = WidgetStyle::new().with_visibility(Visibility::Hidden);
+        if let Some(width) = border {
+            style = style.with_border(WidgetBorder::solid(
+                width,
+                krilla::color::rgb::Color::new(0, 0, 0),
+            ));
+        }
         let widget = field
             .new_widget(wh_to_rect(width, height), stream)
-            .with_style(WidgetStyle::new().with_visibility(Visibility::Hidden));
+            .with_style(style);
         page.add_widget_annotation(&mut field, widget.into());
         page.finish();
         let mut tree = FieldTree::new();
@@ -206,9 +246,14 @@ fn hidden_signature_requires_a_zero_sized_rectangle() {
         doc.finish()
     };
     for (w, h) in [(12., 8.), (0., 8.), (12., 0.)] {
-        assert!(matches!(hidden(w, h), Err(KrillaError::InvalidWidget(_))));
+        assert!(matches!(
+            hidden(w, h, None),
+            Err(KrillaError::InvalidWidget(_))
+        ));
     }
-    let pdf = hidden(0., 0.).unwrap();
+    assert!(hidden(0., 0., Some(1.)).is_err());
+    assert!(hidden(0., 0., Some(0.)).is_ok());
+    let pdf = hidden(0., 0., None).unwrap();
     assert!(unsigned(&pdf).contains("/F 2\n"));
 }
 

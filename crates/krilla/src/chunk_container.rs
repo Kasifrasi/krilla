@@ -326,37 +326,15 @@ impl ChunkContainer {
             Some(id)
         };
 
-        let instance_id = stable_hash_base64(pdf.as_bytes());
-
-        let document_id = if let Some(metadata) = &self.metadata {
-            if let Some(document_id) = &metadata.document_id {
-                stable_hash_base64(&(sc.serialize_settings().pdf_version().as_str(), document_id))
-            } else if metadata.title.is_some() && metadata.authors.is_some() {
-                stable_hash_base64(&(
-                    sc.serialize_settings().pdf_version().as_str(),
-                    &metadata.title,
-                    &metadata.authors,
-                ))
-            } else {
-                instance_id.clone()
-            }
-        } else {
-            instance_id.clone()
-        };
-
-        let mut xmp = XmpWriter::with_settings(Settings {
-            pretty: sc.serialize_settings().pretty,
-        });
-        if let Some(metadata) = &self.metadata {
-            metadata
-                .serialize_xmp_metadata(&mut xmp, sc, &instance_id)
-                .map_err(KrillaError::Xmp)?;
-        }
-
-        pdf.set_file_id((
-            document_id.as_bytes().to_vec(),
-            instance_id.as_bytes().to_vec(),
-        ));
+        // Script names, opening triggers, template names and initial layer
+        // visibility can differ only in the catalog. Keep the existing hash
+        // boundary for documents that do not use these features.
+        let body_end = pdf.as_bytes().len();
+        let include_catalog = !scripts.is_empty()
+            || open_action.is_some()
+            || !self.named_pages.is_empty()
+            || !self.page_templates.is_empty()
+            || !sc.widget_layers.is_empty();
 
         let named_destinations = sc.global_objects.named_destinations.take();
         let embedded_files = sc.global_objects.embedded_files.take();
@@ -535,6 +513,43 @@ impl ChunkContainer {
         }
 
         catalog.finish();
+
+        let id_end = if include_catalog {
+            pdf.as_bytes().len()
+        } else {
+            body_end
+        };
+        let instance_id = stable_hash_base64(&pdf.as_bytes()[..id_end]);
+
+        let document_id = if let Some(metadata) = &self.metadata {
+            if let Some(document_id) = &metadata.document_id {
+                stable_hash_base64(&(sc.serialize_settings().pdf_version().as_str(), document_id))
+            } else if metadata.title.is_some() && metadata.authors.is_some() {
+                stable_hash_base64(&(
+                    sc.serialize_settings().pdf_version().as_str(),
+                    &metadata.title,
+                    &metadata.authors,
+                ))
+            } else {
+                instance_id.clone()
+            }
+        } else {
+            instance_id.clone()
+        };
+
+        let mut xmp = XmpWriter::with_settings(Settings {
+            pretty: sc.serialize_settings().pretty,
+        });
+        if let Some(metadata) = &self.metadata {
+            metadata
+                .serialize_xmp_metadata(&mut xmp, sc, &instance_id)
+                .map_err(KrillaError::Xmp)?;
+        }
+
+        pdf.set_file_id((
+            document_id.as_bytes().to_vec(),
+            instance_id.as_bytes().to_vec(),
+        ));
 
         // Note that the list of validators here contains only the ones the file
         // actually conforms with.

@@ -24,6 +24,9 @@ fn finish(
         ..settings_1()
     });
     let rect = Rect::from_xywh(25., 25., 24., 24.).unwrap();
+    if buttons.is_empty() {
+        doc.start_page().finish();
+    }
     for &(name, selected) in buttons {
         let mut page = doc.start_page();
         let widget = match selected {
@@ -57,6 +60,15 @@ fn invalid(field: FormField<Radio>, buttons: &[(&str, Option<bool>)]) {
 fn no_toggle_requires_a_current_selection() {
     let empty = || FormField::radio("response".into(), None);
     let options = &[("a", None), ("b", None)];
+    for version in [PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        finish(empty(), &[], version).unwrap();
+        for field in [empty(), radio("a")] {
+            assert!(matches!(
+                finish(field.with_allow_toggling_off(false), &[], version),
+                Err(KrillaError::InvalidChoice(_))
+            ));
+        }
+    }
     invalid(
         empty()
             .with_allow_toggling_off(false)

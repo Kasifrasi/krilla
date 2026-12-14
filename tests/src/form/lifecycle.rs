@@ -427,8 +427,8 @@ fn requirement_extension_versions() {
         ..Default::default()
     };
     doc.set_requirement_options(AcroFormInteract, options.clone());
-    doc.set_requirement_extensions(AcroFormInteract, vec![ext.clone(), example.clone(), second]);
-    doc.set_requirement_extensions(EnableJavaScripts, vec![example]);
+    doc.set_requirement_extensions(AcroFormInteract, vec![ext.clone(), second]);
+    doc.set_requirement_extensions(EnableJavaScripts, vec![example.clone()]);
     doc.set_requirement(EnableJavaScripts, true);
     let pdf = doc.finish().unwrap();
     if crate::STORE.is_some() {
@@ -436,8 +436,8 @@ fn requirement_extension_versions() {
     }
     let text = String::from_utf8_lossy(&pdf);
     assert_eq!(text.matches("/V <<").count(), 2);
-    assert_eq!(text.matches("/Type /Extensions").count(), 2);
-    assert_eq!(text.matches("/Type /DeveloperExtensions").count(), 4);
+    assert!(!text.contains("/Type /Extensions"));
+    assert_eq!(text.matches("/Type /DeveloperExtensions").count(), 3);
     assert!(!text.contains("/V /") && !text.contains("/Extensions <<"));
     let mut rest = text.as_ref();
     for token in [
@@ -446,7 +446,6 @@ fn requirement_extension_versions() {
         "/BaseVersion /1.7",
         "/URL (https://example.org/Level%203)",
         "/S /AcroFormInteract",
-        "/ADBE <<",
         "/ISO_ [",
         "/BaseVersion /2.0",
         "/ExtensionLevel 32001",
@@ -469,6 +468,7 @@ fn requirement_extension_versions() {
     for (settings, list) in [
         (settings_1(), vec![ext.clone()]),
         (crate::settings_25(), vec![ext.clone(), ext.clone()]),
+        (crate::settings_25(), vec![ext.clone(), example]),
         (crate::settings_25(), vec![reserved]),
         (crate::settings_25(), vec![outdated]),
         (crate::settings_25(), vec![missing_url]),
@@ -488,4 +488,40 @@ fn requirement_extension_versions() {
     let pdf = doc.finish().unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(!text.contains("/Extensions") && text.matches("/V /1.7").count() == 1);
+}
+
+#[test]
+fn script_name_and_trigger_affect_the_instance_id() {
+    let ids = |name: Option<&str>| {
+        let mut doc = Document::new_with(settings_1());
+        doc.set_metadata(metadata_2().document_id("series".into()));
+        doc.start_page().finish();
+        let action = js("void 0;");
+        if let Some(name) = name {
+            doc.register_document_javascript(name, action.unwrap())
+                .unwrap();
+        } else {
+            doc.set_open_action(action);
+        }
+        let pdf = doc.finish().unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let id = text
+            .rsplit_once("/ID [")
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0;
+        let mut parts = id.split_whitespace();
+        (
+            parts.next().unwrap().to_owned(),
+            parts.next().unwrap().to_owned(),
+        )
+    };
+    let original = ids(Some("first"));
+    assert_eq!(original, ids(Some("first")));
+    for changed in [ids(Some("second")), ids(None)] {
+        assert_eq!(original.0, changed.0);
+        assert_ne!(original.1, changed.1);
+    }
 }

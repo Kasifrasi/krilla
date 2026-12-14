@@ -251,6 +251,30 @@ fn widget_page_events_are_local_and_versioned() {
 }
 
 #[test]
+fn uri_actions_escape_utf8_and_preserve_relative_references() {
+    for version in [PdfVersion::Pdf14, PdfVersion::Pdf17, PdfVersion::Pdf20] {
+        let settings = SerializeSettings {
+            configuration: ConfigurationBuilder::new()
+                .with_version(version)
+                .finish()
+                .unwrap(),
+            ..settings_1()
+        };
+        let action = Action::from(LinkAction::new("https://[::1]/café".into()))
+            .then(LinkAction::new("../a b/%2F?q=日本&n=1#résumé".into()))
+            .then(LinkAction::new("#section".into()));
+        let pdf = example(settings, WidgetLayout::Separate, press(action))
+            .finish()
+            .unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/URI (https://[::1]/caf%C3%A9)"));
+        let next = text.split_once("/Next [").unwrap().1;
+        assert!(next.contains("/URI (../a%20b/%2F?q=%E6%97%A5%E6%9C%AC&n=1#r%C3%A9sum%C3%A9)"));
+        assert!(next.contains("/URI (#section)"));
+    }
+}
+
+#[test]
 fn link_chain_checks_scripts_and_keeps_stream_references() {
     let make = |settings| {
         let mut doc = Document::new_with(settings);

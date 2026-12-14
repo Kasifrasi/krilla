@@ -3,7 +3,7 @@ use super::{Document, DocumentRequirement, PdfVersion};
 use crate::action::encode_url;
 use crate::error::{KrillaError::InvalidRequirement, KrillaResult};
 use pdf_writer::{Dict, Name, Str, TextStr};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 /// A developer extension required for a reader capability.
 ///
@@ -28,6 +28,7 @@ impl Document {
     /// Declare a capability and replace its minimum version with an extensions
     /// dictionary (`/V`, PDF 2.0). An empty list clears the minimum version.
     ///
+    /// All versions must share one registered developer prefix.
     /// The penalty and handlers set by [`Self::set_requirement_options`] are
     /// retained. This specifies required reader support only. It does not
     /// declare catalog extensions or change the output PDF version.
@@ -48,33 +49,33 @@ impl Document {
 
 impl RequirementExtension {
     pub(crate) fn write_all(extensions: &[Self], mut dict: Dict<'_>) -> KrillaResult<()> {
-        // Each prefix appears exactly once. Several levels from the same
-        // developer use a direct array in declaration order (Table 48).
-        let mut groups = BTreeMap::<&str, Vec<&Self>>::new();
+        // A requirement version is more restrictive than the catalog's
+        // extensions dictionary. Its only key is the vendor prefix (12.11.4).
+        let Some(first) = extensions.first() else {
+            return Err(InvalidRequirement("missing extension version"));
+        };
+        let prefix = first.prefix.as_str();
+        if prefix.len() != 4 || !prefix.bytes().all(|b| b.is_ascii_graphic()) || prefix == "Type" {
+            return Err(InvalidRequirement("invalid developer extension prefix"));
+        }
         let mut seen = HashSet::new();
         for ext in extensions {
-            let prefix = ext.prefix.as_str();
-            if prefix.len() != 4
-                || !prefix.bytes().all(|b| b.is_ascii_graphic())
-                || prefix == "Type"
-            {
-                return Err(InvalidRequirement("invalid developer extension prefix"));
+            if ext.prefix != prefix {
+                return Err(InvalidRequirement(
+                    "mixed developer prefixes in a requirement",
+                ));
             }
-            if !seen.insert((prefix, ext.base_version, ext.level, &ext.revision)) {
+            if !seen.insert((ext.base_version, ext.level, &ext.revision)) {
                 return Err(InvalidRequirement("duplicate developer extension version"));
             }
-            groups.entry(prefix).or_default().push(ext);
         }
-        dict.pair(Name(b"Type"), Name(b"Extensions"));
-        for (prefix, entries) in groups {
-            let value = dict.insert(Name(prefix.as_bytes()));
-            if let [entry] = entries.as_slice() {
-                entry.write(value.dict())?;
-            } else {
-                let mut array = value.array();
-                for entry in entries {
-                    entry.write(array.push().dict())?;
-                }
+        let value = dict.insert(Name(prefix.as_bytes()));
+        if extensions.len() == 1 {
+            first.write(value.dict())?;
+        } else {
+            let mut array = value.array();
+            for entry in extensions {
+                entry.write(array.push().dict())?;
             }
         }
         Ok(())

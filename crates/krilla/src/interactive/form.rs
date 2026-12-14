@@ -907,6 +907,11 @@ impl FormField<kind::Radio> {
         check_name(value)?;
         check_name(default)?;
         if self.annotations.is_empty() {
+            // Tables 226 (PDF 1.7) and 229 (PDF 2.0) require an actual
+            // selected button, even if a field value was supplied.
+            if self.flags.contains(FieldFlags::NO_TOGGLE_TO_OFF) {
+                return Err(invalid("NoToggleToOff requires a selectable widget"));
+            }
             return Ok(());
         }
         let unison = self.flags.contains(FieldFlags::RADIOS_IN_UNISON);
@@ -981,7 +986,7 @@ impl FormField<kind::Radio> {
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection, which
+    /// If disabled, the group needs a widget and an initial selection, which
     /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn set_allow_toggling_off(&mut self, allow_off: bool) {
@@ -989,7 +994,7 @@ impl FormField<kind::Radio> {
     }
 
     /// Set whether to allow unselecting all buttons of the radio group.
-    /// If disabled, a group with widgets needs an initial selection, which
+    /// If disabled, the group needs a widget and an initial selection, which
     /// also serves as its [default value](Self::set_default_value) unless overridden.
     /// Default: true
     pub fn with_allow_toggling_off(mut self, allow_off: bool) -> Self {
@@ -1301,7 +1306,9 @@ impl FormField<kind::Text> {
     }
 
     /// Allow a reader to scroll text beyond the widget bounds (default: true).
-    /// Disabling scrolling does not truncate the stored value.
+    /// Disabling scrolling does not truncate the stored value. Check the
+    /// initial layout when using a fixed size or a small widget. Even
+    /// automatic multiline fitting has a minimum size of four points.
     pub fn set_scrollable(&mut self, scrollable: bool) {
         self.flags.set(FieldFlags::DO_NOT_SCROLL, !scrollable);
     }
@@ -1690,6 +1697,7 @@ impl FormField<kind::Signature> {
     /// Create an unsigned signature field. This adds a placeholder for a
     /// signer, without a signature value, certificate or byte range.
     /// The default lock covers all fields on PDF 1.5+ and is omitted on PDF 1.4.
+    /// In PDF 2.0 each signature field may have at most one widget.
     /// The field name must not contain any period character (`.`).
     pub fn signature(name: String) -> Self {
         Self {

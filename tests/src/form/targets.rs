@@ -173,6 +173,15 @@ fn submit_urls_and_options_are_checked_at_export() {
         "",
         "relative",
         "https:///empty",
+        "https://[::1",
+        "https://[abc]/",
+        "https://[::1]other/",
+        "https://[v1.]/",
+        "https://host:port/",
+        "https://user@:443/",
+        "https://one@two@host/",
+        "https://a\\b/",
+        "https://host/#a#b",
         "https://example.invalid/%0g",
         "mailto:a\nb",
     ] {
@@ -182,6 +191,37 @@ fn submit_urls_and_options_are_checked_at_export() {
             Err(KrillaError::InvalidSubmitForm(_))
         ));
     }
+    for url in [
+        "https://[::1]:8080/a",
+        "https://[v1.future]/",
+        "https://example.invalid/path#fragment",
+    ] {
+        let action = SubmitFormAction::new(url.into());
+        assert!(matches!(
+            export(crate::settings_1(), action.clone()),
+            Err(KrillaError::InvalidSubmitForm(_))
+        ));
+        export(crate::settings_25(), action).unwrap();
+    }
+    for (settings, tilde) in [(crate::settings_1(), "%7E"), (crate::settings_25(), "~")] {
+        let action = SubmitFormAction::new("https://example.invalid/~p%23?q=~".into());
+        let pdf = export(settings, action).unwrap();
+        assert!(String::from_utf8_lossy(&pdf)
+            .contains(&format!("https://example.invalid/{tilde}p%23?q={tilde}")));
+    }
+    for url in [
+        "https://a:b@example.invalid/",
+        "mailto:a@example.invalid",
+        "file:///tmp/test",
+    ] {
+        export(crate::settings_1(), SubmitFormAction::new(url.into())).unwrap();
+    }
+    let pdf = export(
+        crate::settings_25(),
+        SubmitFormAction::new("https://[::1]/a[b]?x[]=1#[]".into()),
+    )
+    .unwrap();
+    assert!(String::from_utf8_lossy(&pdf).contains("https://[::1]/a%5Bb%5D?x%5B%5D=1#%5B%5D"));
     let action = SubmitFormAction::new("https://example.invalid".into());
     let embedded = action
         .clone()
