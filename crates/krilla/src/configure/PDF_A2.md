@@ -210,7 +210,7 @@ krilla prohibits embedding files in this export mode. 🟢
 
 # 6.9 Optional content
 
-krilla does not support optional content. 🔵
+Widget layers share one named configuration with all groups in `Order` and no usage applications. 🟢
 
 # 6.10 Use of alternate presentations and transitions
 

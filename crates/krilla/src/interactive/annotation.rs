@@ -9,6 +9,9 @@
 mod events;
 mod icons;
 pub use icons::{ButtonIcons, ButtonTextPosition, IconScale, IconScaleType};
+mod layers;
+pub(crate) use layers::WidgetLayers;
+pub use layers::{LayerPolicy, WidgetLayer};
 mod options;
 mod style;
 pub use events::{WidgetAction, WidgetActions};

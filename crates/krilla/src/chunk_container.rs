@@ -366,6 +366,7 @@ impl ChunkContainer {
             .as_ref()
             .expect("page tree should exist");
         catalog.pages(remapper[&page_tree.0]);
+        sc.widget_layers.write_catalog(&mut catalog, &remapper);
         if let Some(id) = requirements {
             catalog.pair(Name(b"Requirements"), id);
         }

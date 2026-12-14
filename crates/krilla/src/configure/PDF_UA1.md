@@ -87,7 +87,7 @@ See `README.md` for the meaning of each color.
 - krilla always generates an ID for notes. 🟢
 
 # 7.10 Optional content
-- krilla does currently not support optional content. 🔵
+- Widget layers share one named configuration with all groups in `Order` and no usage applications. 🟢
 
 # 7.11 Embedded files
 - krilla supports embedded files, and requires a description in this export mode. 🟢

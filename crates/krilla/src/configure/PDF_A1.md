@@ -57,7 +57,7 @@ with an even number of characters and without whitespaces. 🟢
 - krilla does not use the DeviceN color space. 🟢
 - krilla only uses u16 for CIDs. 🟢
 
-6.1.13: krilla does not support optional content. 🔵
+6.1.13: Widget layers require PDF 1.5 and are rejected for PDF/A-1. 🟢
 
 ## 6.2 Graphics
 
