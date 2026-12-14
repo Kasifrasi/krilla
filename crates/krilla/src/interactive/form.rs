@@ -28,6 +28,7 @@ mod choices;
 mod defaults;
 pub mod format;
 mod preflight;
+pub mod seed;
 mod selection;
 mod text_stream;
 
@@ -2346,6 +2347,7 @@ pub mod kind {
     #[derive(Debug, Clone, Default)]
     pub struct Signature {
         pub(super) lock: SignatureLock,
+        pub(super) seed: Option<Box<super::seed::SignatureSeed>>,
         pub(super) permissions: Option<SignaturePermissions>,
     }
 
@@ -2353,6 +2355,9 @@ pub mod kind {
         pub(super) fn validate(&self, sc: &SerializeContext) -> crate::error::KrillaResult<()> {
             use crate::error::KrillaError::InvalidWidget;
             let version = sc.serialize_settings().pdf_version();
+            if let Some(seed) = &self.seed {
+                seed.validate(version)?;
+            }
             if let SignatureLock::Explicit(filter) = &self.lock {
                 if version < PdfVersion::Pdf15 {
                     return Err(InvalidWidget("signature field locks require PDF 1.5"));
@@ -2381,7 +2386,7 @@ pub mod kind {
 
     impl SerializableField for Signature {
         const FIELD_TYPE: FieldType = FieldType::Signature;
-        type PreSerializeData = Option<Ref>;
+        type PreSerializeData = (Option<Ref>, Option<Ref>);
 
         fn pre_serialize(
             &self,
@@ -2389,12 +2394,17 @@ pub mod kind {
             chunk_container: &mut ChunkContainer,
         ) -> Self::PreSerializeData {
             use pdf_writer::types::AccessPermissions;
+            let seed = self.seed.as_ref().map(|seed| {
+                let id = sc.new_ref();
+                seed.write(id, chunk_container);
+                id
+            });
             let filter = match &self.lock {
-                SignatureLock::Disabled => return None,
+                SignatureLock::Disabled => return (None, seed),
                 SignatureLock::Automatic
                     if sc.serialize_settings().pdf_version() < PdfVersion::Pdf15 =>
                 {
-                    return None
+                    return (None, seed)
                 }
                 SignatureLock::Automatic => &SignatureLockFieldFilter::All,
                 SignatureLock::Explicit(filter) => filter,
@@ -2416,14 +2426,17 @@ pub mod kind {
                     SignaturePermissions::Annotations => AccessPermissions::Annotations,
                 });
             }
-            Some(lock_dict_ref)
+            (Some(lock_dict_ref), seed)
         }
 
         fn serialize_field<'a>(
             &self,
             field: &mut pdf_writer::writers::Field<'a>,
-            lock_dict_ref: Self::PreSerializeData,
+            (lock_dict_ref, seed): Self::PreSerializeData,
         ) {
+            if let Some(id) = seed {
+                field.pair(Name(b"SV"), id);
+            }
             if let Some(_ref) = lock_dict_ref {
                 field.signature_field_lock(_ref);
             };
