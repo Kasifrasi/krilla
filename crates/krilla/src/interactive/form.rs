@@ -597,6 +597,18 @@ impl FormField<kind::Text> {
         self.with_multiline(multiline)
     }
 
+    /// Allow a reader to scroll text beyond the widget bounds (default: true).
+    /// Disabling scrolling does not truncate the stored value.
+    pub fn set_scrollable(&mut self, scrollable: bool) {
+        self.flags.set(FieldFlags::DO_NOT_SCROLL, !scrollable);
+    }
+
+    /// Allow a reader to scroll text beyond the widget bounds (default: true).
+    pub fn with_scrollable(mut self, scrollable: bool) -> Self {
+        self.set_scrollable(scrollable);
+        self
+    }
+
     /// Set whether the field should be treated as secret input (e.g., a password).
     /// Default: false
     pub fn set_password(&mut self, password: bool) {
