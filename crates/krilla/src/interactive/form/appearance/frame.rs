@@ -1,8 +1,10 @@
 //! Map local drawing coordinates to the physical annotation rectangle.
-use super::*;
-use crate::annotation::{BorderStyle, WidgetRotation, WidgetStyle};
+
+use crate::annotation::{BorderStyle, WidgetAnnotation, WidgetRotation, WidgetStyle};
 use crate::color::{rgb, Color, RegularColor};
-use crate::paint::{Stroke, StrokeDash};
+use crate::error::{KrillaError::InvalidTextAppearance, KrillaResult};
+use crate::geom::{PathBuilder, Rect, Transform};
+use crate::paint::{Fill, Stroke, StrokeDash};
 use crate::surface::Surface;
 
 #[derive(Clone, Copy)]
@@ -100,6 +102,12 @@ impl<'a> Frame<'a> {
         }
     }
 
+    pub fn end(self, surface: &mut Surface<'_>) {
+        if self.transform.is_some() {
+            surface.pop();
+        }
+    }
+
     // Two complementary L-shaped faces inside the outline. Inset reverses
     // the lighting. Work in local coordinates so the relief rotates too.
     fn shade(self, surface: &mut Surface<'_>, base: rgb::Color, d: f32, inset: bool) {
@@ -130,12 +138,6 @@ impl<'a> Frame<'a> {
                 ..Fill::default()
             }));
             surface.draw_path(&face.finish().unwrap());
-        }
-    }
-
-    pub fn end(self, surface: &mut Surface<'_>) {
-        if self.transform.is_some() {
-            surface.pop();
         }
     }
 }

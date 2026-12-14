@@ -1,8 +1,16 @@
 //! Vector-only button states. No symbol font or reader synthesis required.
 
-use super::*;
+use super::{Automatic, Frame};
 use crate::annotation::DualStateAppearanceStream;
+use crate::annotation::WidgetAnnotation;
+use crate::chunk_container::ChunkContainer;
+use crate::error::{KrillaError::InvalidTextAppearance, KrillaResult};
 use crate::form::kind::{Checkbox, Radio};
+use crate::form::FormField;
+use crate::geom::{PathBuilder, Rect, Transform};
+use crate::paint::{Fill, FillRule};
+use crate::serialize::SerializeContext;
+use crate::stream::{Stream, StreamBuilder};
 
 /// Vector artwork for the selected state. No symbol font is required.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -272,6 +272,26 @@ impl Document {
         self.serializer_context.global_objects.forms.fallback_fonts = fonts;
     }
 
+    /// Reject overflow in automatically drawn form text at export.
+    ///
+    /// By default, text is clipped and the entire field value is retained.
+    /// Enable this check to catch line and glyph bounds outside a widget's
+    /// content area, including overlong comb cells and multiline text that
+    /// cannot fit at the minimum automatic size. Each placement is checked
+    /// separately. Fixed font sizes are never reduced to make a field pass.
+    ///
+    /// List boxes may scroll, so only rows in the viewport are checked.
+    /// Visible glyphs without verifiable outline metrics (including color
+    /// artwork) and intersecting ink boxes on different lines are rejected.
+    /// This can conservatively reject outlines whose boxes intersect even
+    /// when their painted shapes do not. Overlap within one shaped line is
+    /// allowed for joining and combining marks. Future edits and custom
+    /// streams are outside this check.
+    #[cfg(feature = "simple-text")]
+    pub fn set_strict_form_text_fit(&mut self, strict: bool) {
+        self.serializer_context.global_objects.forms.strict_text_fit = strict;
+    }
+
     /// Enable additional checks for interactive form appearances at export.
     ///
     /// By default these are disabled. The checks reject missing glyphs in

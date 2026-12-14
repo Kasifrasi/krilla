@@ -3,31 +3,20 @@
 mod comb;
 mod frame;
 mod layout;
-use frame::Frame;
-use layout::{Layout, Run};
-use unicode_bidi::ParagraphBidiInfo;
+mod overflow;
 mod style;
 mod toggle;
-use super::kind::{ComboBox, ListBox};
-pub use style::{FontSize, TextFieldStyle};
-pub use toggle::ToggleSymbol;
-use unicode_segmentation::UnicodeSegmentation;
-
-pub(crate) enum Automatic {
-    Text(Box<TextWidgetStyle>),
-    Inherit,
-    Toggle(ToggleSymbol),
-    Button(Box<TextWidgetStyle>),
-    Signature(String, Box<TextWidgetStyle>),
-}
 
 use std::collections::HashMap;
 
 use pdf_writer::{types::FieldFlags, Ref};
+use unicode_bidi::ParagraphBidiInfo;
 
-use super::{
-    kind::Text, variable_text::TextAlignment, FieldKind, FieldTree, FormField, Node, HARD_BREAKS,
-};
+use frame::Frame;
+use layout::{Layout, Run};
+
+use super::kind::{ComboBox, ListBox, Text};
+use super::{variable_text::TextAlignment, FieldKind, FieldTree, FormField, Node, HARD_BREAKS};
 use crate::annotation::{
     AnnotationType, SimpleAppearanceStream, WidgetAnnotation, WidgetAnnotationKind,
 };
@@ -38,7 +27,18 @@ use crate::page::InternalPage;
 use crate::paint::{Fill, FillRule};
 use crate::serialize::SerializeContext;
 use crate::stream::{Stream, StreamBuilder};
-use crate::text::{shape::naive_shape, Font, Glyph, TextDirection};
+use crate::text::{Font, Glyph};
+
+pub use style::{FontSize, TextFieldStyle};
+pub use toggle::ToggleSymbol;
+
+pub(crate) enum Automatic {
+    Text(Box<TextWidgetStyle>),
+    Inherit,
+    Toggle(ToggleSymbol),
+    Button(Box<TextWidgetStyle>),
+    Signature(String, Box<TextWidgetStyle>),
+}
 
 /// Drawing settings for the initial appearance of a text widget.
 /// Set the field's variable appearance separately for subsequent edits in a viewer.
@@ -201,6 +201,7 @@ impl TextWidgetStyle {
         sc: &mut SerializeContext,
         chunks: &mut ChunkContainer,
     ) -> KrillaResult<Stream> {
+        let strict_fit = sc.global_objects.forms.strict_text_fit;
         let multiline = matches!(content, Content::Text(_, true) | Content::List(_));
         let button = matches!(content, Content::Caption(_));
         let TextWidgetStyle {
@@ -222,11 +223,12 @@ impl TextWidgetStyle {
         }
         let clip = Rect::from_ltrb(inset, inset, w - inset, h - inset)
             .ok_or(InvalidTextAppearance("invalid content area"))?;
+        let version = sc.serialize_settings().pdf_version();
         let layout = Layout::new(
             &font,
             &sc.global_objects.forms.fallback_fonts,
             &content,
-            sc.serialize_settings().pdf_version(),
+            version,
         );
         let auto = font_size == 0.0;
         let font_size = if auto {
@@ -294,25 +296,18 @@ impl TextWidgetStyle {
             }
             Content::Text(text, true) => {
                 normalized = text.replace("\r\n", "\n").replace('\t', " ");
-                let mut lines = Vec::new();
-                for paragraph in normalized.split(HARD_BREAKS) {
-                    if lines.len() >= limit {
-                        break;
-                    }
-                    wrap(
-                        paragraph,
-                        &layout,
-                        font_size,
-                        clip.width(),
-                        limit,
-                        &mut lines,
-                    );
+                let flow = multiline_layout(&normalized, &layout, font_size, clip, line_height);
+                if strict_fit && overflow::exceeds(flow.height, clip.height()) {
+                    return Err(InvalidTextAppearance(
+                        "multiline text exceeds widget height",
+                    ));
                 }
-                lines
+                flow.lines
             }
             Content::Text(text, false) | Content::Caption(text) => vec![layout.shape(text)],
         };
         let mut runs = Vec::new();
+        let mut rows = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
             if line.iter().any(|r| r.text.contains(HARD_BREAKS)) {
                 return Err(InvalidTextAppearance("unexpected line break"));
@@ -335,18 +330,41 @@ impl TextWidgetStyle {
                 let cell = cells[i];
                 (cell.left() + (cell.width() - width) * 0.5, baseline)
             } else {
-                let x = match alignment {
-                    TextAlignment::Left => inset,
-                    TextAlignment::Center => (w - width) * 0.5,
-                    TextAlignment::Right => w - inset - width,
-                };
+                let x = inset
+                    + match alignment {
+                        TextAlignment::Left => 0.,
+                        TextAlignment::Center => (clip.width() - width) * 0.5,
+                        TextAlignment::Right => clip.width() - width,
+                    };
                 (x, baseline + i as f32 * line_height)
             };
             if !width.is_finite() || !x.is_finite() || !y.is_finite() {
                 return Err(InvalidTextAppearance("invalid text metrics"));
             }
+            if strict_fit {
+                let bounds = cells.as_ref().map_or(clip, |c| c[i]);
+                let available = bounds.width();
+                // The last partially visible row of a scrollable list is
+                // deliberately clipped. Still check its horizontal bounds.
+                let partial = matches!(content, Content::List(_))
+                    && i > 0
+                    && (i + 1) as f32 * line_height > clip.height();
+                if overflow::exceeds(width, available) {
+                    return Err(InvalidTextAppearance("text exceeds available width"));
+                }
+                overflow::check_line(
+                    &line,
+                    x,
+                    y,
+                    font_size,
+                    bounds,
+                    partial,
+                    multiline.then_some(&mut rows),
+                )?;
+            }
             runs.push((i, x, y, line));
         }
+        overflow::check_overlap(rows)?;
         let mut builder = StreamBuilder::new(sc, chunks, Transform::identity());
         let mut surface = builder.surface_with_bbox(frame.bounds);
         frame.start(&mut surface, button);
@@ -374,9 +392,10 @@ impl TextWidgetStyle {
                 surface.push_clip_path(&cell.finish().unwrap(), &FillRule::NonZero);
             }
             for run in line {
+                let width = run.width(font_size);
                 let pos = Point::from_xy(x, y);
-                x += run.width(font_size);
                 surface.draw_glyphs(pos, &run.glyphs, run.font, run.text, font_size, false);
+                x += width;
             }
             if cells.is_some() {
                 surface.pop();
@@ -395,6 +414,35 @@ impl TextWidgetStyle {
     }
 }
 
+#[derive(Default)]
+struct Flow<'a> {
+    lines: Vec<Vec<Run<'a>>>,
+    height: f32,
+}
+
+// Resolve the same paragraph geometry during fitting and actual drawing.
+// All offsets are relative to the first baseline inside the content box.
+fn multiline_layout<'a>(
+    text: &'a str,
+    layout: &Layout<'_>,
+    size: f32,
+    clip: Rect,
+    line_height: f32,
+) -> Flow<'a> {
+    let mut flow = Flow::default();
+    let limit = (clip.height() / line_height).ceil() as usize + 1;
+    for segment in text.split(HARD_BREAKS) {
+        wrap(segment, layout, size, clip.width(), limit, &mut flow.lines);
+        if flow.lines.len() >= limit {
+            flow.lines.pop();
+            flow.height = f32::INFINITY;
+            return flow;
+        }
+    }
+    flow.height = flow.lines.len() as f32 * line_height;
+    flow
+}
+
 // Measure the paragraph once in logical order, then reshape each visible
 // line so the new line boundaries participate in shaping.
 fn wrap<'a>(
@@ -411,21 +459,22 @@ fn wrap<'a>(
         for mut glyph in run.glyphs {
             glyph.text_range.start += run.offset;
             glyph.text_range.end += run.offset;
-            glyphs.push(glyph);
+            let advance = glyph.x_advance(size);
+            glyphs.push((glyph.text_range(), advance));
         }
     }
     let push = |lines: &mut Vec<Vec<Run<'a>>>, start: usize, end: usize| {
         let line = text[start..end].trim_end_matches(' ');
         lines.push(layout.shape_line(&paragraph, start..start + line.len()));
     };
-    glyphs.sort_by_key(|g| g.text_range().start);
+    glyphs.sort_by_key(|g| g.0.start);
     let mut breaks = unicode_linebreak::linebreaks(text).peekable();
     let mut start = 0;
     let mut used = 0.0;
     let mut last_break = None;
-    for cluster in glyphs.chunk_by(|a, b| a.text_range() == b.text_range()) {
-        let range = cluster[0].text_range();
-        let advance: f32 = cluster.iter().map(|g| g.x_advance(size)).sum();
+    for cluster in glyphs.chunk_by(|a, b| a.0 == b.0) {
+        let range = cluster[0].0.clone();
+        let advance: f32 = cluster.iter().map(|g| g.1).sum();
         let pos = range.start;
         while let Some(&(offset, _)) = breaks.peek() {
             if offset > pos {

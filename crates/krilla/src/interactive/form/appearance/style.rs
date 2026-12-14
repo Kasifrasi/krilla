@@ -1,9 +1,19 @@
 //! Shared field styling and size selection for the initial appearance.
-use super::*;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::{multiline_layout, Automatic, Content, Layout, TextWidgetStyle};
+use crate::annotation::{SimpleAppearanceStream, WidgetAnnotation};
 use crate::color::rgb;
+use crate::error::{KrillaError::InvalidTextAppearance, KrillaResult};
+use crate::form::kind::{ComboBox, ListBox, Text};
 use crate::form::variable_text::{
-    FormFont, VariableAppearance, VariableAppearanceData, VariableText,
+    FormFont, TextAlignment, VariableAppearance, VariableAppearanceData, VariableText,
 };
+use crate::form::{FieldKind, FormField};
+use crate::geom::Rect;
+use crate::stream::Stream;
+use crate::text::Font;
 
 /// Size of editable text and its initial appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,28 +158,15 @@ pub(super) fn fit(font: &Layout<'_>, content: &Content<'_>, clip: Rect) -> f32 {
             let leading = font.bbox_height.max(font.ascent - font.descent) / em;
             for points in (5..=12).rev() {
                 let size = points as f32;
-                let rows = (clip.height() / (leading * size)).floor() as usize;
-                if rows == 0 {
+                let height = leading * size;
+                if height > clip.height() {
                     continue;
                 }
-                let mut lines = Vec::new();
-                for paragraph in text.split(HARD_BREAKS) {
-                    wrap(
-                        paragraph,
-                        font,
-                        size,
-                        clip.width(),
-                        rows.saturating_add(1),
-                        &mut lines,
-                    );
-                    if lines.len() > rows {
-                        break;
-                    }
-                }
-                if lines.len() <= rows
-                    && lines
-                        .iter()
-                        .all(|l| l.iter().map(|run| run.width(size)).sum::<f32>() <= clip.width())
+                let flow = multiline_layout(&text, font, size, clip, height);
+                if flow.height <= clip.height()
+                    && flow.lines.iter().all(|line| {
+                        line.iter().map(|run| run.width(size)).sum::<f32>() <= clip.width()
+                    })
                 {
                     return size;
                 }

@@ -1,11 +1,16 @@
 //! Shared itemization for fitting, line breaking and drawing form text.
-use super::*;
-use crate::form::variable_text::needs_glyph;
-use crate::text::{cid::can_draw_fallback, KrillaGlyph};
-use skrifa::{charmap::Charmap, MetadataProvider};
+
 use std::ops::Range;
+
+use skrifa::{charmap::Charmap, MetadataProvider};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 use unicode_script::{Script, UnicodeScript};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::Content;
+use crate::text::{
+    cid::can_draw_fallback, shape::naive_shape, Font, Glyph, KrillaGlyph, TextDirection,
+};
 
 pub(super) struct Run<'a> {
     pub font: Font,
@@ -35,7 +40,7 @@ impl<'f> Layout<'f> {
     pub fn new(
         primary: &'f Font,
         fallback: &'f [Font],
-        content: &Content<'_>,
+        content: &Content<'f>,
         version: crate::configure::PdfVersion,
     ) -> Self {
         let fonts = std::iter::once(primary)
@@ -80,20 +85,6 @@ impl<'f> Layout<'f> {
         layout
     }
 
-    fn select(&self, grapheme: &str) -> usize {
-        if self.fonts.len() == 1 {
-            return 0;
-        }
-        self.fonts
-            .iter()
-            .position(|(_, map)| {
-                grapheme
-                    .chars()
-                    .all(|ch| !needs_glyph(ch) || map.map(ch).is_some_and(|gid| gid.to_u32() != 0))
-            })
-            .unwrap_or(0)
-    }
-
     pub fn shape<'a>(&self, text: &'a str) -> Vec<Run<'a>> {
         self.shape_line(&ParagraphBidiInfo::new(text, None), 0..text.len())
     }
@@ -108,7 +99,7 @@ impl<'f> Layout<'f> {
         let levels = para.has_rtl().then(|| para.reordered_levels(line.clone()));
         let mut spans: Vec<Span> = Vec::new();
         for (start, cluster) in text.grapheme_indices(true) {
-            let font = self.select(cluster);
+            let font = self.fonts[self.select(cluster)].0;
             let level = levels
                 .as_ref()
                 .map_or(Level::ltr(), |v| v[line.start + start]);
@@ -136,11 +127,12 @@ impl<'f> Layout<'f> {
         // Reorder whole spans. The shaper handles glyph order, ligatures
         // and mirrored characters inside each span.
         let levels: Vec<_> = spans.iter().map(|s| s.level).collect();
-        ParagraphBidiInfo::reorder_visual(&levels)
-            .into_iter()
-            .map(|i| {
+        let order = ParagraphBidiInfo::reorder_visual(&levels);
+        order
+            .iter()
+            .map(|&i| {
                 let span = &spans[i];
-                let font = self.fonts[span.font].0;
+                let font = span.font;
                 let direction = if span.level.is_rtl() {
                     TextDirection::RightToLeft
                 } else {
@@ -156,11 +148,27 @@ impl<'f> Layout<'f> {
             })
             .collect()
     }
+
+    fn select(&self, grapheme: &str) -> usize {
+        if self.fonts.len() == 1 {
+            return 0;
+        }
+        self.fonts
+            .iter()
+            .position(|(_, map)| {
+                grapheme.chars().all(|c| {
+                    let c = if c == '\t' { ' ' } else { c };
+                    !crate::form::variable_text::needs_glyph(c)
+                        || map.map(c).is_some_and(|g| g.to_u32() != 0)
+                })
+            })
+            .unwrap_or(0)
+    }
 }
 
-struct Span {
+struct Span<'f> {
     range: Range<usize>,
-    font: usize,
+    font: &'f Font,
     level: Level,
     script: Option<Script>,
 }
@@ -178,7 +186,7 @@ pub(super) fn comb_cells(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::comb_cells;
 
     #[test]
     fn comb_reorders_clusters_without_reversing_digits() {

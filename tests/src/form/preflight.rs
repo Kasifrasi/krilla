@@ -306,3 +306,55 @@ fn ua2_label_needs_content_after_artifact_removal() {
         }
     }
 }
+
+#[test]
+fn text_fit_checks_each_placement_after_layout() {
+    use krilla::form::kind::Text;
+    let export = |mut field: FormField<Text>, strict, size, w, h| {
+        let font = Font::new(crate::NOTO_SANS.clone(), 0).unwrap();
+        let style = TextFieldStyle::new(font, size).unwrap();
+        field.set_text_style(&style);
+        let mut doc = Document::new_with(crate::settings_1());
+        doc.set_strict_form_text_fit(strict);
+        for rect in [wh_to_rect(240., 80.), wh_to_rect(w, h)] {
+            let mut page = doc.start_page();
+            let widget = field.new_widget_styled(rect);
+            page.add_widget_annotation(&mut field, widget.into());
+        }
+        let mut tree = FieldTree::new();
+        tree.push(field);
+        doc.set_field_tree(tree);
+        doc.finish()
+    };
+    let field = |s: &str| FormField::text("value".into()).with_value(Some(s.into()));
+    let fixed = FontSize::Fixed(12.);
+    let clipped = export(field("WIDE"), false, fixed, 20., 24.).unwrap();
+    assert!(String::from_utf8_lossy(&clipped).contains("/V (WIDE)"));
+    export(field("WIDE"), true, FontSize::Auto, 20., 24.).unwrap();
+    assert!(matches!(
+        export(field("WIDE"), true, fixed, 20., 24.),
+        Err(InvalidTextAppearance("text exceeds available width"))
+    ));
+    assert!(matches!(
+        export(field("A"), true, fixed, 80., 8.),
+        Err(InvalidTextAppearance("glyph exceeds widget bounds"))
+    ));
+    assert!(matches!(
+        export(
+            field("W").with_comb(true).with_max_length(Some(8)),
+            true,
+            fixed,
+            50.,
+            24.
+        ),
+        Err(InvalidTextAppearance("text exceeds available width"))
+    ));
+    for size in [fixed, FontSize::Auto] {
+        assert!(matches!(
+            export(field("a\n\n\nb").with_multiline(true), true, size, 90., 13.),
+            Err(InvalidTextAppearance(
+                "multiline text exceeds widget height"
+            ))
+        ));
+    }
+}
