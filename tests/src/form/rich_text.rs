@@ -294,6 +294,45 @@ fn pdf20_preserves_space_runs_in_styled_text() {
 }
 
 #[test]
+fn tracking_requires_pdf20() {
+    let normal = RichTextStyle::default();
+    let v = RichText::new().with_span("AB", normal.with_letter_spacing(2.).unwrap());
+    let field = || {
+        FormField::text("notes".into())
+            .with_multiline(true)
+            .with_rich_value(Some(v.clone()))
+    };
+    assert!(finish(version(PdfVersion::Pdf17), field(), false).is_err());
+    let pdf = finish(version(PdfVersion::Pdf20), field(), false).unwrap();
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains(r#"xfa:spec="3.3""#));
+    assert!(normal.with_letter_spacing(f32::INFINITY).is_err());
+}
+
+#[test]
+fn rich_scaling_and_kerning_require_pdf20() {
+    use krilla::form::rich_text::KerningMode;
+    let normal = RichTextStyle::default();
+    for invalid in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(normal.with_font_scale(invalid, 100.).is_err());
+        assert!(normal.with_font_scale(100., invalid).is_err());
+    }
+    for style in [
+        normal.with_font_scale(100., 50.).unwrap(),
+        normal.with_font_scale(150., 100.).unwrap(),
+        normal.with_kerning(KerningMode::Pair),
+        normal.with_kerning(KerningMode::None),
+    ] {
+        let value = RichText::new().with_span("AV", style);
+        let field = FormField::text("notes".into()).with_rich_value(Some(value));
+        assert!(matches!(
+            finish(version(PdfVersion::Pdf17), field, false),
+            Err(KrillaError::InvalidTextAppearance(_))
+        ));
+    }
+}
+
+#[test]
 fn rich_decoration_keywords_and_version_limits() {
     use krilla::form::rich_text::UnderlineStyle::*;
     let normal = RichTextStyle::default();

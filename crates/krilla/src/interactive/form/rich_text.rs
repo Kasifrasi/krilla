@@ -49,6 +49,16 @@ pub(super) fn uses_xfa_33(version: PdfVersion) -> bool {
     version >= PdfVersion::Pdf20
 }
 
+/// Horizontal kerning in XFA rich text (PDF 2.0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KerningMode {
+    /// Suppress pair kerning. This is the XFA default.
+    #[default]
+    None,
+    /// Use the face's kerning data for adjacent glyphs.
+    Pair,
+}
+
 /// Decoration applied to a span.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextDecoration {
@@ -82,6 +92,12 @@ pub(super) struct Paragraph {
     pub justify: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Spacing {
+    Points(FiniteF32),
+    Em(FiniteF32),
+}
+
 /// Inline formatting. Unspecified properties use the field's editing style.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RichTextStyle {
@@ -89,6 +105,9 @@ pub struct RichTextStyle {
     pub(super) underline: Option<UnderlineStyle>,
     pub(super) line_through: bool,
     pub(super) size: Option<FiniteF32>,
+    pub(super) spacing: Option<Spacing>,
+    pub(super) scale: Option<[FiniteF32; 2]>,
+    pub(super) kerning: Option<KerningMode>,
     pub(super) shift: Option<FiniteF32>,
     pub(super) alignment: Option<TextAlignment>,
     pub(super) paragraph: Paragraph,
@@ -174,6 +193,44 @@ impl RichTextStyle {
         self
     }
 
+    /// Add tracking in points between shaped clusters. Requires PDF 2.0.
+    /// Combining marks and glyphs inside a ligature stay together.
+    pub fn with_letter_spacing(mut self, points: f32) -> KrillaResult<Self> {
+        self.spacing = Some(Spacing::Points(
+            FiniteF32::new(points)
+                .ok_or(InvalidTextAppearance("invalid rich text letter spacing"))?,
+        ));
+        Ok(self)
+    }
+
+    /// Add tracking in ems, relative to the resolved point size of the run.
+    /// This also follows automatic fitting. Requires PDF 2.0.
+    pub fn with_letter_spacing_em(mut self, em: f32) -> KrillaResult<Self> {
+        self.spacing = Some(Spacing::Em(
+            FiniteF32::new(em).ok_or(InvalidTextAppearance("invalid rich text letter spacing"))?,
+        ));
+        Ok(self)
+    }
+
+    /// Scale glyphs horizontally and vertically about their baseline.
+    /// Both values are positive percentages (100 is the natural size).
+    /// Letter spacing and baseline shifts stay in points. Requires PDF 2.0.
+    pub fn with_font_scale(mut self, horizontal: f32, vertical: f32) -> KrillaResult<Self> {
+        let percent = |value| {
+            FiniteF32::new(value)
+                .filter(|n| n.get() / 100. > 0.)
+                .ok_or(InvalidTextAppearance("invalid rich text font scale"))
+        };
+        self.scale = Some([percent(horizontal)?, percent(vertical)?]);
+        Ok(self)
+    }
+
+    /// Select pair kerning for this span. Requires PDF 2.0.
+    pub fn with_kerning(mut self, mode: KerningMode) -> Self {
+        self.kerning = Some(mode);
+        self
+    }
+
     /// Select a text color.
     pub fn with_color(mut self, color: rgb::Color) -> Self {
         self.color = Some(color);
@@ -203,10 +260,40 @@ impl RichTextStyle {
     }
 
     pub(super) fn needs_xfa_33(&self) -> bool {
-        self.needs_extended_decoration()
+        self.spacing.is_some()
+            || self.scale.is_some()
+            || self.kerning.is_some()
+            || self.needs_extended_decoration()
+    }
+
+    // XFA 3.3, chapter 27. All three properties first appeared in XFA 2.8.
+    pub(super) fn write_spacing_css(&self, css: &mut String) {
+        if let Some(spacing) = self.spacing {
+            let (n, unit) = match spacing {
+                Spacing::Points(n) => (n, "pt"),
+                Spacing::Em(n) => (n, "em"),
+            };
+            write!(css, "letter-spacing:{}{unit};", n.get()).unwrap();
+        }
+        if let Some([x, y]) = self.scale {
+            write!(
+                css,
+                "xfa-font-horizontal-scale:{}%;xfa-font-vertical-scale:{}%;",
+                x.get(),
+                y.get()
+            )
+            .unwrap();
+        }
+        if let Some(mode) = self.kerning {
+            css.push_str(match mode {
+                KerningMode::None => "kerning-mode:none;",
+                KerningMode::Pair => "kerning-mode:pair;",
+            });
+        }
     }
 
     fn inline_css(self, css: &mut String) {
+        self.write_spacing_css(css);
         if let Some(size) = self.size {
             write!(css, "font-size:{}pt;", size.get()).unwrap();
         }

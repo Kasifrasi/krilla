@@ -84,6 +84,9 @@ impl RichTextStyle {
         self.color = self.color.or(parent.color);
         self.size = self.size.or(parent.size);
         self.shift = self.shift.or(parent.shift);
+        self.spacing = self.spacing.or(parent.spacing);
+        self.scale = self.scale.or(parent.scale);
+        self.kerning = self.kerning.or(parent.kerning);
         if self.underline.is_none() && !self.line_through {
             self.underline = parent.underline;
             self.line_through = parent.line_through;
