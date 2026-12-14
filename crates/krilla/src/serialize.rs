@@ -514,6 +514,13 @@ impl SerializeContext {
             .clone()
     }
 
+    pub(crate) fn validates_accessibility(&self) -> bool {
+        self.serialize_settings
+            .validators()
+            .accessibility()
+            .is_some()
+    }
+
     pub(crate) fn validation_store(&mut self) -> &mut ValidationStore {
         &mut self.validation_store
     }

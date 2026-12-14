@@ -40,6 +40,7 @@ use crate::interchange::embed::EmbedError;
 use crate::metadata::write_extension_schemas;
 use crate::metadata::xmp::{Namespace, PropertyDescription, Schema, SimpleType};
 use crate::surface::Location;
+use crate::tagging::AnnotationIdentifier;
 use crate::text::Font;
 use crate::text::GlyphId;
 
@@ -129,6 +130,10 @@ pub enum ValidationError {
     MissingAnnotationAltText(Option<Location>),
     /// A form field is missing an alt name.
     MissingFieldAltName(Option<Location>),
+    /// A visible widget is not a direct child of a Form structure element.
+    WidgetOutsideForm(Option<Location>),
+    /// A Form structure element does not contain exactly one widget reference.
+    InvalidFormTag(Option<Location>),
     /// The date of the document is missing.
     // We need this because for some standards we need to add the
     // xmp:History attribute.
@@ -603,6 +608,10 @@ pub enum Archival {
 impl Archival {
     fn prohibits(self, error: &ValidationError) -> bool {
         match (self, error) {
+            // ISO 14289-1, 7.18.4 applies only to the accessibility validator.
+            (_, ValidationError::WidgetOutsideForm(_) | ValidationError::InvalidFormTag(_)) => {
+                false
+            }
             // Forbidden under all PDF/A-1 profiles.
             (
                 Self::A1_A | Self::A1_B,
@@ -1230,6 +1239,8 @@ pub enum Accessibility {
     /// Annotations:
     /// - Annotations should be present in the tag tree in the correct
     ///   reading order.
+    /// - Supply a meaningful alternate name for each field. Give each visible
+    ///   widget its own Form tag, including repeated widgets of one field.
     ///
     /// Fonts:
     /// - You should only use fonts that are legally embeddable in a file for unlimited,
@@ -1254,6 +1265,8 @@ impl Accessibility {
                 | ValidationError::MissingDocumentOutline
                 | ValidationError::MissingAnnotationAltText(_)
                 | ValidationError::MissingFieldAltName(_)
+                | ValidationError::WidgetOutsideForm(_)
+                | ValidationError::InvalidFormTag(_)
                 | ValidationError::EmbeddedFile(EmbedError::MissingDescription, _)
                 | ValidationError::MissingTagging
                 | ValidationError::EmbeddedPDF(_)
@@ -1367,6 +1380,8 @@ fn builtin_schema(namespace: XmpNamespace) -> Schema {
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ValidationStore {
+    /// Widget visibility and source location survive page serialization for PDF/UA tagging.
+    pub(crate) widgets: HashMap<AnnotationIdentifier, (bool, Option<Location>)>,
     /// Maps from the name of a Separation colorant to a hash of its fallback
     /// color. Used to track that a name is only ever matched with a single
     /// fallback color. Since Krilla manages the `tintTransform` functions,

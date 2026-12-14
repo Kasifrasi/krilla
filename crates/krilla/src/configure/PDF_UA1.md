@@ -129,7 +129,12 @@ See `README.md` for the meaning of each color.
 - krilla always writes the `TabOrder` property for pages that have a struct parent. 🟢
 
 7.18.4
-- krilla does not support widget annotations. 🔵
+- Krilla requires a nonempty field alternate name (/TU). 🟢
+- Visible widgets must be direct children of Form elements. Widgets outside
+  the effective crop box are exempt from the parent check. 🟢
+- Krilla emits no PrintField Role attribute. Each Form element must contain
+  exactly one widget object reference. 🟢
+- Check meaningful labels, reading order and keyboard operation manually. 🟣
 
 7.18.5
 - The best practices for link tagging are documented. 🟣

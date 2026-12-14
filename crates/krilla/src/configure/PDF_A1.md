@@ -139,20 +139,20 @@ when a PostScript function is used. 🟢
 - krilla always sets the `F` flag for annotations. 🟢
 - krilla does not support text annotations. 🔵
 - krilla does not set the C key of annotations. 🔵
-- krilla does never write an appearence dictionary. 🔵
+- Widget appearances include /N. Rollover and down streams trigger AnnotationHasConditionalAppearance. 🟢
 
 
 ## 6.6 Action
 
 6.6.1:
-- krilla does not support the `Launch`, `Sound`, `Movie`, `ResetForm`, `ImportData`, `Hide`,
+- krilla does not support the `Launch`, `Sound`, `Movie`, `ImportData`, `Hide`,
   `JavaScript` actions. 🔵
 - krilla does not use the `set-state` and `no-op` actions. 🔵
 - krilla does not support named actions. 🔵
-- krilla does not support interactive forms. 🔵
+- ResetForm triggers ContainsMutatingAction. 🟢
 
 6.6.2:
-- krilla does not support widget annotations. 🔵
+- Widget additional actions trigger ContainsAdditionalActions. 🟢
 - krilla does not write an AA entry in the document catalog. 🟢
 - krilla does not write an AA entry for pages. 🟢
 
@@ -224,4 +224,4 @@ leaf `SpanTag` struct passed to `Surface::start_tagged` method instead of the
 `Tag` struct in the structure tree
 
 # 6.9 Interactive Forms
-krilla does not support interactive forms. 🔵
+Widgets carry their own normal appearance. Krilla omits NeedAppearances. 🟢

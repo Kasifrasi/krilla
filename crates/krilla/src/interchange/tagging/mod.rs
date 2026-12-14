@@ -1149,6 +1149,7 @@ impl TagGroup {
 
         attributes.finish();
 
+        validate_widget_tags(sc, Some(&self.tag), &children_refs);
         serialize_children(
             sc,
             elem_ref,
@@ -1262,6 +1263,7 @@ impl TagTree {
                 struct_elem.lang(TextStr(lang));
             }
         }
+        validate_widget_tags(sc, None, &children_refs);
         serialize_children(
             sc,
             root_ref,
@@ -1283,6 +1285,37 @@ impl TagTree {
             }
         }
         Ok(())
+    }
+}
+
+// ISO 14289-1, 7.18.4. Check the actual children after dummy identifiers
+// have been removed. The automatically generated Document root has no TagKind.
+fn validate_widget_tags(
+    sc: &mut SerializeContext,
+    parent: Option<&TagKind>,
+    children: &[Reference],
+) {
+    if !sc.validates_accessibility() {
+        return;
+    }
+    let form = parent.filter(|kind| matches!(kind, TagKind::Form(_)));
+    let mut has_widget = false;
+    for child in children {
+        if let Reference::ContentIdentifier(IdentifierType::AnnotationIdentifier(id)) = child {
+            if let Some(&(visible, location)) = sc.validation_store().widgets.get(id) {
+                has_widget = true;
+                if visible && form.is_none() {
+                    sc.register_validation_error(ValidationError::WidgetOutsideForm(location));
+                }
+            }
+        }
+    }
+
+    // Krilla does not emit a PrintField Role attribute on Form elements.
+    if let Some(tag) = form {
+        if children.len() != 1 || !has_widget {
+            sc.register_validation_error(ValidationError::InvalidFormTag(tag.location()));
+        }
     }
 }
 

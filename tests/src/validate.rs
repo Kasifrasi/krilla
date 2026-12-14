@@ -1,3 +1,5 @@
+mod forms;
+
 use krilla::action::{ActionFieldFilter, LinkAction, ResetFormAction};
 use krilla::annotation::{Annotation, LinkAnnotation, Target};
 use krilla::color::{rgb, separation};
@@ -312,9 +314,15 @@ fn reset_form_action_document_impl(document: &mut Document) {
             .with_action_mouse_press(Some(ResetFormAction::new(ActionFieldFilter::All).into())),
     )
     .with_location(Some(annot_loc));
-    page.add_widget_annotation(&mut button, annot);
+    let id = page.add_widget_annotation(&mut button, annot);
 
     page.finish();
+
+    let mut group = TagGroup::new(Tag::Form);
+    group.push(id);
+    let mut tags = TagTree::new();
+    tags.push(group);
+    document.set_tag_tree(tags);
 
     let mut field_tree = FieldTree::new();
     field_tree.push(button);
@@ -942,6 +950,7 @@ fn validate_pdf_ua1_missing_requirements() {
             ValidationError::MissingAnnotationAltText(Some(annot_loc)),
             ValidationError::MissingFieldAltName(Some(button_loc)),
             ValidationError::MissingAltText(Some(formula_loc)),
+            ValidationError::WidgetOutsideForm(Some(button_annot_loc)),
             ValidationError::NoDocumentTitle
         ]
     )

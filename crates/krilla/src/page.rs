@@ -235,6 +235,9 @@ impl<'a> Page<'a> {
 
     /// Add a widget annotation to the page.
     ///
+    /// For PDF/UA-1, put the returned identifier in its own [Form](crate::tagging::Tag::Form)
+    /// tag group, even when multiple widgets share a field.
+    ///
     /// The given field must be the same where annotation was created from.
     /// Passing a different field is a logic error and may result in an invalid PDF.
     ///
@@ -260,6 +263,21 @@ impl<'a> Page<'a> {
 
         let annot_index = self.annotations.len();
         let ai = AnnotationIdentifier::new(self.page_index, annot_index);
+        if self.sc.validates_accessibility() {
+            // Widgets are always printed and never hidden. The crop box is
+            // limited by the media box, in the same coordinates as the widget.
+            let media = self.page_settings.media_box();
+            let crop = self.page_settings.crop_box().unwrap_or(media);
+            let visible = media
+                .to_tsp()
+                .intersect(&crop.to_tsp())
+                .and_then(|area| area.intersect(&widget.rect().to_tsp()))
+                .is_some();
+            self.sc
+                .validation_store()
+                .widgets
+                .insert(ai, (visible, annotation.location));
+        }
         let struct_parent = self.sc.register_annotation_parent(ai);
         annotation.struct_parent = struct_parent;
         self.add_annotation(annotation);

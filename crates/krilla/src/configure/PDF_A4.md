@@ -118,21 +118,22 @@ See `README.md` for the meaning of each color.
 ## 6.3 Annotations
 
 ### 6.3.1 Annotation types
-- krilla only supports link annotations. 🟢
+- Krilla supports link and widget annotations. 🟢
 
 ### 6.3.2 Annotation dictionaries
 - Annotation dictionaries always contain the `F` key and sets the values accordingly. 🟢
 - krilla does not support text annotations. 🟢
 
 ### 6.3.3 Annotation appearances
-- This section only contains provisions for readers. 🟢
+- Widgets carry normal appearances. Rollover and down streams trigger AnnotationHasConditionalAppearance. 🟢
 
 ### 6.3.4 Display of annotation contents
-- krilla does not use appearence dictionaries. 🟢
+- Widget appearances are supplied by the caller or generated for single-line text. 🟢
 
 ## 6.4 Interactive forms
 
-- krilla does not support interactive forms. 🟢
+- Krilla omits NeedAppearances and XFA. 🟢
+- Text fields currently require a standard editing font, which fails PDF 2.0 export even with a valid initial appearance. 🟠
 
 ## 6.5 Digital signatures
 
@@ -147,7 +148,7 @@ See `README.md` for the meaning of each color.
 - krilla does not support JavaScript actions. 🟢
 
 ### 6.6.3 Trigger events
-- krilla does not use the `AA` entry anywhere. 🟢
+- Widget mouse press uses /AA/D. ResetForm remains prohibited under 6.6.1. 🟢
 
 ### 6.6.4 Handling of GoToR, GoToE, URI and SubmitForm actions
 - This section only contains provisions for readers. 🟢
