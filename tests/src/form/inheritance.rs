@@ -18,6 +18,163 @@ fn editing() -> VariableAppearance {
 }
 
 #[test]
+fn form_roots_and_widget_appearances_are_independent() {
+    use krilla::action::JavaScriptAction;
+    use krilla::form::appearance::{FontSize, TextFieldStyle};
+
+    for settings in [crate::settings_1(), crate::settings_25()] {
+        let mut doc = Document::new_with(settings);
+        doc.set_widget_layout(WidgetLayout::MergeSingle);
+        let mut page = doc.start_page();
+        let mut surface = page.surface();
+        surface.set_fill(Some(red_fill(1.)));
+        surface.draw_path(&rect_to_path(5., 5., 20., 20.));
+        let stream = square_stream(surface.stream_builder(), blue_fill(1.));
+        surface.finish();
+        let style = TextFieldStyle::new(
+            Font::new(crate::NOTO_SANS.clone(), 0).unwrap(),
+            FontSize::Auto,
+        )
+        .unwrap();
+        let mut combo = FormField::combobox("choice".into())
+            .with_options(vec![ChoiceOption::new("de".into(), Some("Deutsch".into()))])
+            .with_value(Some(0))
+            .with_text_style(&style);
+        let widget = combo.new_widget_styled(wh_to_rect(120., 24.));
+        page.add_widget_annotation(&mut combo, widget.into());
+        let mut button = FormField::push_button("go".into());
+        let mut widget = button.new_widget(wh_to_rect(10., 10.), stream);
+        widget.set_action_focus(Some(JavaScriptAction::new("void 0;").unwrap()));
+        page.add_widget_annotation(&mut button, widget.into());
+        page.finish();
+        let mut inner = FieldGroup::new("inner".into());
+        inner.push(combo);
+        let mut outer = FieldGroup::new("outer".into());
+        outer.push(inner);
+        let mut tree = FieldTree::new();
+        tree.push(outer);
+        tree.push(button);
+        doc.set_field_tree(tree);
+        let bytes = doc.finish().unwrap();
+        let pdf = String::from_utf8_lossy(&bytes)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let id = |name: &str| {
+            pdf.split_once(&format!("/T ({name})"))
+                .unwrap()
+                .0
+                .rsplit_once(" 0 obj ")
+                .unwrap()
+                .0
+                .split_whitespace()
+                .last()
+                .unwrap()
+        };
+        let resolve = |reference: &str| {
+            let number = reference.split_once(" 0 R").unwrap().0;
+            pdf.split_once(&format!(" {number} 0 obj "))
+                .unwrap()
+                .1
+                .split_once("endobj")
+                .unwrap()
+                .0
+        };
+        let form = resolve(pdf.split_once("/AcroForm ").unwrap().1);
+        assert!(
+            form.contains(&format!("/Fields [{} 0 R {} 0 R]", id("outer"), id("go"))),
+            "{form}"
+        );
+        assert!(!form.contains("/NeedAppearances"));
+        assert!(!form.contains("/XFA"));
+        for (parent, child) in [("outer", "inner"), ("inner", "choice")] {
+            assert!(object(&pdf, parent).contains(&format!("/Kids [{} 0 R]", id(child))));
+            assert!(object(&pdf, child).contains(&format!("/Parent {} 0 R", id(parent))));
+        }
+        assert!(pdf.contains(&format!("/Annots [{} 0 R {} 0 R]", id("choice"), id("go"))));
+        assert!(resolve(pdf.split_once("/Contents ").unwrap().1).contains("1 0 0 rg"));
+        for (name, bbox) in [("choice", "[0 0 120 24]"), ("go", "[0 0 10 10]")] {
+            let widget = object(&pdf, name);
+            assert!(widget.contains("/Subtype /Widget"));
+            let normal = resolve(widget.split_once("/AP << /N ").unwrap().1);
+            assert!(normal.contains("/Subtype /Form"));
+            assert!(
+                normal.contains(&format!("/BBox {bbox}")),
+                "{}",
+                &normal[..normal.len().min(250)]
+            );
+        }
+        let choice = object(&pdf, "choice");
+        assert!(
+            choice.contains("/V (de)") && choice.contains("/Opt [[(de) (Deutsch)]]"),
+            "{choice}"
+        );
+        assert!(!choice.contains("/RV ") && !choice.contains("/DS "));
+        let actions = object(&pdf, "go")
+            .split_once("/AA << ")
+            .unwrap()
+            .1
+            .split_once(">> >>")
+            .unwrap()
+            .0;
+        assert!(actions.starts_with("/Fo "));
+        for key in ["/K ", "/F ", "/V ", "/C "] {
+            assert!(!actions.contains(key));
+        }
+    }
+}
+
+#[test]
+fn default_appearance_has_only_editing_operators() {
+    for settings in [crate::settings_1(), crate::settings_25()] {
+        let mut doc = Document::new_with(settings);
+        doc.start_page().finish();
+        let mut fields = FieldTree::new();
+        for (name, paint) in [
+            ("plain", None),
+            ("gray", Some(luma::Color::new(0).into())),
+            ("rgb", Some(rgb::Color::new(255, 0, 0).into())),
+            ("cmyk", Some(cmyk::Color::new(0, 0, 0, 255).into())),
+        ] {
+            fields.push(
+                FormField::text(name.into()).with_appearance(VariableAppearance {
+                    paint,
+                    opacity: NormalizedF32::new(0.5).unwrap(),
+                    ..editing()
+                }),
+            );
+        }
+        doc.set_field_tree(fields);
+        let bytes = doc.finish().unwrap();
+        let pdf = String::from_utf8_lossy(&bytes);
+        for name in ["plain", "gray", "rgb", "cmyk"] {
+            let da = object(&pdf, name)
+                .split_once("/DA (")
+                .unwrap()
+                .1
+                .split_once(')')
+                .unwrap()
+                .0
+                .replace("\\n", " ");
+            let operators = da
+                .split_whitespace()
+                .filter(|s| !s.starts_with('/') && s.parse::<f32>().is_err())
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(
+                    operators.as_slice(),
+                    ["Tf", "gs"]
+                        | ["Tf", "gs", "g" | "rg" | "k"]
+                        | ["Tf", "gs", "cs", "scn" | "sc"]
+                ),
+                "{da}"
+            );
+            assert_eq!(operators.len() == 2, name == "plain");
+        }
+    }
+}
+
+#[test]
 fn nested_text_and_document_defaults() {
     for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
         let mut doc = Document::new_with(crate::settings_26());

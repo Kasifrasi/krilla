@@ -98,6 +98,95 @@ fn keeps_explicit_empty_filters_distinct_from_omission() {
 }
 
 #[test]
+fn form_action_filters_and_masks_are_local() {
+    use krilla::page::PageEvent;
+
+    for settings in [crate::settings_1, crate::settings_25] {
+        for (filter, fields, exclude) in [
+            (ActionFieldFilter::All, None, false),
+            (
+                ActionFieldFilter::Include(vec![]),
+                Some("/Fields []"),
+                false,
+            ),
+            (ActionFieldFilter::Exclude(vec![]), Some("/Fields []"), true),
+            (
+                ActionFieldFilter::Include(vec!["rows.value".into()]),
+                Some("/Fields [(rows.value)]"),
+                false,
+            ),
+            (
+                ActionFieldFilter::Include(vec!["rows".into()]),
+                Some("/Fields [(rows)]"),
+                false,
+            ),
+            (
+                ActionFieldFilter::Exclude(vec!["rows".into()]),
+                Some("/Fields [(rows)]"),
+                true,
+            ),
+        ] {
+            // Referencing the form clears ExclFKey, leaving only the filter bit.
+            let submit = SubmitFormAction::new("https://example.invalid".into())
+                .with_format(SubmissionFormat::FdfWith(FdfOptions {
+                    form: FdfForm::Reference,
+                    ..Default::default()
+                }))
+                .with_fields(filter.clone());
+            for (action, subtype) in [
+                (Action::from(submit), "/S /SubmitForm"),
+                (Action::from(ResetFormAction::new(filter)), "/S /ResetForm"),
+            ] {
+                let mut doc = Document::new_with(settings());
+                doc.start_page()
+                    .set_event_action(PageEvent::Open, Some(action));
+                let mut rows = FieldGroup::new("rows".into());
+                rows.push(FormField::checkbox("value".into(), false).with_export(false));
+                let mut tree = FieldTree::new();
+                tree.push(rows);
+                doc.set_field_tree(tree);
+                let pdf = doc.finish().unwrap();
+                let data = String::from_utf8_lossy(&pdf);
+                let object =
+                    |key: &str| data.split("endobj").find(|obj| obj.contains(key)).unwrap();
+                assert!(object("/T (value)").contains("/Ff 4\n"));
+                // Inspect the page action separately from the AcroForm Fields array.
+                let page = object("/Type /Page\n");
+                assert!(page.contains(subtype));
+                let entry =
+                    |prefix: &str| page.lines().map(str::trim).find(|s| s.starts_with(prefix));
+                assert_eq!(entry("/Fields "), fields);
+                assert_eq!(entry("/Flags "), exclude.then_some("/Flags 1"));
+                assert_eq!(entry("/CharSet "), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn import_data_records_xfdf_in_pdf20() {
+    use krilla::action::ImportDataAction;
+    use krilla::page::PageEvent;
+
+    let mut doc = Document::new_with(crate::settings_25());
+    let import = ImportDataAction::new("forms/test.xfdf").unwrap();
+    doc.start_page()
+        .set_event_action(PageEvent::Open, Some(import.into()));
+    let pdf = doc.finish().unwrap();
+    let data = String::from_utf8_lossy(&pdf);
+    let action = data
+        .split_once("/S /ImportData")
+        .unwrap()
+        .1
+        .split_once("endobj")
+        .unwrap()
+        .0;
+    assert!(action.contains("/F <<"));
+    assert!(action.contains("/F (forms/test.xfdf)"));
+    assert!(action.contains("/UF (forms/test.xfdf)"));
+}
+
+#[test]
 fn rejects_link_action_target_without_a_field_tree() {
     let mut doc = Document::new_with(crate::settings_1());
     let action = submit(ActionFieldFilter::Exclude(vec!["missing".into()]));
@@ -155,6 +244,7 @@ fn submit_flags_distinguish_the_wire_formats() {
         let data = String::from_utf8_lossy(&pdf);
         let submit = data.split_once("/S /SubmitForm").unwrap().1;
         let submit = submit.split_once("endobj").unwrap().0;
+        assert!(submit.contains("/FS /URL\n"));
         assert!(submit.contains("/F (https://example.invalid/a%20b/%C3%A4%20c?q=1&x=%2F)"));
         assert!(submit.contains(&format!("/Flags {flags}\n")), "{format:?}");
     }
@@ -233,18 +323,32 @@ fn submit_urls_and_options_are_checked_at_export() {
         export(crate::settings_17(), embedded),
         Err(KrillaError::InvalidSubmitForm(_))
     ));
-    let encoded = action.with_format(SubmissionFormat::UrlEncodedWith {
-        method: HttpMethod::Post,
-        submit_coordinates: false,
-        options: SubmissionOptions {
-            charset: Some(SubmissionCharset::Utf8),
-            ..Default::default()
-        },
-    });
-    assert!(matches!(
-        export(crate::settings_1(), encoded.clone()),
-        Err(KrillaError::InvalidSubmitForm(_))
-    ));
-    let pdf = export(crate::settings_30(), encoded).unwrap();
-    assert!(String::from_utf8_lossy(&pdf).contains("/CharSet (utf-8)"));
+    for (charset, name) in [
+        (SubmissionCharset::Utf8, "utf-8"),
+        (SubmissionCharset::Utf16, "utf-16"),
+        (SubmissionCharset::ShiftJis, "Shift-JIS"),
+        (SubmissionCharset::BigFive, "BigFive"),
+        (SubmissionCharset::Gbk, "GBK"),
+        (SubmissionCharset::Uhc, "UHC"),
+    ] {
+        let encoded = action
+            .clone()
+            .with_format(SubmissionFormat::UrlEncodedWith {
+                method: HttpMethod::Post,
+                submit_coordinates: false,
+                options: SubmissionOptions {
+                    charset: Some(charset),
+                    ..Default::default()
+                },
+            });
+        assert!(matches!(
+            export(crate::settings_1(), encoded.clone()),
+            Err(KrillaError::InvalidSubmitForm(_))
+        ));
+        let pdf = export(crate::settings_30(), encoded).unwrap();
+        let data = String::from_utf8_lossy(&pdf);
+        let submit = data.split_once("/S /SubmitForm").unwrap().1;
+        let submit = submit.split_once("endobj").unwrap().0;
+        assert!(submit.contains(&format!("/CharSet ({name})")));
+    }
 }

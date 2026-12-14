@@ -95,6 +95,12 @@ static DIFFS_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
 });
 
 static STORE_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
+    // Independent verification runs must never clear another run's fixtures.
+    if let Some(output) = std::env::var_os("KRILLA_TEST_STORE") {
+        let path = PathBuf::from(output);
+        std::fs::create_dir(&path).expect("KRILLA_TEST_STORE must be a new directory");
+        return path;
+    }
     let path = WORKSPACE_PATH.join("store");
     let _ = std::fs::remove_dir_all(&path);
     let _ = std::fs::create_dir_all(&path);
@@ -413,6 +419,10 @@ fn write_snapshot_to_store(name: &str, content: &[u8]) {
     let mut path = STORE_PATH.clone().join("snapshots");
     let _ = std::fs::create_dir_all(&path);
     path.push(format!("{name}.pdf"));
+    if std::env::var_os("KRILLA_TEST_STORE").is_some() {
+        let thread = std::thread::current();
+        std::fs::write(path.with_extension("test"), thread.name().unwrap()).unwrap();
+    }
     std::fs::write(&path, content).unwrap();
 }
 

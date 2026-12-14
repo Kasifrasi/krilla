@@ -237,13 +237,30 @@ fn named_pages_and_hidden_templates() {
 
 #[test]
 fn template_widgets_share_the_field_tree_without_consuming_page_indices() {
+    template_widgets(crate::settings_1, "template");
+}
+
+#[test]
+fn pdf20_template_widgets() {
+    template_widgets(crate::settings_25, "template_pdf20");
+}
+
+fn template_widgets(settings: fn() -> krilla::SerializeSettings, prefix: &str) {
     use krilla::{action::HideAction, form::WidgetLayout, page::PageEvent};
 
     for layout in [WidgetLayout::MergeSingle, WidgetLayout::Separate] {
-        let mut doc = Document::new_with(crate::settings_1());
+        let mut doc = Document::new_with(settings());
         doc.set_widget_layout(layout);
         let mut shared = FormField::text("shared".into()).with_value(Some("EUR".into()));
         let mut local = FormField::text("local".into());
+        // Use the same embedded editing font in both editions. The standard
+        // Helvetica fallback is unavailable for PDF 2.0 in Krilla.
+        let appearance = VariableAppearance {
+            font: FormFont::Embedded(Font::new(crate::NOTO_SANS.clone(), 0).unwrap()),
+            ..Default::default()
+        };
+        shared.set_appearance(appearance.clone());
+        local.set_appearance(appearance);
         let size = krilla::geom::Size::from_wh(180., 100.).unwrap();
         let rect = Rect::from_xywh(10., 10., 130., 24.).unwrap();
         let placement = |field: &FormField<krilla::form::kind::Text>| {
@@ -323,7 +340,7 @@ fn template_widgets_share_the_field_tree_without_consuming_page_indices() {
             layout == WidgetLayout::MergeSingle
         );
         if crate::STORE.is_some() {
-            crate::write_snapshot_to_store(&format!("template_{layout:?}"), &bytes);
+            crate::write_snapshot_to_store(&format!("{prefix}_{layout:?}"), &bytes);
         }
     }
 }

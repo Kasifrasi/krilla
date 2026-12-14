@@ -604,3 +604,60 @@ fn widget_layers_share_groups_and_resolve_membership() {
         ));
     }
 }
+
+// The icon-fit dictionary is shared by widgets and FDF (Tables 247 and 250).
+#[test]
+fn icon_fit_in_both_editions() {
+    use krilla::annotation::{ButtonIcons, IconScale, IconScaleType};
+    for settings in [settings_1(), settings_25()] {
+        let mut doc = Document::new_with(settings);
+        let mut page = doc.start_page();
+        let mut tree = FieldTree::new();
+        for (scale, name) in [
+            (IconScale::Always, "A"),
+            (IconScale::Bigger, "B"),
+            (IconScale::Smaller, "S"),
+            (IconScale::Never, "N"),
+        ] {
+            let mut field = FormField::push_button(name.into());
+            let normal = square_stream(page.surface().stream_builder(), blue_fill(1.));
+            let scaled = name != "A";
+            let mut icons = ButtonIcons::new(normal.clone());
+            if scaled {
+                icons = icons
+                    .with_scaling(scale, IconScaleType::Anamorphic)
+                    .with_alignment(NormalizedF32::ZERO, NormalizedF32::ONE)
+                    .with_fit_bounds(true);
+            }
+            let widget = field
+                .new_widget(wh_to_rect(32., 32.), normal)
+                .with_button_icons(icons);
+            page.add_widget_annotation(&mut field, widget.into());
+            tree.push(field);
+        }
+        page.finish();
+        doc.set_field_tree(tree);
+        let bytes = doc.finish().unwrap();
+        let pdf = String::from_utf8_lossy(&bytes);
+        for name in ["A", "B", "S", "N"] {
+            let obj = pdf
+                .split("endobj")
+                .find(|s| s.contains(&format!("/SW /{name}")))
+                .unwrap();
+            let fit = obj
+                .split_once("/IF <<")
+                .unwrap()
+                .1
+                .split_once(">>")
+                .unwrap()
+                .0;
+            if name == "A" {
+                assert!(fit.contains("/S /P") && fit.contains("/A [0.5 0.5]"));
+                assert!(!fit.contains("/FB "));
+            } else {
+                assert!(fit.contains("/S /A") && fit.contains("/FB true"));
+                assert!(!fit.contains("/A ["));
+            }
+        }
+    }
+}
