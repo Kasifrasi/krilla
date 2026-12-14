@@ -2341,7 +2341,10 @@ pub mod variable_text {
         /// The complete font is shared across fields, independently of any subsets
         /// used for page content or a widget's initial appearance. This increases
         /// file size but lets readers use characters absent from the initial value.
-        /// Collections, variable fonts and CFF outlines are unsupported.
+        /// A TrueType collection embeds only the selected face. Variable TrueType
+        /// and CFF2 fonts become static TrueType instances containing all glyphs
+        /// and the original Unicode map. Instances omit advanced layout tables.
+        /// Static CFF and variable fonts that forbid subsetting are unsupported.
         /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
         /// when finishing the document.
         Embedded(Font),

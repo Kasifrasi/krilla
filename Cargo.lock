@@ -1051,6 +1051,7 @@ dependencies = [
  "unicode-linebreak",
  "unicode-script",
  "unicode-segmentation",
+ "write-fonts",
  "xmlwriter",
  "xmp-writer",
  "yoke",

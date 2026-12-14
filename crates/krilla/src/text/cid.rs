@@ -1,3 +1,5 @@
+mod standalone;
+
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
 use pdf_writer::writers::WMode;
 use pdf_writer::{Finish, Name, Ref, Str};
@@ -264,11 +266,7 @@ pub(crate) fn serialize_form_font(
 
 // Check the format before selecting a fallback that must be embedded whole.
 fn full_font_outlines<'a>(source: &skrifa::FontRef<'a>) -> Result<Glyf<'a>, &'static str> {
-    if source.ttc_index().is_some()
-        || source.fvar().is_ok()
-        || source.cff().is_ok()
-        || source.cff2().is_ok()
-    {
+    if source.fvar().is_ok() || source.cff().is_ok() || source.cff2().is_ok() {
         return Err("full embedding requires a standalone, static TrueType font");
     }
     source.glyf().map_err(|_| "missing TrueType outlines")
@@ -286,13 +284,17 @@ fn serialize_full_font(
 ) -> KrillaResult<()> {
     let source = font.font_ref();
     let error = |message: &str| KrillaError::Font(font.clone(), message.to_owned());
-    let glyf = full_font_outlines(source).map_err(error)?;
     let os2 = source
         .os2()
         .map_err(|_| error("missing OS/2 embedding permissions"))?;
-    if drawing.is_none() && !Embedding::new(os2.version(), os2.fs_type()).allows_editing() {
+    let rights = Embedding::new(os2.version(), os2.fs_type());
+    if drawing.is_none() && !rights.allows_editing() {
         return Err(error("font does not permit editable outline embedding"));
     }
+    let program = standalone::prepare(font, rights.no_subsetting()).map_err(error)?;
+    let font = &program;
+    let source = font.font_ref();
+    let glyf = full_font_outlines(source).map_err(error)?;
     let name = font
         .postscript_name()
         .filter(|n| !n.is_empty() && n.len() <= 127)
@@ -658,28 +660,35 @@ pub(crate) fn base_font_name<T: Hash>(font: &Font, data: &T) -> String {
     format!("{subset_tag}+{trimmed}")
 }
 
-#[cfg_attr(feature = "comemo", comemo::memoize)]
-fn subset_font(font: Font, glyph_remapper: &GlyphRemapper) -> KrillaResult<(Font, Rect)> {
-    let mut bbox: Option<Rect> = None;
-
+fn subset_program(
+    font: &Font,
+    glyph_remapper: &GlyphRemapper,
+) -> Result<Vec<u8>, subsetter::Error> {
     let variation_coordinates = font
         .variation_coordinates()
         .iter()
         .map(|v| (subsetter::Tag::new(v.0.get()), v.1.get()))
         .collect::<Vec<_>>();
-    let font = subsetter::subset_with_variations(
+    subsetter::subset_with_variations(
         font.font_data().as_ref(),
         font.index(),
         &variation_coordinates,
         glyph_remapper,
     )
-    .map_err(|e| KrillaError::Font(font.clone(), format!("failed to subset font: {e}")))
-    .and_then(|data| {
-        Font::new(Arc::new(data).into(), 0).ok_or(KrillaError::Font(
-            font.clone(),
-            "failed to subset font".to_string(),
-        ))
-    })?;
+}
+
+#[cfg_attr(feature = "comemo", comemo::memoize)]
+fn subset_font(font: Font, glyph_remapper: &GlyphRemapper) -> KrillaResult<(Font, Rect)> {
+    let mut bbox: Option<Rect> = None;
+    let font = subset_program(&font, glyph_remapper)
+        .map_err(|e| KrillaError::Font(font.clone(), format!("failed to subset font: {e}")))
+        .and_then(|data| {
+            Font::new(Arc::new(data).into(), 0).ok_or(KrillaError::Font(
+                font.clone(),
+                "failed to subset font".to_string(),
+            ))
+        })?;
+
     let global_bbox = font.bbox();
 
     for g in 0..font.num_glyphs() {
