@@ -119,7 +119,7 @@ fn manual_widget_validates_final_values_without_shaping() {
         doc.set_field_tree(tree);
         doc.set_calculation_order(vec!["answer".into()]);
         let result = doc.finish();
-        if matches!(case, "valid" | "value" | "default") {
+        if case == "valid" {
             result.unwrap();
         } else {
             assert!(

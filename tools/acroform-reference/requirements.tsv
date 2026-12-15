@@ -129,7 +129,7 @@ pdf17	pdf20	locator	status	writer	requirement	assessment
 12.7.4.3	12.7.5.3	prose file submission HTML	reader	TX12	Send the selected file contents as multipart form data in HTML submissions.	FileSelect conveys intent. Krilla never uploads files.
 12.7.4.3	12.7.5.3	prose file submission FDF	reader	TX12	Represent an FDF submission file value by a file specification.	The viewer constructs the outgoing FDF.
 12.7.4.3	12.7.5.3	prose file submission XML	reader	TX12	Omit file values from XML submissions.	The viewer constructs the outgoing XML.
-12.7.4.3	12.7.5.3 T232	T229.MaxLen	yes	TX14,TX15	Allow an inheritable integer limit on the text length.	MaxLen is written without limiting current or reset text. with_max_length sets group defaults. Zero is accepted for ordinary text.
+12.7.4.3	12.7.5.3 T232	T229.MaxLen	yes	TX14,TX15	Allow an inheritable integer limit on the text length.	check_length counts grapheme clusters for current and reset text. with_max_length sets group defaults. Zero is accepted for ordinary text.
 12.7.4.4	12.7.5.4	prose FT	yes	TR13,TX20,TX22	Identify choice fields with effective field type Ch and offer list or combo presentation.	ListBox and ComboBox select FieldType::Choice.
 12.7.4.4	12.7.5.4 T233	T230.Combo	yes	TX22	Bit 18 distinguishes a combo box from a list.	FormField::combobox sets Combo. FormField::listbox leaves it clear.
 12.7.4.4	12.7.5.4 T233	T230.Edit	yes	TX22	Bit 19 allows free input only in a combo box.	set_edit is combo-specific. prepare_fields validates custom current and reset text against the final flags.

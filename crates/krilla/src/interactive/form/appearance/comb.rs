@@ -8,9 +8,6 @@ pub(super) fn layout(
     alignment: TextAlignment,
     bounds: Rect,
 ) -> KrillaResult<Vec<Rect>> {
-    if used > count {
-        return Err(InvalidTextAppearance("comb text exceeds available cells"));
-    }
     // Match PDFBox's whole-cell offset, including odd amounts of free space.
     let first = match alignment {
         TextAlignment::Left => 0,

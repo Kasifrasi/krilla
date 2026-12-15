@@ -1219,6 +1219,16 @@ const HARD_BREAKS: &[char] = &[
     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 
+fn check_length(value: &str, limit: i32) -> KrillaResult<()> {
+    use unicode_segmentation::UnicodeSegmentation;
+    if value.graphemes(true).nth(limit as usize).is_some() {
+        return Err(KrillaError::InvalidTextAppearance(
+            "text field value exceeds MaxLen",
+        ));
+    }
+    Ok(())
+}
+
 impl FormField<kind::Text> {
     fn validate_limits(&self, version: PdfVersion) -> KrillaResult<()> {
         use KrillaError::InvalidTextAppearance;
@@ -1250,7 +1260,8 @@ impl FormField<kind::Text> {
         }
 
         // Validate the final values once, even for custom or absent widgets.
-        // Do not copy sensitive text into errors.
+        // A formatted label can exceed MaxLen, but must fit a comb and must
+        // never prefill a password. Do not copy sensitive text into errors.
         let password = self.flags.contains(FieldFlags::PASSWORD);
         let values = self.kind.value.iter().chain(&self.kind.default_value);
         for value in values.clone() {
@@ -1266,6 +1277,9 @@ impl FormField<kind::Text> {
                 return Err(InvalidTextAppearance(
                     "single-line field values cannot contain line breaks",
                 ));
+            }
+            if let Some(limit) = self.kind.max_length {
+                check_length(value, limit)?;
             }
         }
         Ok(())
@@ -1363,12 +1377,8 @@ impl FormField<kind::Text> {
     /// Set a nonnegative character limit. Comb fields require a positive limit.
     /// [`None`] inherits the nearest [group limit](FieldGroupDefaults::with_max_length),
     /// or leaves the length unrestricted when no group sets a limit.
-    ///
-    /// Krilla writes `/MaxLen` without truncating or rejecting current or default
-    /// values based on their length. Readers count characters differently: in
-    /// our tests, Acrobat Desktop counted Unicode scalar values and the Acrobat
-    /// viewer in Edge counted UTF-16 code units. Callers can validate values
-    /// for their target reader. Automatic comb appearances must still fit the cells.
+    /// Krilla counts extended grapheme clusters in current and default values
+    /// and rejects overflow at export. PDF readers may count differently during editing.
     pub fn set_max_length(&mut self, max_len: Option<i32>) {
         self.kind.max_length = max_len;
     }

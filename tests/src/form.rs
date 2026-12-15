@@ -972,6 +972,7 @@ fn invalid_comb_and_password_values() {
         "multiline",
         "password",
         "long",
+        "default",
         "display",
         "break",
         "secret",
@@ -997,6 +998,7 @@ fn invalid_comb_and_password_values() {
             "multiline" => field.set_multiline(true),
             "password" => field.set_password(true),
             "long" => field.set_value(Some("123".into())),
+            "default" => field.set_default_value(Some("123".into())),
             "display" => field.set_display_value(Some("123".into())),
             "break" => field.set_value(Some("1\n".into())),
             "pdf14" => {}

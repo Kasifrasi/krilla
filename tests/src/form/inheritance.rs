@@ -202,7 +202,7 @@ fn group_limit_applies_before_comb_layout_and_leaf_overrides() {
 }
 
 #[test]
-fn nested_limits_preserve_inherited_current_and_reset_values() {
+fn nested_limits_check_effective_current_and_reset_values() {
     let build = |leaf| {
         let mut doc = Document::new_with(crate::settings_1());
         doc.start_page().finish();
@@ -246,13 +246,18 @@ fn nested_limits_preserve_inherited_current_and_reset_values() {
     assert!(code.contains("/MaxLen 3"));
     assert!(!code.contains("/V ") && !code.contains("/DV "));
 
-    let pdf = build(leaf()).unwrap();
-    let text = String::from_utf8_lossy(&pdf);
-    assert!(object(&text, "root").contains("/V (ABC)"));
-    assert!(object(&text, "root").contains("/DV (DEF)"));
-    assert!(object(&text, "section").contains("/MaxLen 2"));
-    let code = object(&text, "code");
-    assert!(!code.contains("/V ") && !code.contains("/DV "));
+    // Either inherited value alone can exceed the effective limit.
+    for field in [
+        leaf().with_value(Some("AB".into())),
+        leaf().with_default_value(Some("DE".into())),
+    ] {
+        assert!(matches!(
+            build(field),
+            Err(KrillaError::InvalidTextAppearance(
+                "text field value exceeds MaxLen"
+            ))
+        ));
+    }
 }
 
 #[test]
@@ -348,8 +353,10 @@ fn document_appearance_reaches_fields_without_a_typed_ancestor() {
 
 #[test]
 fn inherited_values_are_checked_before_drawing() {
-    {
-        let field = FormField::text("value".into()).with_password(true);
+    for field in [
+        FormField::text("value".into()).with_password(true),
+        FormField::text("value".into()).with_max_length(Some(1)),
+    ] {
         let mut doc = Document::new();
         doc.start_page().finish();
         let mut group = FieldGroup::new("x".into());

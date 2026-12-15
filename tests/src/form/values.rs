@@ -59,41 +59,33 @@ fn file_select_is_a_text_flag_incompatible_with_comb_and_rich_text() {
 }
 
 #[test]
-fn max_len_preserves_current_and_default_values() {
-    for automatic in [false, true] {
-        for limit in [0, 1] {
-            let field = FormField::text("code".into())
-                .with_max_length(Some(limit))
-                .with_value(Some("ABC".into()))
-                .with_default_value(Some("DEF".into()));
-            let pdf = finish(field, automatic).unwrap();
-            let text = String::from_utf8_lossy(&pdf);
-            assert!(text.contains(&format!("/MaxLen {limit}")));
-            assert!(text.contains("/V (ABC)"));
-            assert!(text.contains("/DV (DEF)"));
+fn max_len_applies_to_values_and_defaults_in_graphemes() {
+    for comb in [false, true] {
+        for automatic in [false, true] {
+            let code = || {
+                FormField::text("code".into())
+                    .with_comb(comb)
+                    .with_max_length(Some(2))
+            };
+            let exact = "a\u{308}b";
+            finish(
+                code()
+                    .with_value(Some(exact.into()))
+                    .with_default_value(Some(exact.into())),
+                automatic,
+            )
+            .unwrap();
+            for field in [
+                code().with_value(Some(format!("{exact}c"))),
+                code().with_default_value(Some(format!("{exact}c"))),
+            ] {
+                assert!(matches!(
+                    finish(field, automatic),
+                    Err(KrillaError::InvalidTextAppearance(_))
+                ));
+            }
         }
     }
-}
-
-#[test]
-fn only_the_rendered_comb_text_must_fit_the_cells() {
-    let code = || {
-        FormField::text("code".into())
-            .with_comb(true)
-            .with_max_length(Some(1))
-            .with_value(Some("AB".into()))
-            .with_default_value(Some("CD".into()))
-    };
-    finish(code(), false).unwrap();
-    assert!(matches!(
-        finish(code(), true),
-        Err(KrillaError::InvalidTextAppearance(
-            "comb text exceeds available cells"
-        ))
-    ));
-    let mut field = code();
-    field.set_display_value(Some("a\u{308}".into()));
-    finish(field, true).unwrap();
 }
 
 #[test]
@@ -104,6 +96,12 @@ fn ordinary_display_can_exceed_stored_length() {
     field.set_display_value(Some("1.00".into()));
     let pdf = finish(field, true).unwrap();
     assert!(String::from_utf8_lossy(&pdf).contains("/V (1)"));
+    let empty = || FormField::text("empty".into()).with_max_length(Some(0));
+    finish(empty().with_value(Some(String::new())), false).unwrap();
+    assert!(matches!(
+        finish(empty().with_value(Some("x".into())), false),
+        Err(KrillaError::InvalidTextAppearance(_))
+    ));
 }
 
 #[test]

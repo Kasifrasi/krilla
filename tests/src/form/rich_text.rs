@@ -144,11 +144,6 @@ fn paragraphs_and_colored_spans_share_the_automatic_layout() {
 }
 
 #[test]
-fn max_len_preserves_rich_text() {
-    finish(settings_1(), rich("hidden").with_max_length(Some(2)), false).unwrap();
-}
-
-#[test]
 fn incompatible_fields_and_invalid_xml_fail_without_echoing_values() {
     let mut over = rich("hidden");
     over.set_display_value(Some("hidden".into()));
@@ -162,6 +157,7 @@ fn incompatible_fields_and_invalid_xml_fail_without_echoing_values() {
         over,
         rich("hidden\0"),
         rich("hidden\nline"),
+        rich("hidden").with_max_length(Some(2)),
         rich("hidden").with_password(true),
         rich("").with_password(true),
         rich("hidden").with_comb(true).with_max_length(Some(10)),
