@@ -616,12 +616,15 @@ impl FormField<kind::Text> {
 
     /// Set the maximum length of the field's value, in number of characters.
     /// If the provided length is [`None`], the field accepts any number of characters.
+    ///
+    /// Krilla leaves length validation of current and default values to callers
+    /// because readers count characters differently. In our tests, Acrobat Desktop
+    /// counted Unicode scalar values and Acrobat in Edge counted UTF-16 code units.
     pub fn set_max_length(&mut self, max_len: Option<i32>) {
         self.kind.max_length = max_len;
     }
 
-    /// Set the maximum length of the field's value, in number of characters.
-    /// If the provided length is [`None`], the field accepts any number of characters.
+    /// Set the character limit. See [Self::set_max_length].
     pub fn with_max_length(mut self, max_len: Option<i32>) -> Self {
         self.set_max_length(max_len);
         self

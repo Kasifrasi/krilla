@@ -30,7 +30,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pdf_writer::{types::FieldFlags, Ref};
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::variable_text::{FormFont, TextAlignment, VariableAppearance, VariableAppearanceData};
 use super::{kind::Text, FieldKind, FormField, Node};
@@ -166,8 +165,7 @@ impl FormField<Text> {
     /// Add this widget to the same field on the page. A different field will
     /// cause [Document::finish](crate::Document::finish) to return an error.
     /// The stored and reset values must fit in an inline PDF string (32767
-    /// encoded bytes). MaxLen counts extended grapheme clusters for these
-    /// values and does not limit a separate display override.
+    /// encoded bytes). See [Self::set_max_length] for character limits.
     /// Overflow is clipped. Multiline, password and comb fields need a custom stream.
     pub fn new_widget_auto(
         &self,
@@ -201,11 +199,6 @@ impl FormField<Text> {
         for value in self.kind.value.iter().chain(&self.kind.default_value) {
             if value.contains(BREAKS) {
                 return Err(InvalidTextAppearance("unexpected line break"));
-            }
-            if let Some(limit) = self.kind.max_length {
-                if value.graphemes(true).nth(limit as usize).is_some() {
-                    return Err(InvalidTextAppearance("text field value exceeds MaxLen"));
-                }
             }
             // This API writes inline PDF strings. Match pdf_writer::TextStr,
             // including the two-byte BOM for UTF-16BE.

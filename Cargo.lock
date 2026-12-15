@@ -1049,7 +1049,6 @@ dependencies = [
  "smallvec",
  "subsetter",
  "tiny-skia-path 0.12.0",
- "unicode-segmentation",
  "xmlwriter",
  "xmp-writer",
  "yoke",

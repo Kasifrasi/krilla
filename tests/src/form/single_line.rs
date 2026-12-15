@@ -353,15 +353,14 @@ fn stored_and_reset_values_are_checked_independently_of_display() {
     let pdf = render("e\u{301}", "x", Some(1)).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains("/MaxLen 1") && text.contains("/DV (x)"));
-    render("", "", Some(0)).unwrap();
-    for (value, reset, max) in [
-        ("ok", "a\nb", 3),
-        ("a\rb", "ok", 3),
-        ("ab", "", 1),
-        ("", "ab", 1),
-        ("x", "", 0),
-        ("", "", -1),
-    ] {
+    for limit in [0, 1] {
+        let pdf = render("abc", "def", Some(limit)).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(&format!("/MaxLen {limit}")));
+        assert!(text.contains("/V (abc)"));
+        assert!(text.contains("/DV (def)"));
+    }
+    for (value, reset, max) in [("ok", "a\nb", 3), ("a\rb", "ok", 3), ("", "", -1)] {
         assert!(matches!(
             render(value, reset, Some(max)),
             Err(krilla::error::KrillaError::InvalidTextAppearance(_))
