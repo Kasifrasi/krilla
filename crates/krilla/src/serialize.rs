@@ -35,6 +35,7 @@ use crate::pdf::{PdfDocument, PdfSerializerContext};
 use crate::resource;
 use crate::resource::{Resource, Resourceable};
 use crate::surface::{Location, Surface};
+use crate::text::cid::EditingFont;
 use crate::text::{Font, FontContainer, FontIdentifier, GlyphId, StandardFont};
 use crate::util::{NameExt, SipHashable};
 
@@ -726,6 +727,17 @@ impl SerializeContext {
         ref_
     }
 
+    // Form fields share complete fonts independently of page subsets.
+    pub(crate) fn register_form_font(&mut self, font: &Font) -> resource::Font {
+        let font = EditingFont::new(font);
+        if let Some(&id) = self.global_objects.form_fonts.get(&font) {
+            return resource::Font::new(id);
+        }
+        let id = self.new_ref();
+        self.global_objects.form_fonts.insert(font, id);
+        resource::Font::new(id)
+    }
+
     pub(crate) fn register_font_identifier(&mut self, f: FontIdentifier) -> resource::Font {
         let hash = f.sip_hash();
         if let Some(_ref) = self.cached_mappings.get(&hash) {
@@ -862,6 +874,10 @@ impl SerializeContext {
                     .cid_font()
                     .serialize(self, chunk_container, f.get_ref())?;
             }
+        }
+
+        for (font, id) in self.global_objects.form_fonts.take() {
+            font.serialize(self, chunk_container, id)?;
         }
 
         for font in StandardFont::ALL {
@@ -1215,6 +1231,8 @@ pub(crate) struct GlobalObjects {
     /// the destination itself.
     // Needs to be pub(crate) because writing of named destinations happens in `ChunkContainer`.
     pub(crate) named_destinations: MaybeTaken<HashMap<Arc<String>, (Ref, XyzDestination)>>,
+    /// Complete fonts referenced by the AcroForm default resources.
+    form_fonts: MaybeTaken<IndexMap<EditingFont, Ref>>,
     /// A map from fonts to font container.
     font_map: MaybeTaken<IndexMap<Font, Rc<RefCell<FontContainer>>>>,
     /// All XYZ destinations used in the document. The reason we need to store them
@@ -1248,6 +1266,7 @@ impl GlobalObjects {
     pub(crate) fn assert_all_taken(&self) {
         assert!(self.named_destinations.is_taken());
         assert!(self.font_map.is_taken());
+        assert!(self.form_fonts.is_taken());
         assert!(self.xyz_destinations.is_taken());
         assert!(self.pages.is_taken());
         assert!(self.struct_parents.is_taken());

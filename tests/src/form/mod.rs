@@ -525,3 +525,5 @@ fn variable_appearance(paint: Paint) -> VariableAppearance {
         opacity: NormalizedF32::new(0.5).unwrap(),
     }
 }
+
+mod single_line_fonts;

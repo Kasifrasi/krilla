@@ -663,14 +663,14 @@ impl FormField<kind::Text> {
         self
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance shared by this field's widgets.
+    /// Use an embedded editing font when targeting PDF 2.0.
     pub fn set_appearance(&mut self, appearance: VariableAppearance) {
         self.kind.variable_text.appearance = VariableAppearanceData::Value(appearance);
     }
 
-    /// Set the appearance characteristics the value of the field should have when drawn.
-    /// This is not used by krilla, but by future PDF readers when changing the value of the field.
+    /// Set the editing appearance shared by this field's widgets.
+    /// Use an embedded editing font when targeting PDF 2.0.
     pub fn with_appearance(mut self, appearance: VariableAppearance) -> Self {
         self.set_appearance(appearance);
         self
@@ -1385,7 +1385,7 @@ pub mod variable_text {
         paint::{InnerPaint, Paint},
         resource::ResourceDictionaryBuilder,
         serialize::SerializeContext,
-        text::StandardFont,
+        text::{Font, StandardFont},
         util::NameExt,
     };
 
@@ -1452,15 +1452,7 @@ pub mod variable_text {
             chunk_container: &mut ChunkContainer,
             rd_builder: &mut ResourceDictionaryBuilder,
         ) -> Buf {
-            let identifier = match &self.font {
-                // TODO support fully embedding type 0 fonts
-                // FormFont::Embedded(font) => todo!(),
-                FormFont::Standard(standard_font) => {
-                    crate::text::FontIdentifier::Standard(*standard_font)
-                }
-            };
-            let font_name = sc.register_font_identifier(identifier);
-            let font_name = rd_builder.register_resource(font_name);
+            let font_name = rd_builder.register_resource(self.font.register(sc));
 
             let mut content = sc.new_content();
             content.set_font(font_name.to_pdf_name(), self.font_size);
@@ -1512,15 +1504,40 @@ pub mod variable_text {
     /// A font family used to fill out a form field.
     #[derive(Debug, Clone)]
     pub enum FormFont {
-        /* TODO
-        /// An embedded OpenType font, without subsetting.
+        /// A fully embedded, standalone, static TrueType or OpenType CFF1 font for editing.
+        ///
+        /// Embedding the complete font lets PDF editors use glyphs absent from the
+        /// initial field value, even when the font is not installed locally. This
+        /// increases file size. Fields share the complete font independently of
+        /// any subsets used for page content or a widget's initial appearance.
+        ///
+        /// For the widest compatibility with PDF editors, prefer fonts with
+        /// TrueType outlines. With OpenType CFF1 fonts, some editors may substitute
+        /// another font or leave the field blank after saving a new value.
+        ///
+        /// The font must have a Unicode character map and permit editable embedding.
+        /// OpenType CFF1 requires PDF 1.6 or later.
+        /// Collections, variable fonts and CFF2 outlines are unsupported.
+        /// Unsupported fonts produce [`KrillaError::Font`](crate::error::KrillaError::Font)
+        /// when finishing the document. Use [`Font::check_editable_embedding`]
+        /// to check a candidate before selecting it.
         Embedded(Font),
-        */
         /// One of the 14 standard type 1 PDF fonts.
         ///
         /// krilla doesn't support them in PDF 2.0 yet; see
         /// [`KrillaError::StandardFont`](crate::error::KrillaError::StandardFont).
         Standard(StandardFont),
+    }
+
+    impl FormFont {
+        pub(crate) fn register(&self, sc: &mut SerializeContext) -> crate::resource::Font {
+            match self {
+                Self::Embedded(font) => sc.register_form_font(font),
+                Self::Standard(font) => {
+                    sc.register_font_identifier(crate::text::FontIdentifier::Standard(*font))
+                }
+            }
+        }
     }
 
     /// The horizontal alignment of text.
